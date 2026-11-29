@@ -120,6 +120,8 @@ test('management center: alerts lifecycle, decisions, liquidity, summary, oversi
     assert.equal(groups.length, 1); assert.equal(groups[0].adminRate, null);
     assert.equal((await call('PUT', `/api/platform/admin-cost/rates?branchId=${a}`, tOwner, { rates: [{ scope: 'ITEM_COLOR', itemId: item, colorId: color, unitCostPerMeter: 0, currency: 'EGP' }] })).statusCode, 400, 'لا تكلفة صفرية');
     assert.equal((await call('PUT', `/api/platform/admin-cost/rates?branchId=${a}`, tOwner, { rates: [{ scope: 'ITEM_COLOR', itemId: item, colorId: color, unitCostPerMeter: 60, currency: 'EGP' }] })).statusCode, 200);
+    // تكلفة افتراضية للخامة/اللون تسري على الأتواب الجديدة فقط؛ لتسعير توب موجود نستخدم التسعير الجماعي صراحةً
+    assert.equal((await call('POST', `/api/platform/admin-cost/bulk-apply?branchId=${a}`, tOwner, { selection: { rollIds: [roll] }, cost: 60, basis: 'METER', currency: 'EGP', mode: 'ALL' })).statusCode, 200);
 
     // بيع يُعتمد: تُحفظ التكلفة السارية وقتها
     const { createSalesInvoice, confirmSalesInvoice } = await import('../services/salesInvoiceService.js');
@@ -130,15 +132,26 @@ test('management center: alerts lifecycle, decisions, liquidity, summary, oversi
     });
     const s1 = await sale('1', 10); await confirmSalesInvoice(fakeClient as never, a, owner, s1.id);
     const snap = (await q('SELECT unit_cost_per_meter::float AS c, total_cost::float AS t, source FROM sales_line_admin_cost WHERE invoice_id=$1', [s1.id]))[0];
-    assert.deepEqual([snap.c, snap.t, snap.source], [60, 600, 'ITEM_COLOR']);
+    assert.deepEqual([snap.c, snap.t, snap.source], [60, 600, 'ROLL']);
     // تغيير التكلفة لاحقاً لا يغيّر أرباح المبيعات السابقة
     assert.equal((await call('PUT', `/api/platform/admin-cost/rates?branchId=${a}`, tOwner, { rates: [{ scope: 'ITEM_COLOR', itemId: item, colorId: color, unitCostPerMeter: 90, currency: 'EGP' }] })).statusCode, 200);
+    // تغيير الافتراضية لا يغيّر تكلفة التوب القديم تلقائياً
+    assert.equal((await q("SELECT count(*)::int AS n FROM admin_cost_rates WHERE roll_id=$1 AND unit_cost_per_meter=90", [roll]))[0].n, 0);
+    assert.equal((await call('POST', `/api/platform/admin-cost/bulk-apply?branchId=${a}`, tOwner, { selection: { rollIds: [roll] }, cost: 90, basis: 'METER', currency: 'EGP', mode: 'ALL' })).statusCode, 200);
     assert.equal((await q('SELECT unit_cost_per_meter::float AS c FROM sales_line_admin_cost WHERE invoice_id=$1', [s1.id]))[0].c, 60);
     const s2 = await sale('2', 5); await confirmSalesInvoice(fakeClient as never, a, owner, s2.id);
     assert.equal((await q('SELECT unit_cost_per_meter::float AS c FROM sales_line_admin_cost WHERE invoice_id=$1', [s2.id]))[0].c, 90, 'البيع الجديد بالتكلفة الجديدة');
     const prof = (await call('GET', `/api/platform/admin-cost/profitability?branchId=${a}&period=month`, tOwner)).json().data as { byCurrency: Array<{ currency: string; revenue: number; cost: number; profit: number }>; unpriced: unknown[] };
     const e = prof.byCurrency.find((x) => x.currency === 'EGP')!;
     assert.deepEqual([e.revenue, e.cost, e.profit], [1500, 600 + 450, 450], 'ربح = صافي البيع − اللقطة وقت البيع');
+    // الربحية الفعلية المحقّقة مثبّتة: تعديل سعر البيع الافتراضي أو تكلفة التوب أو الافتراضية لاحقاً لا يغيّرها
+    assert.deepEqual([(e as { marginPct: number }).marginPct, (e as { markupPct: number }).markupPct], [30, 42.9], 'هامش من البيع 30% ونسبة على التكلفة 42.9% (منفصلان)');
+    assert.equal((await call('PUT', `/api/platform/admin-cost/selling-prices?branchId=${a}`, tOwner, { items: [{ itemId: item, price: 999 }] })).statusCode, 200);
+    assert.equal((await call('POST', `/api/platform/admin-cost/bulk-apply?branchId=${a}`, tOwner, { selection: { rollIds: [roll] }, cost: 777, basis: 'METER', currency: 'EGP', mode: 'ALL' })).statusCode, 200);
+    assert.equal((await call('PUT', `/api/platform/admin-cost/defaults?branchId=${a}`, tOwner, { groups: [{ itemId: item, colorId: color }], cost: 555, basis: 'METER', currency: 'EGP', level: 'COLOR' })).statusCode, 200);
+    const prof3 = (await call('GET', `/api/platform/admin-cost/profitability?branchId=${a}&period=month`, tOwner)).json().data as { byCurrency: Array<{ currency: string; revenue: number; cost: number; profit: number }> };
+    const e3 = prof3.byCurrency.find((x) => x.currency === 'EGP')!;
+    assert.deepEqual([e3.revenue, e3.cost, e3.profit], [1500, 1050, 450], 'الربحية التاريخية لم تتغير بتعديل التكلفة/سعر البيع/الافتراضية');
     // لا تأثير على المحاسبة/المخزون الرسمي: unit_cost الثوب ثابت
     assert.equal((await q('SELECT unit_cost::float AS c FROM fabric_rolls WHERE id=$1', [roll]))[0].c, 5);
     // سطر بلا تكلفة إدارية = غير مسعّر (لا صفر)

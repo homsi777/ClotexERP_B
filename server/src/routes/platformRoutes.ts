@@ -5,7 +5,7 @@ import { authenticateRequest, requirePlatformAdmin } from '../middleware/auth.js
 import { sendError } from '../middleware/errorHandler.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { getPlatformOverview, periodFromQuery } from '../services/platformOverviewService.js';
-import { applyBulkCost, canSeeAdminCost, listCostBatches, listCostGroups, listCostRolls, listDelegates, parseAnalysisFx, previewBulkCost, profitability, rateHistory, setDefaultSellingPrices, setDelegates, setRates, stockCostTable, stockValuation, type PricingStatus, type ProfitDimension } from '../services/adminCostService.js';
+import { applyBulkCost, applyCostImport, branchesValuation, canSeeAdminCost, effectiveFx, getAnalysisFx, listCostBatches, previewCostImport, setAnalysisFx, setDefaultCosts, listCostGroups, listCostRolls, listDelegates, parseAnalysisFx, previewBulkCost, profitability, rateHistory, setDefaultSellingPrices, setDelegates, setRates, stockCostTable, stockValuation, type PricingStatus, type ProfitDimension } from '../services/adminCostService.js';
 import { ALERT_TYPES, actOnAlert, branchSummary, getAlertSettings, listAlerts, listPendingDecisions, liquidityForecast, saveAlertSettings, syncAlerts } from '../services/alertCenterService.js';
 import { getBranchAnalytics } from '../services/managementAnalyticsService.js';
 import { getPrefs, parsePrefs, resetPrefs, savePrefs } from '../services/dashboardPrefsService.js';
@@ -146,12 +146,12 @@ export const platformRoutes: FastifyPluginAsync = async (app) => {
     const id = await branchOf(req, reply); if (!id) return;
     const q = req.query as Record<string, string>;
     const status = (['all', 'unpriced', 'priced', 'partial'] as const).find((x) => x === q.status) ?? 'all';
-    try { return { ok: true, data: await stockCostTable(getPool(), id, { ...stockFilters(q), status: status as PricingStatus }, parseAnalysisFx(q.fx)) }; } catch (e) { return handle(reply, e); }
+    try { return { ok: true, data: await stockCostTable(getPool(), id, { ...stockFilters(q), status: status as PricingStatus }, (await effectiveFx(getPool(), id, q.fx)).rates) }; } catch (e) { return handle(reply, e); }
   });
   app.get('/admin-cost/valuation', { preHandler: costGuard }, async (req, reply) => {
     const id = await branchOf(req, reply); if (!id) return;
     const q = req.query as Record<string, string>;
-    try { return { ok: true, data: await stockValuation(getPool(), id, parseAnalysisFx(q.fx), stockFilters(q)) }; } catch (e) { return handle(reply, e); }
+    try { return { ok: true, data: await stockValuation(getPool(), id, q.fx, stockFilters(q), Number(q.stagnantDays) || 90) }; } catch (e) { return handle(reply, e); }
   });
   const bulkBody = z.object({
     selection: z.object({
@@ -159,7 +159,7 @@ export const platformRoutes: FastifyPluginAsync = async (app) => {
       warehouseId: uuid.nullable().optional(), unit: z.enum(['LENGTH', 'WEIGHT']).nullable().optional(), allUnpriced: z.boolean().optional(),
     }).strict(),
     cost: z.number().positive().max(1e9), basis: z.enum(['METER', 'KG']), currency: z.string().regex(/^[A-Za-z]{2,8}$/),
-    mode: z.enum(['MISSING_ONLY', 'ALL']).default('MISSING_ONLY'), setAsDefault: z.boolean().optional(), note: z.string().max(300).nullable().optional(),
+    mode: z.enum(['MISSING_ONLY', 'ALL']).default('MISSING_ONLY'), setAsDefault: z.object({ level: z.enum(['COLOR', 'ITEM']), effectiveFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional() }).strict().nullable().optional(), note: z.string().max(300).nullable().optional(),
   }).strict();
   app.post('/admin-cost/bulk-preview', { preHandler: costGuard }, async (req, reply) => {
     const id = await branchOf(req, reply); if (!id) return;
@@ -188,6 +188,58 @@ export const platformRoutes: FastifyPluginAsync = async (app) => {
       await client.query('COMMIT');
       return { ok: true, data: r };
     } catch (e) { await client.query('ROLLBACK'); return handle(reply, e); } finally { client.release(); }
+  });
+  // تكلفة افتراضية للأتواب الجديدة فقط (لا تغيّر أي توب موجود)
+  app.put('/admin-cost/defaults', { preHandler: costGuard }, async (req, reply) => {
+    const id = await branchOf(req, reply); if (!id) return;
+    const p = z.object({
+      groups: z.array(z.object({ itemId: uuid, colorId: uuid.nullable() })).min(1).max(3000), cost: z.number().positive().max(1e9), basis: z.enum(['METER', 'KG']), currency: z.string().regex(/^[A-Za-z]{2,8}$/),
+      level: z.enum(['COLOR', 'ITEM']), effectiveFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(), note: z.string().max(300).nullable().optional(),
+    }).strict().safeParse(req.body);
+    if (!p.success) return sendError(reply, 400, 'بيانات التكلفة الافتراضية غير صالحة', 'VALIDATION');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const r = await setDefaultCosts(client, id, req.user!.sub, p.data);
+      await client.query('COMMIT');
+      return { ok: true, data: r };
+    } catch (e) { await client.query('ROLLBACK'); return handle(reply, e); } finally { client.release(); }
+  });
+  // استيراد/تصدير Excel: المعاينة ثم الاعتماد (للمالك أو المفوَّض فقط)
+  const importBody = z.object({
+    rows: z.array(z.object({ line: z.number().int().min(1), itemCode: z.string().max(100).nullable().optional(), colorCode: z.string().max(100).nullable().optional(), barcode: z.string().max(100).nullable().optional(), cost: z.number().nullable().optional(), currency: z.string().max(10).nullable().optional(), unit: z.string().max(20).nullable().optional(), sellPrice: z.number().nullable().optional() })).min(1).max(5000),
+    target: z.enum(['EXISTING', 'DEFAULT', 'BOTH']), mode: z.enum(['MISSING_ONLY', 'ALL']).default('MISSING_ONLY'), defaultFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  }).strict();
+  app.post('/admin-cost/import-preview', { preHandler: costGuard }, async (req, reply) => {
+    const id = await branchOf(req, reply); if (!id) return;
+    const p = importBody.safeParse(req.body); if (!p.success) return sendError(reply, 400, 'بيانات الاستيراد غير صالحة (حتى 5000 صف)', 'VALIDATION');
+    try { return { ok: true, data: await previewCostImport(getPool(), id, p.data.rows, p.data) }; } catch (e) { return handle(reply, e); }
+  });
+  app.post('/admin-cost/import-apply', { preHandler: costGuard }, async (req, reply) => {
+    const id = await branchOf(req, reply); if (!id) return;
+    const p = importBody.safeParse(req.body); if (!p.success) return sendError(reply, 400, 'بيانات الاستيراد غير صالحة (حتى 5000 صف)', 'VALIDATION');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const r = await applyCostImport(client, id, req.user!.sub, p.data.rows, p.data);
+      await client.query('COMMIT');
+      return { ok: true, data: r };
+    } catch (e) { await client.query('ROLLBACK'); return handle(reply, e); } finally { client.release(); }
+  });
+  // سعر الصرف التحليلي (للتحليل الإداري فقط؛ يُسجَّل بتاريخه ومستخدمه ولا يمسّ المحاسبة)
+  app.get('/admin-cost/analysis-fx', { preHandler: costGuard }, async (req, reply) => {
+    const id = await branchOf(req, reply); if (!id) return;
+    return { ok: true, data: await getAnalysisFx(getPool(), id) };
+  });
+  app.put('/admin-cost/analysis-fx', { preHandler: costGuard }, async (req, reply) => {
+    const id = await branchOf(req, reply); if (!id) return;
+    const p = z.object({ rates: z.record(z.string().regex(/^[A-Za-z]{2,8}$/), z.number().positive().max(1e9)) }).strict().safeParse(req.body);
+    if (!p.success) return sendError(reply, 400, 'أسعار الصرف غير صالحة', 'VALIDATION');
+    try { return { ok: true, data: { saved: await setAnalysisFx(getPool(), id, req.user!.sub, p.data.rates) } }; } catch (e) { return handle(reply, e); }
+  });
+  app.get('/admin-cost/valuation-branches', { preHandler: ownerOnly }, async (_req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    return { ok: true, data: await branchesValuation(getPool()) };
   });
   app.get('/admin-cost/batches', { preHandler: costGuard }, async (req, reply) => {
     const id = await branchOf(req, reply); if (!id) return;
