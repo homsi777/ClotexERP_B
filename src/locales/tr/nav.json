@@ -9,6 +9,8 @@
   "inventory.movementsLog": "Stok Hareketleri",
   "inventory.yarn": "İplik (Ağırlıkla)",
   "inventory.rollCut": "Top kesme ve satış",
+  "inventory.stocktake": "Depo sayımı",
+  "inventory.yarnClasses": "İplik sınıflandırmaları",
   "inventory.cutDispatches": "Kesim faturaları ve sevk irsaliyeleri",
   "inventory.rolls": "Kumaş Topları",
   "inventory.categories": "Kumaş Kategorileri",

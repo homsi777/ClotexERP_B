@@ -1,0 +1,169 @@
+import type { FastifyPluginAsync } from 'fastify';
+import { z } from 'zod';
+import { getPool } from '../db/pool.js';
+import { authenticateRequest } from '../middleware/auth.js';
+import { sendError } from '../middleware/errorHandler.js';
+import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
+
+const OPEN_STATUSES = `('AVAILABLE','RESERVED')`;
+
+/**
+ * جرد المخزن: جلسة لمستودع، تُمسح أتواب بالباركود فتُعلَّم «مجرودة».
+ * التقرير: المجرود / الناقص (موجود بالنظام ولم يُمسح) / زائد (من مستودع آخر أو خارج المخزون أو مجهول).
+ * لا يغيّر أي رصيد — فرق الجرد للمراجعة فقط.
+ */
+export const stocktakeRoutes: FastifyPluginAsync = async (app) => {
+  const auth = { preHandler: authenticateRequest };
+
+  const loadSession = async (companyId: string, id: string, scope: string[] | null | undefined) => {
+    const r = await getPool().query(
+      `SELECT s.*, w.name AS warehouse_name FROM stocktake_sessions s JOIN warehouses w ON w.id = s.warehouse_id
+        WHERE s.company_id = $1 AND s.id = $2`,
+      [companyId, id],
+    );
+    const s = r.rows[0];
+    if (!s) return null;
+    if (scope && !scope.includes(s.warehouse_id)) return null;
+    return s;
+  };
+
+  const counts = async (companyId: string, s: { id: string; warehouse_id: string }) => {
+    const c = await getPool().query(
+      `SELECT
+         (SELECT count(*)::int FROM fabric_rolls fr WHERE fr.company_id = $1 AND fr.warehouse_id = $3 AND fr.status IN ${OPEN_STATUSES}) AS expected,
+         (SELECT count(*)::int FROM stocktake_scans WHERE session_id = $2 AND result = 'COUNTED') AS counted,
+         (SELECT count(*)::int FROM stocktake_scans WHERE session_id = $2 AND result <> 'COUNTED') AS extras`,
+      [companyId, s.id, s.warehouse_id],
+    );
+    const row = c.rows[0];
+    return { expected: row.expected as number, counted: row.counted as number, extras: row.extras as number, missing: Math.max(0, row.expected - row.counted) };
+  };
+
+  const shape = (s: Record<string, unknown>, c?: Awaited<ReturnType<typeof counts>>) => ({
+    id: s.id, sessionNo: s.session_no, warehouseId: s.warehouse_id, warehouseName: s.warehouse_name, status: s.status,
+    notes: s.notes, createdAt: s.created_at, closedAt: s.closed_at, ...(c ?? {}),
+  });
+
+  app.get('/', auth, async (req, reply) => {
+    const { companyId, warehouseIds } = req.user!;
+    const params: unknown[] = [companyId];
+    let scope = '';
+    if (warehouseIds) { scope = ' AND s.warehouse_id = ANY($2::uuid[])'; params.push(warehouseIds); }
+    const r = await getPool().query(
+      `SELECT s.*, w.name AS warehouse_name,
+              (SELECT count(*)::int FROM stocktake_scans x WHERE x.session_id = s.id AND x.result = 'COUNTED') AS counted
+         FROM stocktake_sessions s JOIN warehouses w ON w.id = s.warehouse_id
+        WHERE s.company_id = $1${scope} ORDER BY s.created_at DESC LIMIT 200`,
+      params,
+    );
+    return reply.send({ ok: true, data: r.rows.map((x) => ({ ...shape(x), counted: x.counted })) });
+  });
+
+  app.post('/', auth, async (req, reply) => {
+    const { companyId, sub: userId, warehouseIds } = req.user!;
+    const body = z.object({ warehouseId: z.string().uuid(), notes: z.string().max(500).optional() }).safeParse(req.body);
+    if (!body.success) return sendError(reply, 400, 'اختر المستودع', 'VALIDATION');
+    if (warehouseIds && !warehouseIds.includes(body.data.warehouseId)) return sendError(reply, 403, 'لا صلاحية على هذا المستودع', 'FORBIDDEN');
+    const wh = await getPool().query('SELECT id FROM warehouses WHERE id = $1 AND company_id = $2', [body.data.warehouseId, companyId]);
+    if (!wh.rows[0]) return sendError(reply, 404, 'المستودع غير موجود', 'NOT_FOUND');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const no = await generateSequentialDocumentNo(client, companyId, 'STOCKTAKE');
+      const ins = await client.query(
+        `INSERT INTO stocktake_sessions (company_id, session_no, warehouse_id, notes, created_by)
+         VALUES ($1,$2,$3,$4,$5) RETURNING id`,
+        [companyId, no, body.data.warehouseId, body.data.notes ?? null, userId],
+      );
+      await client.query('COMMIT');
+      return reply.status(201).send({ ok: true, data: { id: ins.rows[0].id, sessionNo: no } });
+    } catch (e) {
+      await client.query('ROLLBACK');
+      throw e;
+    } finally {
+      client.release();
+    }
+  });
+
+  app.get('/:id', auth, async (req, reply) => {
+    const { companyId, warehouseIds } = req.user!;
+    const s = await loadSession(companyId, (req.params as { id: string }).id, warehouseIds);
+    if (!s) return sendError(reply, 404, 'جلسة الجرد غير موجودة', 'NOT_FOUND');
+    return reply.send({ ok: true, data: shape(s, await counts(companyId, s)) });
+  });
+
+  /** مسح باركودات: يُعلَّم كل توب من المستودع «مجرود»؛ يرجع نتيجة كل باركود. */
+  app.post('/:id/scan', auth, async (req, reply) => {
+    const { companyId, sub: userId, warehouseIds } = req.user!;
+    const s = await loadSession(companyId, (req.params as { id: string }).id, warehouseIds);
+    if (!s) return sendError(reply, 404, 'جلسة الجرد غير موجودة', 'NOT_FOUND');
+    if (s.status !== 'OPEN') return sendError(reply, 409, 'جلسة الجرد مغلقة', 'CONFLICT');
+    const body = z.object({ barcodes: z.array(z.string().max(80)).min(1).max(2000) }).safeParse(req.body);
+    if (!body.success) return sendError(reply, 400, 'قائمة الباركودات غير صالحة', 'VALIDATION');
+    const list = [...new Set(body.data.barcodes.map((b) => b.trim()).filter(Boolean))];
+    const found = await getPool().query(
+      `SELECT fr.id, fr.barcode, fr.status, fr.warehouse_id, fr.length_m::float AS length_m, fi.name AS item_name
+         FROM fabric_rolls fr LEFT JOIN fabric_items fi ON fi.id = fr.item_id
+        WHERE fr.company_id = $1 AND fr.barcode = ANY($2::text[])`,
+      [companyId, list],
+    );
+    const byBarcode = new Map(found.rows.map((r) => [r.barcode as string, r]));
+    const already = await getPool().query('SELECT barcode FROM stocktake_scans WHERE session_id = $1 AND barcode = ANY($2::text[])', [s.id, list]);
+    const seen = new Set(already.rows.map((r) => r.barcode as string));
+    const results: Array<{ barcode: string; result: string; itemName: string | null; lengthM: number | null }> = [];
+    for (const barcode of list) {
+      const roll = byBarcode.get(barcode);
+      if (seen.has(barcode)) { results.push({ barcode, result: 'DUPLICATE', itemName: roll?.item_name ?? null, lengthM: roll?.length_m ?? null }); continue; }
+      let result: string;
+      if (!roll) result = 'UNKNOWN';
+      else if (!['AVAILABLE', 'RESERVED'].includes(roll.status)) result = 'NOT_IN_STOCK';
+      else if (roll.warehouse_id !== s.warehouse_id) result = 'OTHER_WAREHOUSE';
+      else result = 'COUNTED';
+      await getPool().query(
+        `INSERT INTO stocktake_scans (session_id, company_id, barcode, roll_id, result, scanned_by)
+         VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (session_id, barcode) DO NOTHING`,
+        [s.id, companyId, barcode, roll?.id ?? null, result, userId],
+      );
+      results.push({ barcode, result, itemName: roll?.item_name ?? null, lengthM: roll?.length_m ?? null });
+    }
+    return reply.send({ ok: true, data: { results, summary: shape(s, await counts(companyId, s)) } });
+  });
+
+  /** التقرير: مجرود / ناقص / زائد. */
+  app.get('/:id/report', auth, async (req, reply) => {
+    const { companyId, warehouseIds } = req.user!;
+    const s = await loadSession(companyId, (req.params as { id: string }).id, warehouseIds);
+    if (!s) return sendError(reply, 404, 'جلسة الجرد غير موجودة', 'NOT_FOUND');
+    const rollSql = `fr.barcode, fi.name AS item_name, fi.internal_code, COALESCE(fc.name_ar, fc.name_tr, fc.color_code) AS color_name, fr.length_m::float AS length_m, fr.status, wh.name AS warehouse_name`;
+    const joins = `LEFT JOIN fabric_items fi ON fi.id = fr.item_id LEFT JOIN fabric_colors fc ON fc.id = fr.color_id LEFT JOIN warehouses wh ON wh.id = fr.warehouse_id`;
+    const missing = await getPool().query(
+      `SELECT ${rollSql} FROM fabric_rolls fr ${joins}
+        WHERE fr.company_id = $1 AND fr.warehouse_id = $2 AND fr.status IN ${OPEN_STATUSES}
+          AND NOT EXISTS (SELECT 1 FROM stocktake_scans x WHERE x.session_id = $3 AND x.roll_id = fr.id)
+        ORDER BY fi.name, fr.barcode LIMIT 5000`,
+      [companyId, s.warehouse_id, s.id],
+    );
+    const extras = await getPool().query(
+      `SELECT x.barcode, x.result, fi.name AS item_name, wh.name AS warehouse_name, fr.status
+         FROM stocktake_scans x LEFT JOIN fabric_rolls fr ON fr.id = x.roll_id
+         LEFT JOIN fabric_items fi ON fi.id = fr.item_id LEFT JOIN warehouses wh ON wh.id = fr.warehouse_id
+        WHERE x.session_id = $1 AND x.result <> 'COUNTED' ORDER BY x.scanned_at`,
+      [s.id],
+    );
+    const counted = await getPool().query(
+      `SELECT ${rollSql}, x.scanned_at FROM stocktake_scans x JOIN fabric_rolls fr ON fr.id = x.roll_id ${joins}
+        WHERE x.session_id = $1 AND x.result = 'COUNTED' ORDER BY x.scanned_at DESC LIMIT 5000`,
+      [s.id],
+    );
+    return reply.send({ ok: true, data: { session: shape(s, await counts(companyId, s)), missing: missing.rows, extras: extras.rows, counted: counted.rows } });
+  });
+
+  app.post('/:id/close', auth, async (req, reply) => {
+    const { companyId, sub: userId, warehouseIds } = req.user!;
+    const s = await loadSession(companyId, (req.params as { id: string }).id, warehouseIds);
+    if (!s) return sendError(reply, 404, 'جلسة الجرد غير موجودة', 'NOT_FOUND');
+    if (s.status !== 'OPEN') return sendError(reply, 409, 'الجلسة مغلقة مسبقاً', 'CONFLICT');
+    await getPool().query(`UPDATE stocktake_sessions SET status='CLOSED', closed_at=now(), closed_by=$3 WHERE id=$1 AND company_id=$2`, [s.id, companyId, userId]);
+    return reply.send({ ok: true });
+  });
+};
