@@ -321,6 +321,65 @@ export async function cutAndSellRoll(
   };
 }
 
+// ───────────────────────── قص عدة خامات لنفس الزبون دفعة واحدة ─────────────────────────
+
+export const rollCutBatchSchema = z.object({
+  customerId: z.string().uuid(),
+  cuts: z.array(z.object({
+    originalRollId: z.string().uuid(),
+    cutLengthM: z.coerce.number().positive(),
+    /** سعر المتر لهذه القصة — اختياري (غيابه = حفظ بلا تسعير مع تسعير لاحق). */
+    unitPrice: z.coerce.number().positive().optional(),
+  })).min(1).max(50),
+  unit: z.enum(['meter', 'yard']).default('meter'),
+  currencyCode: z.string().min(1).default('USD'),
+  exchangeRateToUsd: z.coerce.number().positive().optional(),
+  invoiceDate: z.string().min(1).optional(),
+  notes: z.string().optional().nullable(),
+  deferPricing: z.boolean().optional().default(false),
+});
+
+/**
+ * يقص عدة أتواب (خامات مختلفة) لنفس الزبون في معاملة واحدة ذرّية: إن فشلت أي قصة تُلغى الدفعة كلها.
+ * لا منطق جديد: كل قصة تمرّ بـ cutAndSellRoll نفسه (فاتورة مؤكدة لكل قصة مسعَّرة، أو قص معلّق للتسعير لاحقاً)،
+ * فتبقى المحاسبة والمخزون وقيد «فاتورة لكل قص» كما هي. الدفع النقدي غير مدعوم هنا (يُسجَّل لاحقاً بسند).
+ */
+export async function cutAndSellBatch(
+  client: PoolClient,
+  companyId: string,
+  userId: string | null,
+  rawInput: unknown,
+  opts: { canPrice?: boolean; warehouseScope?: string[] | null } = {},
+): Promise<{ results: RollCutResult[] }> {
+  const parsed = rollCutBatchSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    throw Object.assign(new Error('بيانات قص الدفعة غير صالحة'), { code: 'VALIDATION', details: parsed.error.flatten() });
+  }
+  const d = parsed.data;
+  const results: RollCutResult[] = [];
+  for (let i = 0; i < d.cuts.length; i++) {
+    const c = d.cuts[i];
+    try {
+      results.push(await cutAndSellRoll(client, companyId, userId, {
+        originalRollId: c.originalRollId,
+        cutLengthM: c.cutLengthM,
+        customerId: d.customerId,
+        ...(c.unitPrice !== undefined && !d.deferPricing ? { unitPrice: c.unitPrice } : { deferPricing: true }),
+        unit: d.unit,
+        currencyCode: d.currencyCode,
+        exchangeRateToUsd: d.exchangeRateToUsd,
+        invoiceDate: d.invoiceDate,
+        paidAmount: 0,
+        notes: d.notes ?? null,
+      }, opts));
+    } catch (e) {
+      const ex = e as { message?: string; code?: string };
+      throw Object.assign(new Error(`القصة رقم ${i + 1}: ${ex.message ?? 'فشل القص'}`), { code: ex.code ?? 'VALIDATION' });
+    }
+  }
+  return { results };
+}
+
 // ───────────────────────── تسعير قص معلّق (المحاسب) ─────────────────────────
 
 export const priceRollCutSchema = z.object({

@@ -32,6 +32,8 @@ export interface RollLabelPreviewDto {
   lengthM: number | null;
   /** WEIGHT: توب مُدخل بالوزن — الكمية الرئيسية على اللصاقة بالكيلو. */
   entryBasis?: 'LENGTH' | 'WEIGHT';
+  /** العميل/الجهة المكتوب عند الطباعة — يُطبع في خانة الملاحظة (لا يُحفظ في قاعدة البيانات). */
+  destination?: string | null;
   widthCm: number | null;
   gsm: number | null;
   calculatedWeightKg: number | null;

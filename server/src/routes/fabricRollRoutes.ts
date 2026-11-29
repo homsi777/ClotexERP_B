@@ -9,7 +9,7 @@ import { sendError } from '../middleware/errorHandler.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { confirmPurchaseInvoice, createPurchaseInvoice } from '../services/purchaseInvoiceService.js';
 import { repairRollStuckAfterVoidedSale } from '../services/salesInvoiceService.js';
-import { cutAndSellRoll, listRollCuts, priceRollCut } from '../services/rollCutService.js';
+import { cutAndSellBatch, cutAndSellRoll, listRollCuts, priceRollCut } from '../services/rollCutService.js';
 import type { FastifyRequest } from 'fastify';
 
 function canPriceInvoices(req: FastifyRequest): boolean {
@@ -211,6 +211,29 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
         return sendError(reply, 409, 'عملية القص مسجّلة مسبقاً لهذه الفاتورة', 'DUPLICATE');
       }
       // 23505 = تصادم باركود القطعة المقصوصة (سباق نادر بين قصّين متزامنين) — المعاملة تراجعت كاملة.
+      if (err?.code === '23505') return sendError(reply, 409, 'تعارض مؤقت في توليد الباركود — أعد محاولة القص', 'DUPLICATE');
+      if (err?.code === 'VALIDATION') return sendError(reply, 400, err.message || ArabicErrors.validation, 'VALIDATION');
+      if (err?.code === 'NOT_FOUND') return sendError(reply, 404, err.message || 'غير موجود', 'NOT_FOUND');
+      if (err?.code === 'INVALID_STOCK') return sendError(reply, 409, err.message || 'المخزون غير كافٍ', 'INVALID_STOCK');
+      throw e;
+    } finally {
+      client.release();
+    }
+  });
+
+  // قص عدة خامات لنفس الزبون في معاملة واحدة (يعيد استخدام محرك القص نفسه لكل قصة).
+  app.post('/cut-batch', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId, sub: userId } = req.user!;
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const result = await cutAndSellBatch(client, companyId, userId, req.body, { canPrice: canPriceInvoices(req), warehouseScope: req.user!.warehouseIds });
+      await client.query('COMMIT');
+      return reply.status(201).send({ ok: true, data: result });
+    } catch (e: unknown) {
+      await client.query('ROLLBACK');
+      const err = e as { code?: string; message?: string; constraint?: string };
+      if (err?.constraint === 'uq_roll_cut_per_invoice') return sendError(reply, 409, 'عملية القص مسجّلة مسبقاً لهذه الفاتورة', 'DUPLICATE');
       if (err?.code === '23505') return sendError(reply, 409, 'تعارض مؤقت في توليد الباركود — أعد محاولة القص', 'DUPLICATE');
       if (err?.code === 'VALIDATION') return sendError(reply, 400, err.message || ArabicErrors.validation, 'VALIDATION');
       if (err?.code === 'NOT_FOUND') return sendError(reply, 404, err.message || 'غير موجود', 'NOT_FOUND');

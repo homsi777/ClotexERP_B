@@ -504,6 +504,17 @@ export const StickerPrinting: React.FC = () => {
     () => sortLabelPreviewRolls(previewRolls, showPrintSortControls ? printSortBy : 'none'),
     [previewRolls, showPrintSortControls, printSortBy],
   );
+  // عدد نسخ كل لصاقة (لصق أكثر من نسخة بسبب الغبار) + العميل/الجهة المطبوع في خانة الملاحظة
+  const [copiesPerLabel, setCopiesPerLabel] = useState(1);
+  const [destinationText, setDestinationText] = useState('');
+  const decoratedRolls = React.useMemo(
+    () => (destinationText.trim() ? orderedPreviewRolls.map((r) => ({ ...r, destination: destinationText.trim() })) : orderedPreviewRolls),
+    [orderedPreviewRolls, destinationText],
+  );
+  const printRolls = React.useMemo(
+    () => decoratedRolls.flatMap((r) => Array.from({ length: Math.max(1, Math.min(10, Math.round(copiesPerLabel) || 1)) }, () => r)),
+    [decoratedRolls, copiesPerLabel],
+  );
   const visibleRolls = React.useMemo(
     () => sortFabricRollRows(rolls, showPrintSortControls ? printSortBy : 'none'),
     [rolls, showPrintSortControls, printSortBy],
@@ -681,7 +692,7 @@ useEffect(() => {
       });
       setPrintJobId(job.jobId);
 
-      const result = await triggerPrint(orderedPreviewRolls, {
+      const result = await triggerPrint(printRolls, {
         config: effectiveLabelConfig,
         widthMm: template?.width_mm ?? settings?.labelWidthMm ?? 100,
         heightMm: template?.height_mm ?? settings?.labelHeightMm ?? 80,
@@ -727,7 +738,7 @@ useEffect(() => {
 
       showToast('info', t('toast.sendingToPrinter', { printer: settings.defaultLabelPrinterName }));
 
-      const result = await triggerPrint(orderedPreviewRolls, {
+      const result = await triggerPrint(printRolls, {
         config: effectiveLabelConfig,
         widthMm: template?.width_mm ?? settings.labelWidthMm ?? 100,
         heightMm: template?.height_mm ?? settings.labelHeightMm ?? 80,
@@ -771,7 +782,7 @@ useEffect(() => {
       const heightMm = template?.height_mm ?? settings?.labelHeightMm ?? 80;
 
       if (!isElectronRenderer()) {
-        await exportPdfInBrowserFromHtml(orderedPreviewRolls, {
+        await exportPdfInBrowserFromHtml(printRolls, {
           config: effectiveLabelConfig,
           widthMm,
           heightMm,
@@ -782,7 +793,7 @@ useEffect(() => {
         return;
       }
 
-      const result = await triggerPdfExport(orderedPreviewRolls, {
+      const result = await triggerPdfExport(printRolls, {
         config: effectiveLabelConfig,
         widthMm,
         heightMm,
@@ -1190,6 +1201,30 @@ useEffect(() => {
                 )}
               </div>
 
+              <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700">
+                عدد النسخ لكل لصاقة
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={copiesPerLabel}
+                  onChange={(e) => setCopiesPerLabel(Math.max(1, Math.min(10, Number(e.target.value) || 1)))}
+                  className="w-16 rounded-lg border border-slate-300 px-2 py-1 text-center font-mono"
+                  dir="ltr"
+                />
+              </label>
+              <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700">
+                العميل / الجهة
+                <input
+                  type="text"
+                  value={destinationText}
+                  maxLength={40}
+                  onChange={(e) => setDestinationText(e.target.value)}
+                  placeholder="يُطبع في خانة الملاحظة"
+                  className="w-44 rounded-lg border border-slate-300 px-2 py-1 font-normal"
+                />
+              </label>
+
               <button
                 type="button"
                 onClick={() => setShowBrandLogo((value) => !value)}
@@ -1261,8 +1296,8 @@ useEffect(() => {
               {(() => {
                 const SHEET_SIZE = 6;
                 const sheets: RollLabelPreviewDto[][] = [];
-                for (let i = 0; i < orderedPreviewRolls.length; i += SHEET_SIZE) {
-                  sheets.push(orderedPreviewRolls.slice(i, i + SHEET_SIZE));
+                for (let i = 0; i < decoratedRolls.length; i += SHEET_SIZE) {
+                  sheets.push(decoratedRolls.slice(i, i + SHEET_SIZE));
                 }
                 return sheets.map((sheet, sheetIdx) => (
                   <div
@@ -1313,7 +1348,7 @@ useEffect(() => {
               className="grid gap-4 p-4 bg-slate-100 rounded-xl border border-slate-200 overflow-x-auto"
               style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(100mm, 1fr))' }}
             >
-              {orderedPreviewRolls.map(roll => (
+              {decoratedRolls.map(roll => (
                 <LabelCard
                   key={roll.rollId}
                   roll={roll}

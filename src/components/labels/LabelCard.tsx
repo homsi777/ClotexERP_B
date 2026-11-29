@@ -287,6 +287,12 @@ export const LabelCard: React.FC<LabelCardProps> = ({
  * through `qrSvgs` (a map of `rollId` → inline SVG) so this function stays
  * pure and works in both Electron and browser contexts.
  */
+/** نص العميل/الجهة (مُهرَّب HTML) أو '' — يُطبع في خانة الملاحظة. */
+function destinationText(roll: RollLabelPreviewDto): string {
+  return String(roll.destination ?? '').trim().slice(0, 40)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
 export function buildPrintDocument(
   rolls: RollLabelPreviewDto[],
   opts: {
@@ -381,7 +387,7 @@ export function buildPrintDocument(
   <div class="lower">
     <div class="lower-fields">
       <div class="lower-list">
-        ${fieldRow(labelT('labelCard.noteLabel'),       '')}
+        ${destinationText(roll) ? fieldRow(labelT('labelCard.destinationLabel'), destinationText(roll), true) : fieldRow(labelT('labelCard.noteLabel'), '')}
         ${fieldRow(labelT('labelCard.batchNumberLabel'),     lot)}
         ${cfg.showLength && !weightMain ? `<div class="row row-ltr meter-row"><span class="rk">${labelT('labelCard.metersLabel')}</span><span class="rc">:</span><span class="rv rv-box">${meters}</span></div>` : ''}
         ${cfg.showActualWeight ? (weightMain

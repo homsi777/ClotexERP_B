@@ -6,6 +6,7 @@
   "labelCard.colorCodeLabel": "رمز اللون",
   "labelCard.qualityLabel": "الجودة :",
   "labelCard.noteLabel": "ملاحظة",
+  "labelCard.destinationLabel": "العميل",
   "labelCard.batchNumberLabel": "رقم الدفعة",
   "labelCard.metersLabel": "الأمتار",
   "labelCard.netWeightLabel": "الوزن الصافي"

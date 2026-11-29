@@ -6,6 +6,7 @@
   "labelCard.colorCodeLabel": "Renk Kodu",
   "labelCard.qualityLabel": "Kalite :",
   "labelCard.noteLabel": "Not",
+  "labelCard.destinationLabel": "Müşteri",
   "labelCard.batchNumberLabel": "Parti No",
   "labelCard.metersLabel": "Metre",
   "labelCard.netWeightLabel": "Net Ağırlık"

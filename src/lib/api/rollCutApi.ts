@@ -51,6 +51,26 @@ export async function cutAndSellRoll(payload: RollCutPayload): Promise<RollCutRe
   return res.data;
 }
 
+export interface RollCutBatchPayload {
+  customerId: string;
+  cuts: Array<{ originalRollId: string; cutLengthM: number; unitPrice?: number }>;
+  unit?: 'meter' | 'yard';
+  currencyCode?: string;
+  exchangeRateToUsd?: number;
+  invoiceDate?: string;
+  notes?: string | null;
+  deferPricing?: boolean;
+}
+
+/** قص عدة خامات لنفس الزبون دفعة واحدة (ذرّي): فاتورة لكل قصة مسعَّرة، أو قصوص معلّقة للتسعير لاحقاً. */
+export async function cutAndSellBatch(payload: RollCutBatchPayload): Promise<RollCutResult[]> {
+  const res = await apiFetch<{ ok: boolean; data: { results: RollCutResult[] } }>('/api/inventory/rolls/cut-batch', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  return res.data.results;
+}
+
 export async function listRollCuts(params: { search?: string; limit?: number; pending?: boolean } = {}): Promise<RollCutLogItem[]> {
   const q = new URLSearchParams();
   if (params.search) q.set('search', params.search);
