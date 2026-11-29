@@ -173,34 +173,9 @@ function SalesCharts({ m }: { m: BranchMetrics }) {
   </div>;
 }
 
-/** قيمة المخزون بسعر التكلفة لكل عملة، مع تنبيه بالأتواب غير المسعّرة (تُستثنى من القيمة). */
-function InventoryValuation({ a }: { a?: Analytics | null }) {
-  const rows = a?.inventoryValuation ?? [];
-  const byCcy = new Map<string, { rolls: number; costed: number; value: number }>();
-  for (const r of rows) { const e = byCcy.get(r.currency) ?? { rolls: 0, costed: 0, value: 0 }; e.rolls += r.rolls; e.costed += r.costedRolls; e.value += r.costValue; byCcy.set(r.currency, e); }
-  const totalRolls = rows.reduce((s, r) => s + r.rolls, 0), costedRolls = rows.reduce((s, r) => s + r.costedRolls, 0);
-  const sellRolls = rows.reduce((s, r) => s + r.sellRolls, 0), sellUsd = rows.reduce((s, r) => s + r.sellValueUsd, 0);
-  const cmpRolls = rows.reduce((s, r) => s + r.cmpRolls, 0), cmpCost = rows.reduce((s, r) => s + r.cmpCostUsd, 0), cmpSell = rows.reduce((s, r) => s + r.cmpSellUsd, 0);
-  return <ChartCard title="قيمة المخزون بسعر التكلفة" note="تُقارن لاحقاً بسعر البيع لمعرفة الأرباح" empty={!a ? 'جارٍ التحميل…' : !rows.length ? 'لا مخزون متاح.' : undefined}>
-    {a && <div className="space-y-2 text-sm">
-      {[...byCcy.entries()].filter(([, e]) => e.costed > 0).map(([c, e]) => <div key={c} className="flex items-center justify-between rounded bg-slate-50 px-3 py-2"><b>{c}</b><span className="font-mono font-black">{nf(e.value)}</span><span className="cx-muted text-xs">{e.costed} توب مسعّر</span></div>)}
-      {costedRolls === 0 && <p className="cx-muted text-xs">لا توجد تكلفة مسجّلة على أي توب بعد.</p>}
-      <div className="rounded border border-indigo-100 bg-indigo-50/60 px-3 py-2">
-        <div className="flex items-center justify-between"><b>قيمة البيع المتوقعة (USD)</b><span className="font-mono font-black">{nf(sellUsd)}</span></div>
-        <div className="cx-muted text-xs">{sellRolls} من {totalRolls} توب لصنفها سعر بيع افتراضي مسجّل.</div>
-        {cmpRolls > 0
-          ? <div className="mt-1 flex items-center justify-between text-xs"><span>الربح المتوقع على {cmpRolls} توب (تكلفتها بالدولار وسعر بيعها مسجّل)</span><b className={cmpSell - cmpCost >= 0 ? 'text-emerald-700' : 'text-rose-700'}>{nf(cmpSell - cmpCost)} USD ({cmpCost > 0 ? ((cmpSell - cmpCost) / cmpCost * 100).toFixed(1) : '0'}%)</b></div>
-          : <div className="cx-muted mt-1 text-xs">لا توجد أتواب بتكلفة بالدولار وسعر بيع معاً لحساب الربح بعد.</div>}
-      </div>
-      {costedRolls < totalRolls && <p className="rounded bg-amber-50 p-2 text-xs font-bold text-amber-800">{totalRolls - costedRolls} من {totalRolls} توب بلا تكلفة مسجّلة، وهي غير داخلة في القيمة أعلاه — أكمل التكاليف لتصبح القيمة دقيقة.</p>}
-    </div>}
-  </ChartCard>;
-}
-
 function InventoryCharts({ a }: { a?: Analytics | null }) {
   const label: Record<string, string> = { AVAILABLE: 'متاح', RESERVED: 'محجوز', DAMAGED: 'معزول/تالف' };
   return <div className="cx-charts mt-3">
-    <InventoryValuation a={a} />
     <ChartCard title="المخزون حسب الحالة (أمتار)" empty={a && !a.inventoryByStatus.length ? 'لا أتواب.' : !a ? 'جارٍ التحميل…' : undefined}>
       {a && <HBars unit="م" legend={['أمتار']} items={a.inventoryByStatus.map((s) => ({ label: `${label[s.status] ?? s.status} (${s.rolls} توب)`, values: [s.meters] }))} />}
     </ChartCard>
