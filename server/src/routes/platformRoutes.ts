@@ -5,7 +5,7 @@ import { authenticateRequest, requirePlatformAdmin } from '../middleware/auth.js
 import { sendError } from '../middleware/errorHandler.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { getPlatformOverview, periodFromQuery } from '../services/platformOverviewService.js';
-import { canSeeAdminCost, listCostGroups, listCostRolls, listDelegates, profitability, rateHistory, setDelegates, setRates, type ProfitDimension } from '../services/adminCostService.js';
+import { applyBulkCost, canSeeAdminCost, listCostBatches, listCostGroups, listCostRolls, listDelegates, parseAnalysisFx, previewBulkCost, profitability, rateHistory, setDefaultSellingPrices, setDelegates, setRates, stockCostTable, stockValuation, type PricingStatus, type ProfitDimension } from '../services/adminCostService.js';
 import { ALERT_TYPES, actOnAlert, branchSummary, getAlertSettings, listAlerts, listPendingDecisions, liquidityForecast, saveAlertSettings, syncAlerts } from '../services/alertCenterService.js';
 import { getBranchAnalytics } from '../services/managementAnalyticsService.js';
 import { getPrefs, parsePrefs, resetPrefs, savePrefs } from '../services/dashboardPrefsService.js';
@@ -134,6 +134,64 @@ export const platformRoutes: FastifyPluginAsync = async (app) => {
     let p; try { p = periodFromQuery(req.query as Record<string, string>); } catch (e) { return handle(reply, e); }
     const by = (['item', 'color', 'roll', 'customer', 'invoice', 'creator'] as const).find((d) => d === (req.query as Record<string, string>).by) ?? 'item';
     return { ok: true, data: await profitability(getPool(), id, p.from, p.to, by as ProfitDimension) };
+  });
+  // ── التسعير الإداري الجماعي وقيمة المخزون بالتكلفة (للمالك أو المفوَّض فقط؛ كله إداري ولا يمسّ المحاسبة) ──
+  const uuid = z.string().uuid();
+  const stockFilters = (q: Record<string, string>) => ({
+    warehouseId: uuid.safeParse(q.warehouseId).success ? q.warehouseId : null,
+    search: q.search?.trim() || null,
+    unit: q.unit === 'LENGTH' || q.unit === 'WEIGHT' ? (q.unit as 'LENGTH' | 'WEIGHT') : null,
+  });
+  app.get('/admin-cost/stock', { preHandler: costGuard }, async (req, reply) => {
+    const id = await branchOf(req, reply); if (!id) return;
+    const q = req.query as Record<string, string>;
+    const status = (['all', 'unpriced', 'priced', 'partial'] as const).find((x) => x === q.status) ?? 'all';
+    try { return { ok: true, data: await stockCostTable(getPool(), id, { ...stockFilters(q), status: status as PricingStatus }, parseAnalysisFx(q.fx)) }; } catch (e) { return handle(reply, e); }
+  });
+  app.get('/admin-cost/valuation', { preHandler: costGuard }, async (req, reply) => {
+    const id = await branchOf(req, reply); if (!id) return;
+    const q = req.query as Record<string, string>;
+    try { return { ok: true, data: await stockValuation(getPool(), id, parseAnalysisFx(q.fx), stockFilters(q)) }; } catch (e) { return handle(reply, e); }
+  });
+  const bulkBody = z.object({
+    selection: z.object({
+      groups: z.array(z.object({ itemId: uuid, colorId: uuid.nullable() })).max(3000).optional(), rollIds: z.array(uuid).max(20000).optional(),
+      warehouseId: uuid.nullable().optional(), unit: z.enum(['LENGTH', 'WEIGHT']).nullable().optional(), allUnpriced: z.boolean().optional(),
+    }).strict(),
+    cost: z.number().positive().max(1e9), basis: z.enum(['METER', 'KG']), currency: z.string().regex(/^[A-Za-z]{2,8}$/),
+    mode: z.enum(['MISSING_ONLY', 'ALL']).default('MISSING_ONLY'), setAsDefault: z.boolean().optional(), note: z.string().max(300).nullable().optional(),
+  }).strict();
+  app.post('/admin-cost/bulk-preview', { preHandler: costGuard }, async (req, reply) => {
+    const id = await branchOf(req, reply); if (!id) return;
+    const p = bulkBody.safeParse(req.body); if (!p.success) return sendError(reply, 400, 'بيانات التسعير الجماعي غير صالحة', 'VALIDATION');
+    try { return { ok: true, data: await previewBulkCost(getPool(), id, p.data) }; } catch (e) { return handle(reply, e); }
+  });
+  app.post('/admin-cost/bulk-apply', { preHandler: costGuard }, async (req, reply) => {
+    const id = await branchOf(req, reply); if (!id) return;
+    const p = bulkBody.safeParse(req.body); if (!p.success) return sendError(reply, 400, 'بيانات التسعير الجماعي غير صالحة', 'VALIDATION');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const r = await applyBulkCost(client, id, req.user!.sub, p.data);
+      await client.query('COMMIT');
+      return { ok: true, data: r };
+    } catch (e) { await client.query('ROLLBACK'); return handle(reply, e); } finally { client.release(); }
+  });
+  app.put('/admin-cost/selling-prices', { preHandler: costGuard }, async (req, reply) => {
+    const id = await branchOf(req, reply); if (!id) return;
+    const p = z.object({ items: z.array(z.object({ itemId: uuid, price: z.number().positive().max(1e9) })).min(1).max(1000), note: z.string().max(300).nullable().optional() }).strict().safeParse(req.body);
+    if (!p.success) return sendError(reply, 400, 'بيانات أسعار البيع غير صالحة', 'VALIDATION');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const r = await setDefaultSellingPrices(client, id, req.user!.sub, p.data.items, p.data.note);
+      await client.query('COMMIT');
+      return { ok: true, data: r };
+    } catch (e) { await client.query('ROLLBACK'); return handle(reply, e); } finally { client.release(); }
+  });
+  app.get('/admin-cost/batches', { preHandler: costGuard }, async (req, reply) => {
+    const id = await branchOf(req, reply); if (!id) return;
+    return { ok: true, data: await listCostBatches(getPool(), id) };
   });
   app.get('/admin-cost/delegates', { preHandler: ownerOnly }, async (req, reply) => {
     const id = await branchOf(req, reply); if (!id) return;
