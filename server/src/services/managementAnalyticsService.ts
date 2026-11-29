@@ -52,6 +52,15 @@ export async function getBranchAnalytics(db: Db, companyId: string, period: Peri
   const byWarehouse = await q<{ name: string; n: string; m: string }>(
     `SELECT w.name, count(*)::text AS n, COALESCE(sum(CASE WHEN r.entry_basis='WEIGHT' THEN 0 ELSE r.length_m END),0)::text AS m FROM fabric_rolls r JOIN warehouses w ON w.id=r.warehouse_id WHERE r.company_id=$1 AND r.status IN ('AVAILABLE','RESERVED') GROUP BY 1 ORDER BY sum(CASE WHEN r.entry_basis='WEIGHT' THEN 0 ELSE r.length_m END) DESC LIMIT 20`);
 
+  // قيمة المخزون بسعر التكلفة (unit_cost للتوب): لكل مستودع وعملة. الأتواب بلا تكلفة تُعدّ ولا تُقيَّم (لا تخمين).
+  // الوزني: التكلفة × الكغ؛ بالطول: التكلفة × الأمتار. المقارنة مع سعر البيع (الربح) لاحقاً.
+  const valuation = await q<{ name: string; currency: string; n: string; costed: string; v: string }>(
+    `SELECT w.name, COALESCE(NULLIF(r.currency_code,''),'—') AS currency, count(*)::text AS n,
+            count(*) FILTER (WHERE COALESCE(r.unit_cost,0) > 0)::text AS costed,
+            COALESCE(sum(COALESCE(r.unit_cost,0) * CASE WHEN r.entry_basis='WEIGHT' THEN COALESCE(r.actual_weight_kg, r.calculated_weight_kg, 0) ELSE r.length_m END),0)::text AS v
+       FROM fabric_rolls r JOIN warehouses w ON w.id=r.warehouse_id
+      WHERE r.company_id=$1 AND r.status IN ('AVAILABLE','RESERVED') GROUP BY 1, 2 ORDER BY 1, 2`);
+
   return {
     period, bucketUnit: unit as 'day' | 'month',
     sales: toPoints(sales), purchases: toPoints(purchases), receipts: toPoints(receipts), payments: toPoints(payments),
@@ -59,5 +68,6 @@ export async function getBranchAnalytics(db: Db, companyId: string, period: Peri
     customerAging: [...aging.values()], agingNote: 'التقادم من تاريخ الفاتورة على المتبقي الفعلي (لا تواريخ استحقاق مخزَّنة)، والمتبقي غير المفسَّر بفواتير مفتوحة في «غير مخصص».',
     inventoryByStatus: byStatus.map((r) => ({ status: r.status, rolls: Number(r.n), meters: Number(r.m), kg: Number(r.kg) })),
     inventoryByWarehouse: byWarehouse.map((r) => ({ warehouse: r.name, rolls: Number(r.n), meters: Number(r.m) })),
+    inventoryValuation: valuation.map((r) => ({ warehouse: r.name, currency: r.currency, rolls: Number(r.n), costedRolls: Number(r.costed), costValue: Number(r.v) })),
   };
 }

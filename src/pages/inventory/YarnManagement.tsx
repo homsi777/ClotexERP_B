@@ -9,7 +9,7 @@ import React, { useEffect, useRef,useState } from 'react';
 import {apiFetch} from '../../lib/api/client';
 import type {YarnLotCreatePayload} from '../../lib/api/yarnLotsApi';
 import {YarnOperationsPanel} from '../../components/inventory/YarnOperationsPanel';
-import { Link } from 'react-router-dom';
+import {YarnProfileLibrary} from '../../components/inventory/YarnProfileLibrary';
 import { useTranslation } from 'react-i18next';
 import { Loader2, Package, Plus, Scale, ShoppingCart } from 'lucide-react';
 import { createFabricItem, listFabricItems, type ApiFabricItem } from '../../lib/api/fabricItemsApi';
@@ -219,7 +219,7 @@ export function YarnManagement() {
   return (
     <div className="max-w-6xl mx-auto space-y-6">
       <YarnOperationsPanel lots={lots} suppliers={suppliers} warehouses={warehouses} onChanged={load}/>
-      <Link to="/inventory/yarn-classes" className="flex items-center justify-between rounded-xl border bg-white p-4 font-bold hover:bg-slate-50"><span>تصنيفات الخيط والنمرة والتركيب (قسم مستقل)</span><span className="text-sm text-indigo-700">فتح ←</span></Link><YarnShortagePanel items={items} lots={lots}/>
+      <section id="yarn-classes" className="space-y-2"><h2 className="text-lg font-black text-slate-900">تصنيفات الخيط (مستقلة عن تصنيفات الأقمشة)</h2><YarnProfileLibrary items={items} defaultOpen/></section><YarnShortagePanel items={items} lots={lots}/>
       <div>
         <h2 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
           <Scale className="w-6 h-6 text-indigo-600" /> {t('pageTitle')}
