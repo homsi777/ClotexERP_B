@@ -21,7 +21,8 @@ type SequentialDocumentKind =
   | 'INTAKE_ORDER'
   | 'INTAKE_DISPATCH_SLIP'
   | 'PURCHASE_RECEIPT'
-  | 'CUT_DISPATCH';
+  | 'CUT_DISPATCH'
+  | 'STOCKTAKE';
 
 const SEQUENTIAL_DOCUMENTS: Record<
   SequentialDocumentKind,
@@ -40,6 +41,7 @@ const SEQUENTIAL_DOCUMENTS: Record<
   INTAKE_DISPATCH_SLIP: { prefix: 'DS', width: 7, table: 'intake_dispatch_slips', column: 'slip_no' },
   PURCHASE_RECEIPT: { prefix: 'RC', width: 7, table: 'purchase_receipts', column: 'receipt_no' },
   CUT_DISPATCH: { prefix: 'CQ', width: 7, table: 'roll_cut_dispatches', column: 'dispatch_no' },
+  STOCKTAKE: { prefix: 'ST', width: 7, table: 'stocktake_sessions', column: 'session_no' },
 };
 
 /** أرقام طلبيات العملاء — أرقام فقط (1، 2، 3…) مع دعم التسلسل القديم CO0000001 */

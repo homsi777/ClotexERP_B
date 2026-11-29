@@ -16,6 +16,7 @@ import {
   Warehouse,
   Package,
   Grid3x3,
+  ClipboardCheck,
 } from 'lucide-react';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
 import { canSeePath } from '../../lib/permissionNav';
@@ -38,6 +39,7 @@ const SECTIONS: Section[] = [
       { to: '/inventory/roll-cut', icon: Scissors, labelKey: 'inventory.rollCut' },
       { to: '/inventory/cut-dispatches', icon: Scissors, labelKey: 'inventory.cutDispatches' },
       { to: '/inventory/yarn', icon: Cable, labelKey: 'inventory.yarn' },
+      { to: '/inventory/stocktake', icon: ClipboardCheck, labelKey: 'inventory.stocktake' },
     ],
   },
   {
@@ -59,6 +61,7 @@ const SECTIONS: Section[] = [
     descKey: 'hub.settings.desc',
     cards: [
       { to: '/inventory/categories', icon: FolderTree, labelKey: 'inventory.categories' },
+      { to: '/inventory/yarn-classes', icon: Cable, labelKey: 'inventory.yarnClasses' },
       { to: '/inventory/settings', icon: Settings2, labelKey: 'inventory.settings' },
       { to: '/inventory/bulk-pricing', icon: BadgePercent, labelKey: 'inventory.bulkPricing' },
     ],
