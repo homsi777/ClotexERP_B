@@ -61,7 +61,6 @@ const SECTIONS: Section[] = [
     descKey: 'hub.settings.desc',
     cards: [
       { to: '/inventory/categories', icon: FolderTree, labelKey: 'inventory.categories' },
-      { to: '/inventory/yarn-classes', icon: Cable, labelKey: 'inventory.yarnClasses' },
       { to: '/inventory/settings', icon: Settings2, labelKey: 'inventory.settings' },
       { to: '/inventory/bulk-pricing', icon: BadgePercent, labelKey: 'inventory.bulkPricing' },
     ],

@@ -195,7 +195,6 @@ import { BulkPricing } from './pages/inventory/BulkPricing';
 import { Warehouses } from './pages/inventory/Warehouses';
 import { WarehouseZones } from './pages/inventory/WarehouseZones';
 import { StocktakeList, StocktakeDetailPage } from './pages/inventory/Stocktake';
-import { YarnClasses } from './pages/inventory/YarnClasses';
 import { Transfers } from './pages/inventory/Transfers';
 import { Depreciation } from './pages/inventory/Depreciation';
 import { Categories } from './pages/inventory/Categories';
@@ -305,7 +304,7 @@ export default function App() {
             <Route path="inventory/zones" element={<WarehouseZones />} />
             <Route path="inventory/stocktake" element={<StocktakeList />} />
             <Route path="inventory/stocktake/:id" element={<StocktakeDetailPage />} />
-            <Route path="inventory/yarn-classes" element={<YarnClasses />} />
+            <Route path="inventory/yarn-classes" element={<Navigate to="/inventory/yarn#yarn-classes" replace />} />
             <Route path="inventory/transfers" element={<Transfers />} />
             <Route path="inventory/depreciation" element={<Depreciation />} />
             <Route path="inventory/categories" element={<Categories />} />
