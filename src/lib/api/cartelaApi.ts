@@ -98,6 +98,17 @@ export async function listCartelaLabels(search = ''): Promise<CartelaLabelListIt
   return res.data;
 }
 
+export interface CartelaLinkSuggestion {
+  cartela_id: string; title: string; art_code: string; design_no: string; serial_no: string;
+  item_id: string; item_name: string; internal_code: string | null; rolls_in_stock: number;
+}
+
+/** كارتيلات خارجية غير مربوطة لها صنف مطابق في المخزون (للتنبيه بالربط). */
+export async function getCartelaLinkSuggestions(): Promise<CartelaLinkSuggestion[]> {
+  const res = await apiFetch<{ ok: boolean; data: CartelaLinkSuggestion[] }>('/api/cartela/link-suggestions');
+  return res.data;
+}
+
 export async function getCartelaLabel(id: string): Promise<CartelaLabelDto> {
   const res = await apiFetch<{ ok: boolean; data: CartelaLabelDto }>(`/api/cartela/${id}`);
   return res.data;

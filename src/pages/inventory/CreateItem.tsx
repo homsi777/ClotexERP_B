@@ -10,6 +10,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { getIntakeOperation, finalizeIntakeOperation, type ApiIntakeOperation } from '../../lib/api/intakeOperationsApi';
 import { listCustomers, type ApiCustomer } from '../../lib/api/customersApi';
 import { autoPrintLabel } from '../../lib/printing/autoPrintLabel';
+import { PrintRollsBar } from '../../components/inventory/PrintRollsBar';
 import { useElectronSettings } from '../../lib/electron/useElectronSettings';
 import type { AdHocLabelInput } from '../../components/labels/LabelCard';
 import { ApiRequestError, getApiBaseUrl, getStoredToken } from '../../lib/api/client';
@@ -304,6 +305,8 @@ const CreateItemForm = ({ receiptJobId }: { receiptJobId?: string }) => {
   const [sellingPrice, setSellingPrice] = useState<number | ''>('');
   
   const [successMessage, setSuccessMessage] = useState('');
+  /** كل الأتواب التي حُفظت في هذه الجلسة — لزر طباعة ستيكراتها دفعة واحدة بعد الانتهاء. */
+  const [sessionRollIds, setSessionRollIds] = useState<string[]>([]);
   const [printWarning, setPrintWarning] = useState('');
   const [draftRolls, setDraftRolls] = useState<DraftRoll[]>([]);
   const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
@@ -1101,6 +1104,7 @@ const CreateItemForm = ({ receiptJobId }: { receiptJobId?: string }) => {
     }
 
     setEditingDraftId(null);
+    setSessionRollIds((prev) => [...prev, ...savedRollIds.filter((id) => !prev.includes(id))]);
     setSuccessMessage(t('toast.allRollsSaved', { count: savedCount }));
     setTimeout(() => setSuccessMessage(''), 5000);
     setLastSavedPrintInput(lastPrintInput);
@@ -1508,6 +1512,8 @@ const CreateItemForm = ({ receiptJobId }: { receiptJobId?: string }) => {
                   )}
                 </div>
               )}
+
+              <PrintRollsBar rollIds={sessionRollIds} onDismiss={() => setSessionRollIds([])} />
 
               {saveError && (
                 <div className="bg-rose-50 text-rose-700 p-4 rounded-xl border border-rose-200 font-bold text-center shadow-sm">

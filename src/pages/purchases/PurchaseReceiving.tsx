@@ -6,6 +6,7 @@ import type { LotInput, ReceiptLineInput, ReceiptView, ReceivingInvoice, Receivi
 import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
 import { listSuppliers, type ApiSupplier } from '../../lib/api/suppliersApi';
 import { ReceiptRollActions } from '../../components/purchases/ReceiptRollActions';
+import { PrintRollsBar } from '../../components/inventory/PrintRollsBar';
 import { listCatalog, listOperatingWarehouses, type CatalogItem, type OperatingWarehouse } from '../../lib/api/purchaseCatalogApi';
 
 const nf = (n: number, d = 3) => n.toLocaleString('en-US', { maximumFractionDigits: d });
@@ -28,6 +29,8 @@ export function PurchaseReceiving() {
   const [wh, setWh] = useState<ApiWarehouse[]>([]), [sup, setSup] = useState<ApiSupplier[]>([]);
   const [f, setF] = useState<api.ReceivingFilters>({}), [open, setOpen] = useState<string | null>(null), [detail, setDetail] = useState<ReceiptView[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null), [linking, setLinking] = useState<ReceiptView | null>(null);
+  /** أتواب الاستلام الذي حُفظ للتو — لطباعة ستيكراتها بزر. */
+  const [justReceived, setJustReceived] = useState<string[]>([]);
 
   const load = useCallback(async () => {
     setLoading(true); setErr('');
@@ -38,6 +41,7 @@ export function PurchaseReceiving() {
   const expand = async (id: string) => { if (open === id) { setOpen(null); return; } setOpen(id); try { setDetail((await api.getReceivingInvoice(id)).receipts); } catch { setDetail([]); } };
 
   return <div className="space-y-4" dir="rtl">
+    <PrintRollsBar rollIds={justReceived} onDismiss={() => setJustReceived([])} />
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><h1 className="text-2xl font-black text-slate-900">استلام المشتريات في المخازن</h1><p className="text-sm text-slate-500">ابحث عن فاتورة المورد وسجّل الاستلام كاملاً أو على دفعات. لا تظهر هنا الأسعار ولا إجماليات الفاتورة.</p></div>
       <div className="flex flex-wrap gap-2"><Link to="/purchases/new-invoice" className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-3 py-2 text-sm font-bold text-white"><FilePlus2 className="h-4 w-4" />فاتورة شراء جديدة</Link><button type="button" onClick={() => setDraft({ pending: true })} className="inline-flex items-center gap-1 rounded-xl border bg-white px-3 py-2 text-sm font-bold"><PackagePlus className="h-4 w-4" />استلام قبل وصول الفاتورة</button>
@@ -88,12 +92,12 @@ export function PurchaseReceiving() {
       <p className="text-xs text-slate-500">الاستلام المعلّق يُسجَّل بلا قيد مالي ولا قيمة افتراضية، ويُربط بالفاتورة عند وصولها.</p>
     </div>}
 
-    {draft && <ReceiveDialog draft={draft} warehouses={wh} suppliers={sup} onClose={() => setDraft(null)} onDone={() => { setDraft(null); void load(); if (open) void expand(open).then(() => expand(open)); }} />}
+    {draft && <ReceiveDialog draft={draft} warehouses={wh} suppliers={sup} onClose={() => setDraft(null)} onDone={(rollIds) => { setDraft(null); if (rollIds?.length) setJustReceived(rollIds); void load(); if (open) void expand(open).then(() => expand(open)); }} />}
     {linking && <LinkDialog receipt={linking} onClose={() => setLinking(null)} onDone={() => { setLinking(null); void load(); }} />}
   </div>;
 }
 
-function ReceiveDialog({ draft, warehouses, suppliers, onClose, onDone }: { draft: Draft; warehouses: ApiWarehouse[]; suppliers: ApiSupplier[]; onClose: () => void; onDone: () => void }) {
+function ReceiveDialog({ draft, warehouses, suppliers, onClose, onDone }: { draft: Draft; warehouses: ApiWarehouse[]; suppliers: ApiSupplier[]; onClose: () => void; onDone: (rollIds?: string[]) => void }) {
   const line = draft.line;
   const [warehouseId, setWarehouseId] = useState(line?.warehouseId ?? ''), [supplierId, setSupplierId] = useState(draft.invoice?.supplierId ?? ''), [notes, setNotes] = useState('');
   const [kind, setKind] = useState<api.MaterialKind>(line?.materialKind ?? 'FABRIC'), [unit, setUnit] = useState<api.ReceiveUnit>((line?.unit as api.ReceiveUnit) ?? 'meter'), [description, setDescription] = useState(line?.description ?? '');
@@ -115,8 +119,8 @@ function ReceiveDialog({ draft, warehouses, suppliers, onClose, onDone }: { draf
       if (kind === 'FABRIC') l.rolls = rolls.filter((r) => r.lengthM || r.weightKg).map((r) => ({ ...r }));
       else if (kind === 'YARN') l.lots = lots.filter((x) => x.weightKg > 0);
       else { l.quantity = Number(qty); if (!sameUnit) l.conversionFactor = Number(factor) || undefined; l.catalogItemId = catalogId || null; l.operatingWarehouseId = opWhId || null; }
-      await api.createReceipt({ invoiceId: draft.invoice?.id ?? null, supplierId: draft.invoice ? undefined : supplierId, warehouseId: kind === 'OTHER' ? null : warehouseId, notes: notes || undefined, lines: [l] });
-      onDone();
+      const saved = await api.createReceipt({ invoiceId: draft.invoice?.id ?? null, supplierId: draft.invoice ? undefined : supplierId, warehouseId: kind === 'OTHER' ? null : warehouseId, notes: notes || undefined, lines: [l] });
+      onDone(saved.rollIds);
     } catch (e) { setErr(msg(e)); } finally { setBusy(false); }
   };
   const upd = <T,>(arr: T[], i: number, patch: Partial<T>, set: (v: T[]) => void) => set(arr.map((x, j) => (j === i ? { ...x, ...patch } : x)));

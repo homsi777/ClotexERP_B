@@ -224,6 +224,29 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     return reply.send({ ok: true });
   });
 
+  /**
+   * تنبيه الربط: كارتيلات خارجية (غير مربوطة بصنف) يطابق كود الصنف/اسمه فيها صنفاً موجوداً في المخزون —
+   * يُنبَّه المستخدم لربطها بالصنف لسهولة المتابعة. قراءة فقط، لا تغيّر أي بيانات.
+   */
+  app.get('/link-suggestions', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const r = await getPool().query(
+      `SELECT cl.id AS cartela_id, cl.title, cl.art_code, cl.design_no, cl.serial_no,
+              fi.id AS item_id, fi.name AS item_name, fi.internal_code,
+              (SELECT count(*)::int FROM fabric_rolls fr
+                WHERE fr.company_id = fi.company_id AND fr.item_id = fi.id AND fr.status IN ('AVAILABLE','RESERVED')) AS rolls_in_stock
+         FROM cartela_labels cl
+         JOIN fabric_items fi ON fi.company_id = cl.company_id
+          AND COALESCE(fi.is_active, true)
+          AND (lower(btrim(fi.internal_code)) = lower(btrim(cl.art_code)) OR lower(btrim(fi.name)) = lower(btrim(cl.art_code)))
+        WHERE cl.company_id = $1 AND cl.fabric_item_id IS NULL AND btrim(cl.art_code) <> ''
+        ORDER BY rolls_in_stock DESC, cl.updated_at DESC
+        LIMIT 100`,
+      [companyId],
+    );
+    return reply.send({ ok: true, data: r.rows });
+  });
+
   app.get('/', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
     const q = req.query as Record<string, string>;

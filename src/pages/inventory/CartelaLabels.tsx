@@ -38,6 +38,8 @@ import {
   deleteCartelaFiberType,
   deleteCartelaLabel,
   getCartelaLabel,
+  getCartelaLinkSuggestions,
+  type CartelaLinkSuggestion,
   listCartelaFiberTypes,
   listCartelaLabels,
   parseCompositionLines,
@@ -201,6 +203,10 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
   const [selectedColorId, setSelectedColorId] = useState<string>('');
   const [linkedItemLabel, setLinkedItemLabel] = useState<string | null>(null);
   const [missingCompositionNotice, setMissingCompositionNotice] = useState(false);
+  /** تنبيه: كارتيلات خارجية لها صنف مطابق في المخزون ولم تُربط به بعد. */
+  const [linkSuggestions, setLinkSuggestions] = useState<CartelaLinkSuggestion[]>([]);
+  const refreshLinkSuggestions = React.useCallback(() => { void getCartelaLinkSuggestions().then(setLinkSuggestions).catch(() => setLinkSuggestions([])); }, []);
+  React.useEffect(() => { refreshLinkSuggestions(); }, [refreshLinkSuggestions, selectedId]);
 
   const labelData: CartelaLabelData = useMemo(
     () => ({
@@ -819,6 +825,24 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
 
   return (
     <div className="max-w-[1400px] mx-auto space-y-6" dir="rtl">
+      {linkSuggestions.length > 0 && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-4" role="alert">
+          <p className="font-black text-amber-900">تنبيه: {linkSuggestions.length} كارتيلة خارجية لها صنف مطابق في المخزون ولم تُربط به — اربطها لسهولة المتابعة</p>
+          <ul className="mt-2 space-y-1.5 text-sm">
+            {linkSuggestions.slice(0, 8).map((s) => (
+              <li key={`${s.cartela_id}-${s.item_id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white/70 px-3 py-1.5">
+                <span><b>{s.art_code}</b>{s.design_no ? ` · ${s.design_no}` : ''} ⟷ صنف المخزون <b>{s.item_name}</b>{s.internal_code ? ` (${s.internal_code})` : ''} · {s.rolls_in_stock} توب متاح</span>
+                <button
+                  type="button"
+                  onClick={() => { void loadOne(s.cartela_id).then(() => setItemQuery(s.internal_code || s.item_name)); }}
+                  className="rounded-lg bg-amber-600 px-3 py-1 text-xs font-black text-white hover:bg-amber-700"
+                >فتح للربط</button>
+              </li>
+            ))}
+          </ul>
+          {linkSuggestions.length > 8 && <p className="mt-1 text-xs text-amber-800">و{linkSuggestions.length - 8} أخرى…</p>}
+        </div>
+      )}
       <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
         <div className="flex items-center gap-4">
           <button

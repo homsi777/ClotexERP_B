@@ -13,6 +13,7 @@ import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
 import { getNextRollBarcode } from '../../lib/api/fabricRollsApi';
 import { SUPPORTED_CURRENCIES, getCurrencyName } from '../../lib/currency';
 import { useToast } from '../../components/NonBlockingToast';
+import { PrintRollsBar } from '../../components/inventory/PrintRollsBar';
 import { ApiRequestError } from '../../lib/api/client';
 import { renderExternalJobDispatchA4Html } from '../../lib/printing/renderExternalJobDispatchA4';
 import { openDocumentPrintWindow } from '../../lib/printing/documentPrint';
@@ -31,6 +32,8 @@ export const ExternalJobReceipt = () => {
 
   const [job, setJob] = useState<ExternalJobDetail | null>(null);
   const [loading, setLoading] = useState(true);
+  /** سطور استُلمت للتو من المصنعية — لطباعة ستيكرات أتواب الاستلام بزر. */
+  const [recvLineIds, setRecvLineIds] = useState<string[]>([]);
 
   const [feeAmount, setFeeAmount] = useState('');
   const [feeCurrencyCode, setFeeCurrencyCode] = useState('USD');
@@ -231,8 +234,11 @@ export const ExternalJobReceipt = () => {
   const canPostFee = canEditFee && job.fee_amount != null;
   const canVoid = job.document_status === 'CONFIRMED' && receivedLines.length === 0;
 
+  const justReceivedRollIds = job.lines.filter((l) => recvLineIds.includes(l.id)).map((l) => l.roll_id);
+
   return (
     <div className="max-w-5xl mx-auto space-y-6" dir="rtl">
+      <PrintRollsBar rollIds={justReceivedRollIds} title="الأتواب المستلمة من المصنعية" onDismiss={() => setRecvLineIds([])} />
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div className="flex items-center gap-4">
           <button onClick={() => navigate(back)} className="p-2 bg-white border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 transition">
@@ -569,7 +575,7 @@ export const ExternalJobReceipt = () => {
                     jobId={job.id}
                     line={line}
                     defaultWastePct={null}
-                    onReceived={() => void load()}
+                    onReceived={() => { setRecvLineIds((p) => [...p, line.id]); void load(); }}
                   />
                 ))}
               </div>

@@ -69,6 +69,14 @@ test('cartela barcode lookup works everywhere after QR moved to the company webs
     assert.equal(r2.json().data.id, cart);
     const r3 = await look('https://www.clotexco.com');
     assert.ok(r3.statusCode === 404 || (r3.statusCode === 200 && !r3.json().data?.id), `website QR must not match a cartela: ${r3.statusCode} ${r3.body}`);
+    // 5) تنبيه الربط: كارتيلة خارجية (غير مربوطة) تطابق صنفاً في المخزون تظهر في الاقتراحات، وتختفي بعد ربطها
+    const item = randomUUID();
+    await db.query("INSERT INTO fabric_items(id,company_id,name,internal_code,is_active) VALUES ($1,$2,'ANDRIA OXFORD','7201',true)", [item, company]);
+    const sg = async () => (await app.inject({ method: 'GET', url: '/api/cartela/link-suggestions', headers: { authorization: `Bearer ${tok}` } })).json().data as Array<{ cartela_id: string; item_id: string }>;
+    const before = await sg();
+    assert.ok(before.some((x) => x.cartela_id === cart && x.item_id === item), 'الكارتيلة الخارجية تُقترح للربط بصنفها');
+    await db.query('UPDATE cartela_labels SET fabric_item_id=$1 WHERE id=$2', [item, cart]);
+    assert.ok(!(await sg()).some((x) => x.cartela_id === cart), 'بعد الربط يختفي التنبيه');
     setPoolOverrideForTests(null);
   } finally {
     await db.query('ROLLBACK').catch(() => undefined);
