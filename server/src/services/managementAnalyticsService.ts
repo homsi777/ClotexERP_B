@@ -54,11 +54,18 @@ export async function getBranchAnalytics(db: Db, companyId: string, period: Peri
 
   // قيمة المخزون بسعر التكلفة (unit_cost للتوب): لكل مستودع وعملة. الأتواب بلا تكلفة تُعدّ ولا تُقيَّم (لا تخمين).
   // الوزني: التكلفة × الكغ؛ بالطول: التكلفة × الأمتار. المقارنة مع سعر البيع (الربح) لاحقاً.
-  const valuation = await q<{ name: string; currency: string; n: string; costed: string; v: string }>(
+  const valuation = await q<{ name: string; currency: string; n: string; costed: string; v: string; sell_n: string; sell_v: string; cmp_n: string; cmp_cost: string; cmp_sell: string }>(
     `SELECT w.name, COALESCE(NULLIF(r.currency_code,''),'—') AS currency, count(*)::text AS n,
             count(*) FILTER (WHERE COALESCE(r.unit_cost,0) > 0)::text AS costed,
-            COALESCE(sum(COALESCE(r.unit_cost,0) * CASE WHEN r.entry_basis='WEIGHT' THEN COALESCE(r.actual_weight_kg, r.calculated_weight_kg, 0) ELSE r.length_m END),0)::text AS v
-       FROM fabric_rolls r JOIN warehouses w ON w.id=r.warehouse_id
+            COALESCE(sum(COALESCE(r.unit_cost,0) * CASE WHEN r.entry_basis='WEIGHT' THEN COALESCE(r.actual_weight_kg, r.calculated_weight_kg, 0) ELSE r.length_m END),0)::text AS v,
+            -- سعر البيع الافتراضي للصنف بالدولار (جواب بشير): قيمة البيع لكل الأتواب التي لصنفها سعر
+            count(*) FILTER (WHERE COALESCE(fi.default_selling_price,0) > 0)::text AS sell_n,
+            COALESCE(sum(fi.default_selling_price * CASE WHEN r.entry_basis='WEIGHT' THEN COALESCE(r.actual_weight_kg, r.calculated_weight_kg, 0) ELSE r.length_m END) FILTER (WHERE COALESCE(fi.default_selling_price,0) > 0),0)::text AS sell_v,
+            -- مقارنة الربح: فقط الأتواب التي تكلفتها بالدولار ولها سعر بيع (لا تحويل عملات بالتخمين)
+            count(*) FILTER (WHERE r.currency_code='USD' AND COALESCE(r.unit_cost,0) > 0 AND COALESCE(fi.default_selling_price,0) > 0)::text AS cmp_n,
+            COALESCE(sum(r.unit_cost * CASE WHEN r.entry_basis='WEIGHT' THEN COALESCE(r.actual_weight_kg, r.calculated_weight_kg, 0) ELSE r.length_m END) FILTER (WHERE r.currency_code='USD' AND COALESCE(r.unit_cost,0) > 0 AND COALESCE(fi.default_selling_price,0) > 0),0)::text AS cmp_cost,
+            COALESCE(sum(fi.default_selling_price * CASE WHEN r.entry_basis='WEIGHT' THEN COALESCE(r.actual_weight_kg, r.calculated_weight_kg, 0) ELSE r.length_m END) FILTER (WHERE r.currency_code='USD' AND COALESCE(r.unit_cost,0) > 0 AND COALESCE(fi.default_selling_price,0) > 0),0)::text AS cmp_sell
+       FROM fabric_rolls r JOIN warehouses w ON w.id=r.warehouse_id JOIN fabric_items fi ON fi.id=r.item_id
       WHERE r.company_id=$1 AND r.status IN ('AVAILABLE','RESERVED') GROUP BY 1, 2 ORDER BY 1, 2`);
 
   return {
@@ -68,6 +75,6 @@ export async function getBranchAnalytics(db: Db, companyId: string, period: Peri
     customerAging: [...aging.values()], agingNote: 'التقادم من تاريخ الفاتورة على المتبقي الفعلي (لا تواريخ استحقاق مخزَّنة)، والمتبقي غير المفسَّر بفواتير مفتوحة في «غير مخصص».',
     inventoryByStatus: byStatus.map((r) => ({ status: r.status, rolls: Number(r.n), meters: Number(r.m), kg: Number(r.kg) })),
     inventoryByWarehouse: byWarehouse.map((r) => ({ warehouse: r.name, rolls: Number(r.n), meters: Number(r.m) })),
-    inventoryValuation: valuation.map((r) => ({ warehouse: r.name, currency: r.currency, rolls: Number(r.n), costedRolls: Number(r.costed), costValue: Number(r.v) })),
+    inventoryValuation: valuation.map((r) => ({ warehouse: r.name, currency: r.currency, rolls: Number(r.n), costedRolls: Number(r.costed), costValue: Number(r.v), sellRolls: Number(r.sell_n), sellValueUsd: Number(r.sell_v), cmpRolls: Number(r.cmp_n), cmpCostUsd: Number(r.cmp_cost), cmpSellUsd: Number(r.cmp_sell) })),
   };
 }
