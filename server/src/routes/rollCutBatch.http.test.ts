@@ -4,8 +4,8 @@ import { readFile, readdir } from 'node:fs/promises';
 import { test } from 'node:test';
 import pg from 'pg';
 
-/** قص عدة خامات لنفس الزبون دفعة واحدة: ذرّي، يعيد استخدام محرك القص، فاتورة لكل قصة مسعَّرة. */
-test('roll cut batch: several materials for one customer in a single atomic request', {
+/** إرسالية قص: عدة خامات لنفس الزبون بوثيقة واحدة، تُسعَّر من داخلها بفاتورة بيع واحدة، وذرّية. */
+test('cut dispatch: several materials for one customer, priced inside as one sales invoice', {
   skip: process.env.CLOTEX_MANUFACTURING_LOCAL_TESTS !== '1',
 }, async () => {
   const url = new URL(process.env.CLOTEX_MANUFACTURING_TEST_DATABASE_URL ?? '');
@@ -52,39 +52,70 @@ test('roll cut batch: several materials for one customer in a single atomic requ
     const rA = await mk(itA, '0002001', 100), rB = await mk(itB, '0002002', 80), rC = await mk(itC, '0002003', 60);
     const len = async (id: string) => Number((await q('SELECT length_m FROM fabric_rolls WHERE id=$1', [id]))[0].length_m);
 
-    // 1) دفعة مسعَّرة: ثلاث خامات لنفس الزبون → ثلاث فواتير مؤكدة (فاتورة لكل قص كما المحرك الحالي)
+    // 1) إنشاء الإرسالية: ثلاث خامات لنفس الزبون → إرسالية CQ… واحدة، ثلاثة قصوص معلّقة بلا فواتير، والمخزون يُخصم الآن
     const ok = await call('POST', '/api/inventory/rolls/cut-batch', { customerId: cust, currencyCode: 'USD', cuts: [
-      { originalRollId: rA, cutLengthM: 10, unitPrice: 5 }, { originalRollId: rB, cutLengthM: 20, unitPrice: 6 }, { originalRollId: rC, cutLengthM: 5.5, unitPrice: 7 },
+      { originalRollId: rA, cutLengthM: 10 }, { originalRollId: rB, cutLengthM: 20 }, { originalRollId: rC, cutLengthM: 5.5 }, { originalRollId: rA, cutLengthM: 4 },
     ] });
     assert.equal(ok.statusCode, 201, ok.body);
-    const res = ok.json().data.results as Array<{ pricingStatus: string; invoice: { invoiceNo: string } | null; originalRoll: { remainingLengthM: number }; cutPiece: { barcode: string } }>;
-    assert.equal(res.length, 3);
-    assert.deepEqual(res.map((r) => r.pricingStatus), ['PRICED', 'PRICED', 'PRICED']);
-    assert.equal(new Set(res.map((r) => r.invoice!.invoiceNo)).size, 3, 'فاتورة مستقلة لكل قصة');
-    assert.deepEqual([await len(rA), await len(rB), await len(rC)], [90, 60, 54.5]);
-    const invs = await q("SELECT total_amount::float AS t, customer_id FROM sales_invoices WHERE company_id=$1 AND document_status='CONFIRMED' ORDER BY total_amount", [co]);
-    assert.deepEqual(invs.map((r) => r.t), [38.5, 50, 120]);
-    assert.ok(invs.every((r) => r.customer_id === cust), 'كلها لنفس الزبون');
+    const data = ok.json().data as { dispatch: { id: string; dispatchNo: string }; results: Array<{ pricingStatus: string; invoice: unknown }> };
+    assert.match(data.dispatch.dispatchNo, /^CQ\d{7}$/);
+    assert.equal(data.results.length, 4);
+    assert.ok(data.results.every((r) => r.pricingStatus === 'PENDING' && r.invoice === null), 'لا فواتير عند القص');
+    assert.deepEqual([await len(rA), await len(rB), await len(rC)], [86, 60, 54.5]);
+    assert.equal((await q('SELECT count(*)::int AS n FROM sales_invoices WHERE company_id=$1', [co]))[0].n, 0);
+    // حركات المخزون تحمل رقم الإرسالية كمرجع (ربط سجلي)
+    const mv = await q("SELECT count(*)::int AS n FROM inventory_movements WHERE company_id=$1 AND movement_type='CUT' AND reference_no=$2", [co, data.dispatch.dispatchNo]);
+    assert.equal(mv[0].n, 4);
 
-    // 2) ذرّية: قصة غير صالحة (أطول من التوب) تُلغي الدفعة كلها — لا خصم لأي توب
+    // 2) تفاصيل الإرسالية والقائمة
+    const det = (await call('GET', `/api/inventory/rolls/cut-dispatches/${data.dispatch.id}`)).json().data;
+    assert.equal(det.status, 'UNPRICED');
+    assert.equal(det.customerName, 'عميل');
+    assert.equal(det.lines.length, 4);
+    assert.deepEqual(det.lines.map((l: { cutLengthM: number }) => l.cutLengthM).sort((a: number, b: number) => a - b), [4, 5.5, 10, 20]);
+    const list = (await call('GET', '/api/inventory/rolls/cut-dispatches')).json().data as Array<{ dispatchNo: string; rolls: number; totalMeters: number }>;
+    assert.equal(list[0].dispatchNo, data.dispatch.dispatchNo);
+    assert.equal(list[0].rolls, 4);
+    assert.equal(list[0].totalMeters, 39.5);
+
+    // 3) التسعير من داخل الإرسالية: سعر لكل مجموعة (خامة+لون) → فاتورة بيع واحدة بأربعة سطور
+    const bad = await call('POST', `/api/inventory/rolls/cut-dispatches/${data.dispatch.id}/price`, { groups: [{ itemId: itA, unitPrice: 5 }] });
+    assert.equal(bad.statusCode, 400, 'مجموعة بلا سعر ترفض التسعير');
+    const priced = await call('POST', `/api/inventory/rolls/cut-dispatches/${data.dispatch.id}/price`, { currencyCode: 'USD', groups: [
+      { itemId: itA, unitPrice: 5 }, { itemId: itB, unitPrice: 6 }, { itemId: itC, unitPrice: 7 },
+    ] });
+    assert.equal(priced.statusCode, 200, priced.body);
+    const invId = priced.json().data.invoice.id as string;
+    const invs = await q("SELECT id, total_amount::float AS t, customer_id, document_status, notes FROM sales_invoices WHERE company_id=$1", [co]);
+    assert.equal(invs.length, 1, 'فاتورة بيع واحدة للإرسالية');
+    assert.equal(invs[0].document_status, 'CONFIRMED');
+    assert.equal(invs[0].customer_id, cust);
+    assert.equal(invs[0].t, (10 + 4) * 5 + 20 * 6 + 5.5 * 7, 'مجموع السطور بحسب سعر مجموعة كل خامة');
+    assert.match(String(invs[0].notes), new RegExp(data.dispatch.dispatchNo));
+    assert.equal((await q('SELECT count(*)::int AS n FROM sales_invoice_lines WHERE invoice_id=$1', [invId]))[0].n, 4);
+    assert.equal((await q("SELECT count(*)::int AS n FROM fabric_roll_cuts WHERE company_id=$1 AND pricing_status='PRICED' AND sales_invoice_id=$2", [co, invId]))[0].n, 4);
+    const after = (await call('GET', `/api/inventory/rolls/cut-dispatches/${data.dispatch.id}`)).json().data;
+    assert.equal(after.status, 'PRICED');
+    assert.equal(after.salesInvoiceId, invId);
+    assert.deepEqual([await len(rA), await len(rB), await len(rC)], [86, 60, 54.5], 'التسعير لا يخصم المخزون مرة ثانية');
+    // لا تسعير مزدوج
+    const again = await call('POST', `/api/inventory/rolls/cut-dispatches/${data.dispatch.id}/price`, { groups: [{ itemId: itA, unitPrice: 5 }, { itemId: itB, unitPrice: 6 }, { itemId: itC, unitPrice: 7 }] });
+    assert.equal(again.statusCode, 400);
+
+    // 4) إلغاء الفاتورة يعيد الإرسالية «غير مسعَّرة» والقصوص معلّقة دون استرجاع مخزون مزدوج
+    const vd = await call('POST', `/api/sales-invoices/${invId}/void`);
+    assert.equal(vd.statusCode, 200, vd.body);
+    const reopened = (await call('GET', `/api/inventory/rolls/cut-dispatches/${data.dispatch.id}`)).json().data;
+    assert.equal(reopened.status, 'UNPRICED');
+    assert.equal(reopened.salesInvoiceId, null);
+    assert.equal((await q("SELECT count(*)::int AS n FROM fabric_roll_cuts WHERE company_id=$1 AND pricing_status='PENDING'", [co]))[0].n, 4);
+
+    // 5) ذرّية الإرسالية: قصة غير صالحة تُلغيها كلها
     const before = [await len(rA), await len(rB), await len(rC)];
-    const bad = await call('POST', '/api/inventory/rolls/cut-batch', { customerId: cust, currencyCode: 'USD', cuts: [
-      { originalRollId: rA, cutLengthM: 5, unitPrice: 5 }, { originalRollId: rB, cutLengthM: 999, unitPrice: 6 },
-    ] });
-    assert.equal(bad.statusCode, 400, bad.body);
-    assert.match(String(bad.json().message ?? bad.json().error ?? bad.body), /القصة رقم 2/);
+    const badBatch = await call('POST', '/api/inventory/rolls/cut-batch', { customerId: cust, cuts: [{ originalRollId: rA, cutLengthM: 5 }, { originalRollId: rB, cutLengthM: 999 }] });
+    assert.equal(badBatch.statusCode, 400, badBatch.body);
+    assert.match(String(badBatch.json().message ?? badBatch.json().error ?? badBatch.body), /القصة رقم 2/);
     assert.deepEqual([await len(rA), await len(rB), await len(rC)], before, 'لم يُخصم شيء');
-
-    // 3) دفعة بلا تسعير (للمحاسب لاحقاً): قصوص معلّقة بلا فواتير
-    const pend = await call('POST', '/api/inventory/rolls/cut-batch', { customerId: cust, deferPricing: true, cuts: [
-      { originalRollId: rA, cutLengthM: 4 }, { originalRollId: rB, cutLengthM: 3 },
-    ] });
-    assert.equal(pend.statusCode, 201, pend.body);
-    const pr = pend.json().data.results as Array<{ pricingStatus: string; invoice: unknown }>;
-    assert.deepEqual(pr.map((r) => [r.pricingStatus, r.invoice]), [['PENDING', null], ['PENDING', null]]);
-    assert.deepEqual([await len(rA), await len(rB)], [86, 57]);
-
-    // 4) التحقق من الحدود
     assert.equal((await call('POST', '/api/inventory/rolls/cut-batch', { customerId: cust, cuts: [] })).statusCode, 400);
     setPoolOverrideForTests(null);
   } finally {

@@ -1,0 +1,82 @@
+import { BRAND } from '../../branding';
+import type { CutDispatchDetail } from '../api/rollCutApi';
+import { documentFooterStyles, renderDocumentFooterHtml } from './renderDocumentFooter';
+
+const esc = (s: unknown): string => String(s ?? '')
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const nf = (v: number): string => v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+export interface CutDispatchGroup {
+  key: string;
+  itemId: string;
+  colorId: string | null;
+  material: string;
+  materialCode: string;
+  colour: string;
+  colourCode: string;
+  rolls: number;
+  meters: number;
+  unitPrice: number | null;
+}
+
+/** تجميع قصات الإرسالية بحسب الخامة + اللون (كمجموعات فاتورة البيع) مع سعر المتر إن وُجد. */
+export function groupDispatchLines(d: CutDispatchDetail): CutDispatchGroup[] {
+  const map = new Map<string, CutDispatchGroup>();
+  for (const l of d.lines) {
+    const key = `${l.itemId}|${l.colorId ?? ''}`;
+    const g = map.get(key) ?? {
+      key, itemId: l.itemId, colorId: l.colorId, material: l.itemName ?? '', materialCode: l.materialCode ?? '',
+      colour: l.colorName ?? '', colourCode: l.colorCode ?? '', rolls: 0, meters: 0,
+      unitPrice: d.groupPrices.find((p) => p.itemId === l.itemId && (p.colorId ?? '') === (l.colorId ?? ''))?.unitPrice ?? null,
+    };
+    g.rolls += 1;
+    g.meters += l.cutLengthM;
+    map.set(key, g);
+  }
+  return [...map.values()].sort((a, b) => a.material.localeCompare(b.material, 'ar') || a.colour.localeCompare(b.colour, 'ar'));
+}
+
+/** إرسالية قص A4: الخامات المقصوصة لنفس الزبون بتفاصيل كل قطعة، ومجموعاتها وأسعارها بعد التسعير. */
+export function renderCutDispatchA4Html(d: CutDispatchDetail): string {
+  const color = BRAND.primaryColor;
+  const groups = groupDispatchLines(d);
+  const priced = d.status === 'PRICED';
+  const totM = groups.reduce((a, g) => a + g.meters, 0);
+  const totAmount = groups.reduce((a, g) => a + g.meters * (g.unitPrice ?? 0), 0);
+  const rows = d.lines.map((l, i) => `<tr><td>${i + 1}</td><td class="mono">${esc(l.cutBarcode)}</td><td class="mono">${esc(l.originalBarcode)}</td><td>${esc(l.itemName)}</td><td class="mono">${esc(l.materialCode)}</td><td>${esc(l.colorName)}</td><td class="mono">${esc(l.colorCode)}</td><td class="mono">${esc(l.lotNo)}</td><td class="mono">${nf(l.cutLengthM)}</td></tr>`).join('');
+  const groupRows = groups.map((g) => `<tr><td>${esc(g.material)}</td><td class="mono">${esc(g.materialCode)}</td><td>${esc(g.colour)}</td><td class="mono">${esc(g.colourCode)}</td><td class="mono">${g.rolls}</td><td class="mono">${nf(g.meters)}</td>${priced ? `<td class="mono">${g.unitPrice != null ? nf(g.unitPrice) : ''}</td><td class="mono">${g.unitPrice != null ? nf(g.meters * g.unitPrice) : ''}</td>` : ''}</tr>`).join('');
+  const when = new Date(d.createdAt).toLocaleString('en-GB');
+  return `<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="UTF-8"><title>إرسالية قص ${esc(d.dispatchNo)}</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+@page{size:A4 portrait;margin:0}
+html,body{width:210mm;font-family:'Segoe UI','Noto Sans Arabic',Arial,sans-serif;color:#1f1f1f;background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.page{width:210mm;min-height:295mm;display:flex;flex-direction:column;padding:8mm 10mm 6mm}
+.body{flex:1 1 auto}
+.head{display:flex;justify-content:space-between;align-items:center;border-bottom:1.5px solid ${BRAND.accentColor ?? '#B89854'};padding-bottom:6px;margin-bottom:8px}
+.title{font-size:24px;font-weight:900;color:${color}}
+.sub{font-size:12px;margin-top:3px}
+.logo{height:87px;width:auto;object-fit:contain}
+.meta{display:grid;grid-template-columns:repeat(3,1fr);gap:4px 12px;font-size:12px;margin:8px 0 10px}
+.meta b{color:${color}}
+h3{font-size:13px;font-weight:900;color:${color};margin:12px 0 5px}
+table{width:100%;border-collapse:collapse;font-size:10.5px}
+th{background:${color};color:#fff;padding:6px 4px;font-weight:900;text-align:center}
+td{padding:4.5px 4px;border-bottom:1px solid #ece7f6;text-align:center}
+tr:nth-child(even) td{background:#f7f4fc}
+.mono{font-family:Consolas,monospace;direction:ltr}
+.tot{margin-top:10px;border:1px solid ${color};background:#f1edfa;color:${color};font-weight:900;font-size:14px;padding:8px 12px;display:flex;justify-content:space-between}
+.sign{display:flex;gap:16px;margin-top:20px}.sign div{flex:1;border:1px solid #ddd5ee;padding:8px 10px 24px;font-size:11px;font-weight:900;color:${color}}
+${documentFooterStyles(color, BRAND.accentColor ?? '#B89854')}
+</style></head><body><div class="page"><div class="body">
+<div class="head"><div><div class="title">إرسالية قص</div><div class="sub mono" style="text-align:right">${esc(d.dispatchNo)}</div></div><img class="logo" src="${BRAND.logoInline}" alt="${esc(BRAND.name)}"/></div>
+<div class="meta"><div><b>الزبون:</b> ${esc(d.customerName) || '—'}</div><div><b>التاريخ:</b> ${esc(when)}</div><div><b>المستودع:</b> ${esc(d.warehouseName) || '—'}</div><div><b>المُدخِل:</b> ${esc(d.createdBy) || '—'}</div><div><b>عدد القصات:</b> ${d.lines.length}</div><div><b>فاتورة البيع:</b> ${esc(d.salesInvoiceNo) || (priced ? '—' : 'بانتظار التسعير')}</div></div>
+<h3>تفاصيل القصات</h3>
+<table><thead><tr><th>#</th><th>باركود القطعة</th><th>باركود الأصل</th><th>الخامة</th><th>كودها</th><th>اللون</th><th>كود اللون</th><th>اللوط</th><th>الطول (م)</th></tr></thead><tbody>${rows}</tbody></table>
+<h3>المجموعات${priced ? ` والتسعير (${esc(d.currencyCode)})` : ''}</h3>
+<table><thead><tr><th>الخامة</th><th>كودها</th><th>اللون</th><th>كود اللون</th><th>القصات</th><th>الأمتار</th>${priced ? '<th>سعر المتر</th><th>الإجمالي</th>' : ''}</tr></thead><tbody>${groupRows}</tbody></table>
+<div class="tot"><span>الإجمالي — ${d.lines.length} قصة</span><span class="mono">${nf(totM)} m${priced ? ` &nbsp;|&nbsp; ${nf(totAmount)} ${esc(d.currencyCode)}` : ''}</span></div>
+${d.notes ? `<p style="margin-top:8px;font-size:11px"><b>ملاحظات:</b> ${esc(d.notes)}</p>` : ''}
+<div class="sign"><div>أمين المستودع</div><div>المستلم</div></div>
+</div>${renderDocumentFooterHtml('invoice')}</div></body></html>`;
+}

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { ListPlus, Loader2, Printer, Scissors, Search, Trash2 } from 'lucide-react';
 import { listFabricRolls, type FabricRollDto } from '../../lib/api/fabricRollsApi';
@@ -24,6 +25,7 @@ const num = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: 
 export const RollCut: React.FC = () => {
   const { t } = useTranslation('rollCut');
   const { showToast } = useToast();
+  const nav = useNavigate();
   const scanRef = useRef<HTMLInputElement>(null);
   // التسعير صلاحية (invoices.price): من لا يملكها يحفظ القص فقط وتبقى الفاتورة معلّقة للمحاسب. الخادم يفرض ذلك أيضاً.
   const { has } = usePermissions();
@@ -57,11 +59,9 @@ export const RollCut: React.FC = () => {
   const [printing, setPrinting] = useState(false);
 
   // قص عدة خامات لنفس الزبون: قائمة قصات تُنفَّذ دفعة واحدة (ذرّياً) بنفس محرك القص.
-  const [batch, setBatch] = useState<Array<{ roll: FabricRollDto; cutLengthM: number; unitPrice?: number }>>([]);
-  const [batchResults, setBatchResults] = useState<RollCutResult[] | null>(null);
+  const [batch, setBatch] = useState<Array<{ roll: FabricRollDto; cutLengthM: number }>>([]);
   const [batchOwner, setBatchOwner] = useState<{ customerId: string; currency: string } | null>(null);
   const [batchSaving, setBatchSaving] = useState(false);
-  const [batchPrinting, setBatchPrinting] = useState(false);
 
   const [log, setLog] = useState<RollCutLogItem[]>([]);
   const [logSearch, setLogSearch] = useState('');
@@ -182,15 +182,14 @@ export const RollCut: React.FC = () => {
   // القائمة لزبون وعملة واحدين: لا تُضاف قصة لزبون/عملة مختلفين عمّا بدأت به القائمة.
   const batchOwnerOk = !batchOwner || !batch.length || (batchOwner.customerId === customerId && batchOwner.currency === currency);
   const canAddToBatch = Boolean(
-    roll && canSubmit && roll.status === 'AVAILABLE' && batchOwnerOk &&
+    roll && customerId && Number.isFinite(cutNum) && cutNum > 0 && !saving && roll.status === 'AVAILABLE' && batchOwnerOk &&
     cutNum + batchCutOf(roll.id) <= currentLength + 1e-6,
   );
 
   const addToBatch = () => {
     if (!roll || !canAddToBatch) return;
-    setBatchResults(null);
     if (!batch.length) setBatchOwner({ customerId, currency });
-    setBatch((prev) => [...prev, { roll, cutLengthM: cutNum, ...(priceNow ? { unitPrice: Number(unitPrice) } : {}) }]);
+    setBatch((prev) => [...prev, { roll, cutLengthM: cutNum }]);
     // نبقي الزبون والعملة والملاحظة، ونفرّغ التوب لقراءة الخامة التالية
     setRoll(null);
     setScan('');
@@ -203,46 +202,21 @@ export const RollCut: React.FC = () => {
     if (!batch.length || !batchOwner || batchSaving) return;
     setBatchSaving(true);
     try {
-      const results = await cutAndSellBatch({
+      const out = await cutAndSellBatch({
         customerId: batchOwner.customerId,
-        cuts: batch.map((b) => ({ originalRollId: b.roll.id, cutLengthM: b.cutLengthM, ...(priceNow && b.unitPrice ? { unitPrice: b.unitPrice } : {}) })),
+        cuts: batch.map((b) => ({ originalRollId: b.roll.id, cutLengthM: b.cutLengthM })),
         currencyCode: batchOwner.currency,
         notes: notes || null,
-        ...(priceNow ? {} : { deferPricing: true }),
       });
-      setBatchResults(results);
       setBatch([]);
       setBatchOwner(null);
-      showToast({ type: 'success', message: `نُفّذ قص ${results.length} خامة للزبون دفعة واحدة.` });
+      showToast({ type: 'success', message: `أُنشئت الإرسالية ${out.dispatch.dispatchNo} (${out.results.length} قصة) — سعّرها من داخلها.` });
       void refreshLog(logSearch);
+      nav(`/inventory/cut-dispatches/${out.dispatch.id}`);
     } catch (e) {
       showToast({ type: 'error', message: e instanceof Error ? e.message : t('cutFailed') });
     } finally {
       setBatchSaving(false);
-    }
-  };
-
-  const printBatchLabels = async () => {
-    if (!batchResults?.length) return;
-    setBatchPrinting(true);
-    try {
-      const all: RollLabelPreviewDto[] = [];
-      let template: LabelTemplateDto | null = null;
-      for (const r of batchResults) {
-        const res = await previewCutLabels(r.originalRoll.id, r.cutPiece.id);
-        template = template ?? res.template;
-        const cut = res.data.find((x) => x.rollId === r.cutPiece.id);
-        const rem = res.data.find((x) => x.rollId === r.originalRoll.id);
-        if (cut) all.push(cut);
-        if (rem && r.originalRoll.remainingLengthM > 0) all.push(rem);
-      }
-      if (!all.length) { showToast({ type: 'warning', message: t('chooseCopies') }); return; }
-      const out = await printRollLabels(all, { template });
-      showToast({ type: out.ok ? 'success' : 'error', message: out.ok ? t('printSent') : out.error || t('printFailed') });
-    } catch (e) {
-      showToast({ type: 'error', message: e instanceof Error ? e.message : t('printFailed') });
-    } finally {
-      setBatchPrinting(false);
     }
   };
 
@@ -425,7 +399,7 @@ export const RollCut: React.FC = () => {
               <button type="button" onClick={addToBatch} disabled={!canAddToBatch}
                 className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-violet-300 bg-white px-4 py-2.5 text-sm font-bold text-violet-700 hover:bg-violet-50 disabled:opacity-50">
                 <ListPlus className="w-4 h-4" />
-                إضافة إلى قائمة قصّ هذا الزبون (خامة أخرى)
+                إضافة إلى إرسالية قص هذا الزبون (خامة أخرى)
               </button>
               {!batchOwnerOk && <p className="text-xs font-bold text-rose-700">القائمة الحالية لزبون/عملة مختلفين — نفّذها أو أفرغها أولاً.</p>}
             </div>
@@ -435,11 +409,11 @@ export const RollCut: React.FC = () => {
 
       {batch.length > 0 && (
         <section className="bg-white rounded-xl border border-violet-200 shadow-sm p-5 space-y-3">
-          <h2 className="font-bold text-slate-900">قائمة قصّ الزبون ({batch.length}) — {customers.find((c) => c.id === batchOwner?.customerId)?.name ?? '—'} ({batchOwner?.currency})</h2>
+          <h2 className="font-bold text-slate-900">إرسالية قص جديدة ({batch.length}) — {customers.find((c) => c.id === batchOwner?.customerId)?.name ?? '—'}</h2>
           <div className="overflow-x-auto rounded-lg border">
             <table className="min-w-full text-sm">
               <thead className="bg-slate-50 text-xs text-slate-600">
-                <tr><th className="p-2 text-right">الباركود</th><th className="p-2 text-right">الخامة</th><th className="p-2 text-right">اللون</th><th className="p-2 text-right">طول القص (م)</th><th className="p-2 text-right">سعر المتر</th><th className="p-2 text-right">الإجمالي</th><th className="p-2" /></tr>
+                <tr><th className="p-2 text-right">الباركود</th><th className="p-2 text-right">الخامة</th><th className="p-2 text-right">اللون</th><th className="p-2 text-right">طول القص (م)</th><th className="p-2" /></tr>
               </thead>
               <tbody>
                 {batch.map((b, i) => (
@@ -448,51 +422,18 @@ export const RollCut: React.FC = () => {
                     <td className="p-2">{b.roll.item_name ?? '—'}</td>
                     <td className="p-2">{b.roll.color_name_ar ?? b.roll.color_code ?? '—'}</td>
                     <td className="p-2 font-mono">{num(b.cutLengthM)}</td>
-                    <td className="p-2 font-mono">{b.unitPrice ? num(b.unitPrice) : '—'}</td>
-                    <td className="p-2 font-mono">{b.unitPrice ? `${num(Math.round(b.cutLengthM * b.unitPrice * 100) / 100)} ${currency}` : '—'}</td>
                     <td className="p-2"><button type="button" aria-label="إزالة" onClick={() => setBatch((prev) => prev.filter((_, j) => j !== i))} className="rounded border p-1 hover:bg-slate-50"><Trash2 className="h-4 w-4" /></button></td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          <p className="text-xs text-slate-500">تُنفَّذ كل القصات دفعة واحدة (إن فشلت واحدة تُلغى كلها). تبقى فاتورة مستقلة لكل قصة مسعَّرة كما في القص المفرد، والدفع يُسجَّل لاحقاً بسند.</p>
+          <p className="text-xs text-slate-500">تُنشأ إرسالية واحدة بكل القصات (إن فشلت قصة تُلغى كلها) ويُخصم المخزون الآن، ثم تُسعَّر من داخل الإرسالية بفاتورة بيع واحدة (سعر لكل خامة ولون)، ويبقى سجل القص بلا تسعير.</p>
           <button type="button" onClick={() => void submitBatch()} disabled={batchSaving || !batchOwner}
             className="inline-flex items-center gap-2 rounded-lg bg-violet-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-violet-700 disabled:opacity-50">
             {batchSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Scissors className="w-4 h-4" />}
-            تنفيذ قص {batch.length} خامة للزبون
+            إنشاء إرسالية القص ({batch.length})
           </button>
-        </section>
-      )}
-
-      {batchResults && (
-        <section className="bg-white rounded-xl border border-emerald-200 shadow-sm p-5 space-y-3">
-          <h2 className="font-bold text-slate-900">تم قص {batchResults.length} خامة</h2>
-          <div className="overflow-x-auto rounded-lg border">
-            <table className="min-w-full text-sm">
-              <thead className="bg-slate-50 text-xs text-slate-600"><tr><th className="p-2 text-right">التوب الأصلي</th><th className="p-2 text-right">المتبقي (م)</th><th className="p-2 text-right">باركود القطعة</th><th className="p-2 text-right">طولها (م)</th><th className="p-2 text-right">الفاتورة</th></tr></thead>
-              <tbody>
-                {batchResults.map((r) => (
-                  <tr key={r.cutLogId} className="border-t">
-                    <td className="p-2 font-mono" dir="ltr">{r.originalRoll.barcode}</td>
-                    <td className="p-2 font-mono">{num(r.originalRoll.remainingLengthM)}</td>
-                    <td className="p-2 font-mono" dir="ltr">{r.cutPiece.barcode}</td>
-                    <td className="p-2 font-mono">{num(r.cutPiece.lengthM)}</td>
-                    <td className="p-2 font-mono">{r.invoice?.invoiceNo ?? 'بانتظار التسعير'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <div className="flex gap-2">
-            <button type="button" onClick={() => void printBatchLabels()} disabled={batchPrinting}
-              className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-bold text-white hover:bg-black disabled:opacity-50">
-              {batchPrinting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
-              طباعة ستيكرات كل القصات
-            </button>
-            <button type="button" onClick={() => { setBatchResults(null); resetForm(); }}
-              className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50">قص جديد</button>
-          </div>
         </section>
       )}
 
@@ -553,6 +494,7 @@ export const RollCut: React.FC = () => {
             <thead className="bg-slate-50 text-slate-600">
               <tr>
                 <th className="p-3 text-right font-bold">{t('colInvoice')}</th>
+                <th className="p-3 text-right font-bold">العميل</th>
                 <th className="p-3 text-right font-bold">{t('colItem')}</th>
                 <th className="p-3 text-right font-bold">{t('colOriginal')}</th>
                 <th className="p-3 text-right font-bold">{t('colCut')}</th>
@@ -564,11 +506,12 @@ export const RollCut: React.FC = () => {
             </thead>
             <tbody>
               {log.length === 0 && (
-                <tr><td colSpan={8} className="p-6 text-center text-slate-500">{t('logEmpty')}</td></tr>
+                <tr><td colSpan={9} className="p-6 text-center text-slate-500">{t('logEmpty')}</td></tr>
               )}
               {log.map((item) => (
                 <tr key={item.id} className="border-t border-slate-100 hover:bg-slate-50/70">
                   <td className="p-3 font-mono font-bold" dir="ltr">{item.sales_invoice_no ?? <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-sans text-amber-800">{t('pendingBadge')}</span>}</td>
+                  <td className="p-3 font-bold">{item.customer_name || '—'}{item.dispatch_id && item.dispatch_no ? <Link to={`/inventory/cut-dispatches/${item.dispatch_id}`} className="mt-0.5 block font-mono text-xs font-normal text-violet-700 underline" dir="ltr">{item.dispatch_no}</Link> : null}</td>
                   <td className="p-3">{item.item_name || '—'}</td>
                   <td className="p-3 font-mono" dir="ltr">{item.original_barcode}</td>
                   <td className="p-3 font-mono text-violet-700" dir="ltr">{item.cut_barcode}</td>
@@ -580,7 +523,7 @@ export const RollCut: React.FC = () => {
                       className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-white">
                       <Printer className="w-3.5 h-3.5" />{t('reprint')}
                     </button>
-                    {item.pricing_status === 'PENDING' && canPrice && (
+                    {item.pricing_status === 'PENDING' && canPrice && !item.dispatch_id && (
                       pricingId === item.id ? (
                         <span className="ms-2 inline-flex items-center gap-1">
                           <input type="number" min={0} step={0.01} value={pricingValue} onChange={(e) => setPricingValue(e.target.value)}

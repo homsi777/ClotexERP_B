@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { createSalesInvoice } from './salesInvoiceService.js';
 import { assertNoQualityHold } from './externalJobQualityHold.js';
 import { generateBarcode } from '../utils/rollHelpers.js';
+import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import { validateRollCut } from './rollCutMath.js';
 
 /**
@@ -111,7 +112,7 @@ export async function cutAndSellRoll(
   companyId: string,
   userId: string | null,
   rawInput: unknown,
-  opts: { canPrice?: boolean; warehouseScope?: string[] | null } = {},
+  opts: { canPrice?: boolean; warehouseScope?: string[] | null; dispatch?: { id: string; no: string } } = {},
 ): Promise<RollCutResult> {
   const canPrice = opts.canPrice !== false;
   const parsed = rollCutInputSchema.safeParse(rawInput);
@@ -169,8 +170,8 @@ export async function cutAndSellRoll(
       `INSERT INTO fabric_roll_cuts
          (company_id, original_roll_id, cut_piece_roll_id, sales_invoice_id, sales_invoice_no, pricing_status,
           customer_id, original_barcode, cut_barcode, cut_length_m,
-          original_length_before_m, original_length_after_m, notes, created_by_user_id)
-       VALUES ($1,$2,$3,NULL,NULL,'PENDING',$4,$5,$6,$7,$8,$9,$10,$11)
+          original_length_before_m, original_length_after_m, notes, created_by_user_id, dispatch_id)
+       VALUES ($1,$2,$3,NULL,NULL,'PENDING',$4,$5,$6,$7,$8,$9,$10,$11,$12)
        RETURNING id`,
       [
         companyId,
@@ -184,6 +185,7 @@ export async function cutAndSellRoll(
         check.remainingLengthM,
         d.notes ?? null,
         userId,
+        opts.dispatch?.id ?? null,
       ],
     );
     const cutId = log.rows[0].id;
@@ -201,7 +203,7 @@ export async function cutAndSellRoll(
          (company_id, roll_id, movement_type, old_status, new_status, length_delta_m,
           reference_type, reference_id, reference_no, notes, created_by_user_id)
        VALUES ($1,$2,'CUT',$3,$4,$5,'ROLL_CUT',$6,$7,$8,$9)`,
-      [companyId, roll.id, roll.status, newStatus, -d.cutLengthM, cutId, piece.barcode, `قص ${d.cutLengthM} م — بانتظار التسعير`, userId],
+      [companyId, roll.id, roll.status, newStatus, -d.cutLengthM, cutId, opts.dispatch?.no ?? piece.barcode, `قص ${d.cutLengthM} م — ${opts.dispatch ? `إرسالية قص ${opts.dispatch.no} — ` : ''}بانتظار التسعير`, userId],
     );
     await client.query(
       `INSERT INTO inventory_movements
@@ -321,28 +323,22 @@ export async function cutAndSellRoll(
   };
 }
 
-// ───────────────────────── قص عدة خامات لنفس الزبون دفعة واحدة ─────────────────────────
+// ───────────────────────── إرسالية قص: عدة خامات لنفس الزبون ─────────────────────────
 
 export const rollCutBatchSchema = z.object({
   customerId: z.string().uuid(),
   cuts: z.array(z.object({
     originalRollId: z.string().uuid(),
     cutLengthM: z.coerce.number().positive(),
-    /** سعر المتر لهذه القصة — اختياري (غيابه = حفظ بلا تسعير مع تسعير لاحق). */
-    unitPrice: z.coerce.number().positive().optional(),
   })).min(1).max(50),
-  unit: z.enum(['meter', 'yard']).default('meter'),
   currencyCode: z.string().min(1).default('USD'),
-  exchangeRateToUsd: z.coerce.number().positive().optional(),
-  invoiceDate: z.string().min(1).optional(),
   notes: z.string().optional().nullable(),
-  deferPricing: z.boolean().optional().default(false),
 });
 
 /**
- * يقص عدة أتواب (خامات مختلفة) لنفس الزبون في معاملة واحدة ذرّية: إن فشلت أي قصة تُلغى الدفعة كلها.
- * لا منطق جديد: كل قصة تمرّ بـ cutAndSellRoll نفسه (فاتورة مؤكدة لكل قصة مسعَّرة، أو قص معلّق للتسعير لاحقاً)،
- * فتبقى المحاسبة والمخزون وقيد «فاتورة لكل قص» كما هي. الدفع النقدي غير مدعوم هنا (يُسجَّل لاحقاً بسند).
+ * ينشئ «إرسالية قص» واحدة لعدة أتواب/خامات لنفس الزبون في معاملة ذرّية: إن فشلت أي قصة تُلغى الإرسالية كلها.
+ * كل قصة تمرّ بـ cutAndSellRoll نفسه (قص معلّق بلا تسعير: المتر يُخصم الآن وحركة CUT مرجعها رقم الإرسالية)،
+ * ويجري التسعير لاحقاً من داخل الإرسالية بفاتورة بيع واحدة (priceCutDispatch).
  */
 export async function cutAndSellBatch(
   client: PoolClient,
@@ -350,12 +346,23 @@ export async function cutAndSellBatch(
   userId: string | null,
   rawInput: unknown,
   opts: { canPrice?: boolean; warehouseScope?: string[] | null } = {},
-): Promise<{ results: RollCutResult[] }> {
+): Promise<{ dispatch: { id: string; dispatchNo: string }; results: RollCutResult[] }> {
   const parsed = rollCutBatchSchema.safeParse(rawInput);
   if (!parsed.success) {
-    throw Object.assign(new Error('بيانات قص الدفعة غير صالحة'), { code: 'VALIDATION', details: parsed.error.flatten() });
+    throw Object.assign(new Error('بيانات إرسالية القص غير صالحة'), { code: 'VALIDATION', details: parsed.error.flatten() });
   }
   const d = parsed.data;
+  const dispatchNo = await generateSequentialDocumentNo(client, companyId, 'CUT_DISPATCH');
+  const firstRoll = await client.query<{ warehouse_id: string }>(
+    'SELECT warehouse_id FROM fabric_rolls WHERE id=$1 AND company_id=$2',
+    [d.cuts[0].originalRollId, companyId],
+  );
+  const ins = await client.query<{ id: string }>(
+    `INSERT INTO roll_cut_dispatches (company_id, dispatch_no, customer_id, warehouse_id, currency_code, notes, created_by_user_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+    [companyId, dispatchNo, d.customerId, firstRoll.rows[0]?.warehouse_id ?? null, d.currencyCode, d.notes ?? null, userId],
+  );
+  const dispatch = { id: ins.rows[0].id, no: dispatchNo };
   const results: RollCutResult[] = [];
   for (let i = 0; i < d.cuts.length; i++) {
     const c = d.cuts[i];
@@ -364,20 +371,252 @@ export async function cutAndSellBatch(
         originalRollId: c.originalRollId,
         cutLengthM: c.cutLengthM,
         customerId: d.customerId,
-        ...(c.unitPrice !== undefined && !d.deferPricing ? { unitPrice: c.unitPrice } : { deferPricing: true }),
-        unit: d.unit,
+        deferPricing: true,
         currencyCode: d.currencyCode,
-        exchangeRateToUsd: d.exchangeRateToUsd,
-        invoiceDate: d.invoiceDate,
         paidAmount: 0,
         notes: d.notes ?? null,
-      }, opts));
+      }, { ...opts, dispatch }));
     } catch (e) {
       const ex = e as { message?: string; code?: string };
       throw Object.assign(new Error(`القصة رقم ${i + 1}: ${ex.message ?? 'فشل القص'}`), { code: ex.code ?? 'VALIDATION' });
     }
   }
-  return { results };
+  return { dispatch: { id: dispatch.id, dispatchNo }, results };
+}
+
+export type CutDispatchLine = {
+  cutId: string;
+  originalRollId: string;
+  cutPieceRollId: string;
+  originalBarcode: string;
+  cutBarcode: string;
+  cutLengthM: number;
+  remainingLengthM: number;
+  itemId: string;
+  itemName: string | null;
+  materialCode: string | null;
+  colorId: string | null;
+  colorName: string | null;
+  colorCode: string | null;
+  lotNo: string | null;
+  warehouseName: string | null;
+  pricingStatus: 'PENDING' | 'PRICED';
+};
+
+export type CutDispatchDetail = {
+  id: string;
+  dispatchNo: string;
+  status: 'UNPRICED' | 'PRICED';
+  createdAt: string;
+  pricedAt: string | null;
+  customerId: string;
+  customerName: string | null;
+  warehouseName: string | null;
+  currencyCode: string;
+  notes: string | null;
+  salesInvoiceId: string | null;
+  salesInvoiceNo: string | null;
+  createdBy: string | null;
+  lines: CutDispatchLine[];
+  /** سعر المتر لكل مجموعة (خامة+لون) بعد التسعير — من سطور الفاتورة. */
+  groupPrices: Array<{ itemId: string; colorId: string | null; unitPrice: number }>;
+};
+
+const DISPATCH_LINES_SQL = `
+  SELECT rc.id AS cut_id, rc.original_roll_id, rc.cut_piece_roll_id, rc.original_barcode, rc.cut_barcode,
+         rc.cut_length_m::float AS cut_length_m, rc.original_length_after_m::float AS remaining_m, rc.pricing_status,
+         fr.item_id, fi.name AS item_name, fi.internal_code AS material_code,
+         fr.color_id, fc.name_ar AS color_name, fc.color_code,
+         COALESCE(fr.lot_no, CASE WHEN fr.import_batch_id IS NULL THEN fr.batch_no END) AS lot_no,
+         w.name AS warehouse_name
+    FROM fabric_roll_cuts rc
+    JOIN fabric_rolls fr ON fr.id = rc.original_roll_id AND fr.company_id = rc.company_id
+    LEFT JOIN fabric_items fi ON fi.id = fr.item_id
+    LEFT JOIN fabric_colors fc ON fc.id = fr.color_id
+    LEFT JOIN warehouses w ON w.id = fr.warehouse_id
+   WHERE rc.company_id = $1 AND rc.dispatch_id = $2
+   ORDER BY rc.created_at, rc.id`;
+
+export async function getCutDispatch(client: PoolClient, companyId: string, id: string): Promise<CutDispatchDetail> {
+  const h = await client.query<Record<string, unknown>>(
+    `SELECT d.id, d.dispatch_no, d.status, d.created_at, d.priced_at, d.customer_id, c.name AS customer_name, w.name AS warehouse_name,
+            d.currency_code, d.notes, d.sales_invoice_id, d.sales_invoice_no, COALESCE(u.full_name, u.username) AS created_by
+       FROM roll_cut_dispatches d
+       LEFT JOIN customers c ON c.id = d.customer_id
+       LEFT JOIN warehouses w ON w.id = d.warehouse_id
+       LEFT JOIN users u ON u.id = d.created_by_user_id
+      WHERE d.id = $1 AND d.company_id = $2`,
+    [id, companyId],
+  );
+  if (!h.rows.length) throw err('الإرسالية غير موجودة', 'NOT_FOUND');
+  const r = h.rows[0];
+  const lines = (await client.query<Record<string, unknown>>(DISPATCH_LINES_SQL, [companyId, id])).rows.map((x): CutDispatchLine => ({
+    cutId: String(x.cut_id), originalRollId: String(x.original_roll_id), cutPieceRollId: String(x.cut_piece_roll_id),
+    originalBarcode: String(x.original_barcode), cutBarcode: String(x.cut_barcode), cutLengthM: Number(x.cut_length_m), remainingLengthM: Number(x.remaining_m),
+    itemId: String(x.item_id), itemName: (x.item_name as string | null) ?? null, materialCode: (x.material_code as string | null) ?? null,
+    colorId: (x.color_id as string | null) ?? null, colorName: (x.color_name as string | null) ?? null, colorCode: (x.color_code as string | null) ?? null,
+    lotNo: (x.lot_no as string | null) ?? null, warehouseName: (x.warehouse_name as string | null) ?? null,
+    pricingStatus: x.pricing_status as 'PENDING' | 'PRICED',
+  }));
+  let groupPrices: CutDispatchDetail['groupPrices'] = [];
+  if (r.sales_invoice_id) {
+    const gp = await client.query<{ item_id: string; color_id: string | null; unit_price: string }>(
+      `SELECT fr.item_id, fr.color_id, MAX(sil.unit_price)::text AS unit_price
+         FROM sales_invoice_lines sil
+         JOIN fabric_roll_cuts rc ON rc.id = (sil.metadata->'rollCutPrededucted'->>'cutId')::uuid AND rc.company_id = sil.company_id
+         JOIN fabric_rolls fr ON fr.id = rc.original_roll_id AND fr.company_id = rc.company_id
+        WHERE sil.company_id = $1 AND sil.invoice_id = $2
+        GROUP BY fr.item_id, fr.color_id`,
+      [companyId, r.sales_invoice_id],
+    );
+    groupPrices = gp.rows.map((x) => ({ itemId: x.item_id, colorId: x.color_id, unitPrice: Number(x.unit_price) }));
+  }
+  return {
+    id: String(r.id), dispatchNo: String(r.dispatch_no), status: r.status as 'UNPRICED' | 'PRICED',
+    createdAt: new Date(r.created_at as string).toISOString(), pricedAt: r.priced_at ? new Date(r.priced_at as string).toISOString() : null,
+    customerId: String(r.customer_id), customerName: (r.customer_name as string | null) ?? null, warehouseName: (r.warehouse_name as string | null) ?? null,
+    currencyCode: String(r.currency_code), notes: (r.notes as string | null) ?? null,
+    salesInvoiceId: (r.sales_invoice_id as string | null) ?? null, salesInvoiceNo: (r.sales_invoice_no as string | null) ?? null,
+    createdBy: (r.created_by as string | null) ?? null, lines, groupPrices,
+  };
+}
+
+export type CutDispatchListRow = {
+  id: string; dispatchNo: string; status: 'UNPRICED' | 'PRICED'; createdAt: string; customerName: string | null;
+  rolls: number; totalMeters: number; salesInvoiceNo: string | null; currencyCode: string;
+};
+
+export async function listCutDispatches(client: PoolClient, companyId: string, opts: { search?: string; limit?: number } = {}): Promise<CutDispatchListRow[]> {
+  const params: unknown[] = [companyId];
+  let where = 'd.company_id = $1';
+  if (opts.search?.trim()) {
+    params.push(`%${opts.search.trim()}%`);
+    where += ` AND (d.dispatch_no ILIKE $${params.length} OR COALESCE(d.sales_invoice_no,'') ILIKE $${params.length} OR COALESCE(c.name,'') ILIKE $${params.length})`;
+  }
+  const limit = Math.min(Math.max(Number(opts.limit) || 100, 1), 500);
+  const res = await client.query<Record<string, unknown>>(
+    `SELECT d.id, d.dispatch_no, d.status, d.created_at, c.name AS customer_name, d.sales_invoice_no, d.currency_code,
+            COUNT(rc.id)::int AS rolls, COALESCE(SUM(rc.cut_length_m), 0)::float AS total_m
+       FROM roll_cut_dispatches d
+       LEFT JOIN customers c ON c.id = d.customer_id
+       LEFT JOIN fabric_roll_cuts rc ON rc.dispatch_id = d.id
+      WHERE ${where}
+      GROUP BY d.id, c.name
+      ORDER BY d.created_at DESC
+      LIMIT ${limit}`,
+    params,
+  );
+  return res.rows.map((r) => ({
+    id: String(r.id), dispatchNo: String(r.dispatch_no), status: r.status as 'UNPRICED' | 'PRICED', createdAt: new Date(r.created_at as string).toISOString(),
+    customerName: (r.customer_name as string | null) ?? null, rolls: Number(r.rolls), totalMeters: Number(r.total_m),
+    salesInvoiceNo: (r.sales_invoice_no as string | null) ?? null, currencyCode: String(r.currency_code),
+  }));
+}
+
+export const priceCutDispatchSchema = z.object({
+  dispatchId: z.string().uuid(),
+  /** سعر المتر لكل مجموعة (خامة + لون) — كفاتورة البيع. */
+  groups: z.array(z.object({
+    itemId: z.string().uuid(),
+    colorId: z.string().uuid().nullable().optional(),
+    unitPrice: z.coerce.number().positive(),
+  })).min(1),
+  currencyCode: z.string().min(1).optional(),
+  exchangeRateToUsd: z.coerce.number().positive().optional(),
+  invoiceDate: z.string().min(1).optional(),
+  notes: z.string().optional().nullable(),
+});
+
+/**
+ * يسعّر إرسالية القص من داخلها: فاتورة بيع مؤكدة واحدة بسطر لكل قصة (سعر المتر بحسب مجموعة الخامة+اللون)،
+ * بنفس آلية التسعير المؤجَّل للقص الفردي (rollCutPrededucted: المتر خُصم عند القص فلا خصم ثانٍ).
+ * ترفض إن لم تكن الإرسالية UNPRICED أو إن كانت مجموعة بلا سعر.
+ */
+export async function priceCutDispatch(
+  client: PoolClient,
+  companyId: string,
+  userId: string | null,
+  rawInput: unknown,
+): Promise<{ dispatchId: string; invoice: { id: string; invoiceNo: string } }> {
+  const parsed = priceCutDispatchSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    throw Object.assign(new Error('بيانات تسعير الإرسالية غير صالحة'), { code: 'VALIDATION', details: parsed.error.flatten() });
+  }
+  const d = parsed.data;
+  const dres = await client.query<{ id: string; status: string; customer_id: string; warehouse_id: string | null; currency_code: string; notes: string | null; dispatch_no: string }>(
+    'SELECT id, status, customer_id, warehouse_id, currency_code, notes, dispatch_no FROM roll_cut_dispatches WHERE id=$1 AND company_id=$2 FOR UPDATE',
+    [d.dispatchId, companyId],
+  );
+  if (!dres.rows.length) throw err('الإرسالية غير موجودة', 'NOT_FOUND');
+  const disp = dres.rows[0];
+  if (disp.status !== 'UNPRICED') throw err('هذه الإرسالية مسعَّرة مسبقاً', 'VALIDATION');
+
+  const cuts = await client.query<{ id: string; original_roll_id: string; cut_piece_roll_id: string; cut_length_m: string; item_id: string; color_id: string | null; variant_id: string | null; warehouse_id: string; pricing_status: string }>(
+    `SELECT rc.id, rc.original_roll_id, rc.cut_piece_roll_id, rc.cut_length_m, fr.item_id, fr.color_id, fr.variant_id, fr.warehouse_id, rc.pricing_status
+       FROM fabric_roll_cuts rc
+       JOIN fabric_rolls fr ON fr.id = rc.original_roll_id AND fr.company_id = rc.company_id
+      WHERE rc.company_id=$1 AND rc.dispatch_id=$2
+      ORDER BY rc.created_at, rc.id
+      FOR UPDATE OF rc`,
+    [companyId, d.dispatchId],
+  );
+  if (!cuts.rows.length) throw err('لا قصات في هذه الإرسالية', 'VALIDATION');
+  if (cuts.rows.some((c) => c.pricing_status !== 'PENDING')) throw err('إحدى قصات الإرسالية مسعَّرة مسبقاً', 'VALIDATION');
+
+  const priceOf = new Map(d.groups.map((g) => [`${g.itemId}|${g.colorId ?? ''}`, g.unitPrice]));
+  const lines = cuts.rows.map((c) => {
+    const unitPrice = priceOf.get(`${c.item_id}|${c.color_id ?? ''}`);
+    if (!unitPrice) throw err('أدخل سعر المتر لكل مجموعة (خامة ولون) في الإرسالية', 'VALIDATION');
+    const qtyM = Number(c.cut_length_m);
+    const lineTotal = round2(qtyM * unitPrice);
+    return {
+      fabricItemId: c.item_id,
+      variantId: c.variant_id,
+      warehouseId: c.warehouse_id,
+      description: `قص توب — إرسالية ${disp.dispatch_no}`,
+      quantity: qtyM,
+      unit: 'meter' as const,
+      unitPrice,
+      lineDiscount: 0,
+      lineTax: 0,
+      lineTotal,
+      metadata: { rollCutPrededucted: { cutId: c.id, originalRollId: c.original_roll_id, cutRollId: c.cut_piece_roll_id, qtyM } },
+    };
+  });
+  const subtotal = round2(lines.reduce((a, l) => a + l.lineTotal, 0));
+  const currencyCode = d.currencyCode ?? disp.currency_code;
+
+  const invoice = await createSalesInvoice(client, companyId, userId, {
+    invoiceNo: 'AUTO',
+    invoiceDate: (d.invoiceDate ?? new Date().toISOString()).slice(0, 10),
+    customerId: disp.customer_id,
+    warehouseId: disp.warehouse_id ?? cuts.rows[0].warehouse_id,
+    currencyCode,
+    exchangeRateToUsd: d.exchangeRateToUsd,
+    notes: [`إرسالية قص ${disp.dispatch_no}`, d.notes ?? disp.notes].filter(Boolean).join(' — '),
+    subtotal,
+    discountTotal: 0,
+    taxTotal: 0,
+    totalAmount: subtotal,
+    paidAmount: 0,
+    remainingAmount: subtotal,
+    paymentStatus: 'unpaid',
+    lines,
+    confirm: true,
+    cashboxId: null,
+  });
+
+  await client.query(
+    `UPDATE fabric_roll_cuts SET pricing_status='PRICED', sales_invoice_id=$3, sales_invoice_no=$4
+      WHERE company_id=$1 AND dispatch_id=$2`,
+    [companyId, d.dispatchId, invoice.id, invoice.invoiceNo],
+  );
+  await client.query(
+    `UPDATE roll_cut_dispatches SET status='PRICED', sales_invoice_id=$3, sales_invoice_no=$4, currency_code=$5, priced_at=now(), priced_by_user_id=$6
+      WHERE id=$1 AND company_id=$2`,
+    [d.dispatchId, companyId, invoice.id, invoice.invoiceNo, currencyCode, userId],
+  );
+  return { dispatchId: d.dispatchId, invoice: { id: invoice.id, invoiceNo: invoice.invoiceNo } };
 }
 
 // ───────────────────────── تسعير قص معلّق (المحاسب) ─────────────────────────
@@ -502,6 +741,8 @@ export type RollCutLogRow = {
   original_length_after_m: string;
   customer_name: string | null;
   item_name: string | null;
+  dispatch_id: string | null;
+  dispatch_no: string | null;
   created_at: string;
 };
 
@@ -523,8 +764,9 @@ export async function listRollCuts(
             rc.original_roll_id, rc.cut_piece_roll_id,
             rc.original_barcode, rc.cut_barcode,
             rc.cut_length_m, rc.original_length_before_m, rc.original_length_after_m,
-            c.name AS customer_name, fi.name AS item_name, rc.created_at
+            c.name AS customer_name, fi.name AS item_name, rc.dispatch_id, d.dispatch_no, rc.created_at
        FROM fabric_roll_cuts rc
+       LEFT JOIN roll_cut_dispatches d ON d.id = rc.dispatch_id
        LEFT JOIN customers c ON c.id = rc.customer_id
        LEFT JOIN fabric_rolls fr ON fr.id = rc.original_roll_id
        LEFT JOIN fabric_items fi ON fi.id = fr.item_id

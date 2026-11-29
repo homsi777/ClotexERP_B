@@ -33,6 +33,8 @@ export interface RollCutLogItem {
   sales_invoice_no: string | null;
   original_roll_id: string;
   cut_piece_roll_id: string;
+  dispatch_id?: string | null;
+  dispatch_no?: string | null;
   original_barcode: string;
   cut_barcode: string;
   cut_length_m: string;
@@ -53,22 +55,58 @@ export async function cutAndSellRoll(payload: RollCutPayload): Promise<RollCutRe
 
 export interface RollCutBatchPayload {
   customerId: string;
-  cuts: Array<{ originalRollId: string; cutLengthM: number; unitPrice?: number }>;
-  unit?: 'meter' | 'yard';
+  cuts: Array<{ originalRollId: string; cutLengthM: number }>;
   currencyCode?: string;
-  exchangeRateToUsd?: number;
-  invoiceDate?: string;
   notes?: string | null;
-  deferPricing?: boolean;
 }
 
-/** قص عدة خامات لنفس الزبون دفعة واحدة (ذرّي): فاتورة لكل قصة مسعَّرة، أو قصوص معلّقة للتسعير لاحقاً. */
-export async function cutAndSellBatch(payload: RollCutBatchPayload): Promise<RollCutResult[]> {
-  const res = await apiFetch<{ ok: boolean; data: { results: RollCutResult[] } }>('/api/inventory/rolls/cut-batch', {
+/** إنشاء «إرسالية قص» لعدة خامات لنفس الزبون (ذرّي): قصوص معلّقة تُسعَّر لاحقاً من داخل الإرسالية. */
+export async function cutAndSellBatch(payload: RollCutBatchPayload): Promise<{ dispatch: { id: string; dispatchNo: string }; results: RollCutResult[] }> {
+  const res = await apiFetch<{ ok: boolean; data: { dispatch: { id: string; dispatchNo: string }; results: RollCutResult[] } }>('/api/inventory/rolls/cut-batch', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
-  return res.data.results;
+  return res.data;
+}
+
+export interface CutDispatchLine {
+  cutId: string; originalRollId: string; cutPieceRollId: string; originalBarcode: string; cutBarcode: string;
+  cutLengthM: number; remainingLengthM: number; itemId: string; itemName: string | null; materialCode: string | null;
+  colorId: string | null; colorName: string | null; colorCode: string | null; lotNo: string | null; warehouseName: string | null;
+  pricingStatus: 'PENDING' | 'PRICED';
+}
+
+export interface CutDispatchDetail {
+  id: string; dispatchNo: string; status: 'UNPRICED' | 'PRICED'; createdAt: string; pricedAt: string | null;
+  customerId: string; customerName: string | null; warehouseName: string | null; currencyCode: string; notes: string | null;
+  salesInvoiceId: string | null; salesInvoiceNo: string | null; createdBy: string | null;
+  lines: CutDispatchLine[];
+  groupPrices: Array<{ itemId: string; colorId: string | null; unitPrice: number }>;
+}
+
+export interface CutDispatchListRow {
+  id: string; dispatchNo: string; status: 'UNPRICED' | 'PRICED'; createdAt: string; customerName: string | null;
+  rolls: number; totalMeters: number; salesInvoiceNo: string | null; currencyCode: string;
+}
+
+export async function listCutDispatches(params: { search?: string; limit?: number } = {}): Promise<CutDispatchListRow[]> {
+  const q = new URLSearchParams();
+  if (params.search) q.set('search', params.search);
+  if (params.limit) q.set('limit', String(params.limit));
+  const qs = q.toString() ? `?${q}` : '';
+  return (await apiFetch<{ ok: boolean; data: CutDispatchListRow[] }>(`/api/inventory/rolls/cut-dispatches${qs}`)).data;
+}
+
+export async function getCutDispatch(id: string): Promise<CutDispatchDetail> {
+  return (await apiFetch<{ ok: boolean; data: CutDispatchDetail }>(`/api/inventory/rolls/cut-dispatches/${id}`)).data;
+}
+
+/** تسعير الإرسالية من داخلها: سعر المتر لكل مجموعة (خامة+لون) ← فاتورة بيع واحدة. */
+export async function priceCutDispatch(id: string, payload: { groups: Array<{ itemId: string; colorId: string | null; unitPrice: number }>; currencyCode?: string; notes?: string | null }): Promise<{ dispatchId: string; invoice: { id: string; invoiceNo: string } }> {
+  return (await apiFetch<{ ok: boolean; data: { dispatchId: string; invoice: { id: string; invoiceNo: string } } }>(`/api/inventory/rolls/cut-dispatches/${id}/price`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })).data;
 }
 
 export async function listRollCuts(params: { search?: string; limit?: number; pending?: boolean } = {}): Promise<RollCutLogItem[]> {

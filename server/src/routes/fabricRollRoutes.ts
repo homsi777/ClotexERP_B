@@ -9,7 +9,7 @@ import { sendError } from '../middleware/errorHandler.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { confirmPurchaseInvoice, createPurchaseInvoice } from '../services/purchaseInvoiceService.js';
 import { repairRollStuckAfterVoidedSale } from '../services/salesInvoiceService.js';
-import { cutAndSellBatch, cutAndSellRoll, listRollCuts, priceRollCut } from '../services/rollCutService.js';
+import { cutAndSellBatch, cutAndSellRoll, getCutDispatch, listCutDispatches, listRollCuts, priceCutDispatch, priceRollCut } from '../services/rollCutService.js';
 import type { FastifyRequest } from 'fastify';
 
 function canPriceInvoices(req: FastifyRequest): boolean {
@@ -207,7 +207,7 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
     } catch (e: unknown) {
       await client.query('ROLLBACK');
       const err = e as { code?: string; message?: string; constraint?: string };
-      if (err?.constraint === 'uq_roll_cut_per_invoice') {
+      if (String(err?.constraint ?? '').startsWith('uq_roll_cut_per_invoice')) {
         return sendError(reply, 409, 'عملية القص مسجّلة مسبقاً لهذه الفاتورة', 'DUPLICATE');
       }
       // 23505 = تصادم باركود القطعة المقصوصة (سباق نادر بين قصّين متزامنين) — المعاملة تراجعت كاملة.
@@ -233,7 +233,7 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
     } catch (e: unknown) {
       await client.query('ROLLBACK');
       const err = e as { code?: string; message?: string; constraint?: string };
-      if (err?.constraint === 'uq_roll_cut_per_invoice') return sendError(reply, 409, 'عملية القص مسجّلة مسبقاً لهذه الفاتورة', 'DUPLICATE');
+      if (String(err?.constraint ?? '').startsWith('uq_roll_cut_per_invoice')) return sendError(reply, 409, 'عملية القص مسجّلة مسبقاً لهذه الفاتورة', 'DUPLICATE');
       if (err?.code === '23505') return sendError(reply, 409, 'تعارض مؤقت في توليد الباركود — أعد محاولة القص', 'DUPLICATE');
       if (err?.code === 'VALIDATION') return sendError(reply, 400, err.message || ArabicErrors.validation, 'VALIDATION');
       if (err?.code === 'NOT_FOUND') return sendError(reply, 404, err.message || 'غير موجود', 'NOT_FOUND');
@@ -242,6 +242,50 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
     } finally {
       client.release();
     }
+  });
+
+  app.get('/cut-dispatches', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const q = req.query as Record<string, string>;
+    const client = await getPool().connect();
+    try {
+      return reply.send({ ok: true, data: await listCutDispatches(client, companyId, { search: q.search, limit: q.limit ? parseInt(q.limit, 10) : undefined }) });
+    } finally { client.release(); }
+  });
+
+  app.get('/cut-dispatches/:id', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const { id } = req.params as { id: string };
+    if (!z.string().uuid().safeParse(id).success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    const client = await getPool().connect();
+    try {
+      return reply.send({ ok: true, data: await getCutDispatch(client, companyId, id) });
+    } catch (e: unknown) {
+      const err = e as { code?: string; message?: string };
+      if (err?.code === 'NOT_FOUND') return sendError(reply, 404, err.message || 'غير موجود', 'NOT_FOUND');
+      throw e;
+    } finally { client.release(); }
+  });
+
+  // تسعير الإرسالية (فاتورة بيع واحدة) — صلاحية invoices.price فقط (المحاسب).
+  app.post('/cut-dispatches/:id/price', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!canPriceInvoices(req)) return sendError(reply, 403, 'ليس لديك صلاحية التسعير', 'FORBIDDEN');
+    const { companyId, sub: userId } = req.user!;
+    const { id } = req.params as { id: string };
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const result = await priceCutDispatch(client, companyId, userId, { ...(req.body as object), dispatchId: id });
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data: result });
+    } catch (e: unknown) {
+      await client.query('ROLLBACK');
+      const err = e as { code?: string; message?: string };
+      if (err?.code === 'VALIDATION') return sendError(reply, 400, err.message || ArabicErrors.validation, 'VALIDATION');
+      if (err?.code === 'NOT_FOUND') return sendError(reply, 404, err.message || 'غير موجود', 'NOT_FOUND');
+      if (err?.code === 'INVALID_STOCK') return sendError(reply, 409, err.message || 'المخزون غير كافٍ', 'INVALID_STOCK');
+      throw e;
+    } finally { client.release(); }
   });
 
   // تسعير قص معلّق — صلاحية invoices.price فقط (المحاسب).

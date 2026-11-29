@@ -176,6 +176,7 @@ import { InventoryMovementsLog } from './pages/inventory/InventoryMovementsLog';
 import { YarnManagement } from './pages/inventory/YarnManagement';
 import { InventorySettings } from './pages/inventory/InventorySettings';
 import { StickerPrinting } from './pages/inventory/StickerPrinting';
+import { CutDispatchesList, CutDispatchDetailPage } from './pages/inventory/CutDispatches';
 import { CustomStickerPrinting } from './pages/inventory/CustomStickerPrinting';
 import { CartelaLabels } from './pages/inventory/CartelaLabels';
 import { CartelaDelivery } from './pages/cartela/CartelaDelivery';
@@ -285,6 +286,8 @@ export default function App() {
             <Route path="inventory/settings" element={<InventorySettings />} />
             <Route path="inventory/labels" element={<StickerPrinting />} />
             <Route path="inventory/roll-cut" element={<RollCut />} />
+            <Route path="inventory/cut-dispatches" element={<CutDispatchesList />} />
+            <Route path="inventory/cut-dispatches/:id" element={<CutDispatchDetailPage />} />
             <Route path="inventory/custom-label" element={<CustomStickerPrinting />} />
             <Route path="cartela" element={<CartelaLabels key="cartela-generate" />} />
             <Route path="cartela/library" element={<CartelaLabels key="cartela-library" mode="library" />} />

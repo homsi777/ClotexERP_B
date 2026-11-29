@@ -2040,6 +2040,12 @@ export async function voidSalesInvoice(
           WHERE id=$1 AND company_id=$2`,
         [(meta.rollCutPrededucted as { cutId: string }).cutId, companyId],
       );
+      // إرسالية قص مسعَّرة بهذه الفاتورة: تعود «غير مسعَّرة» لتُسعَّر من جديد.
+      await client.query(
+        `UPDATE roll_cut_dispatches SET status='UNPRICED', sales_invoice_id=NULL, sales_invoice_no=NULL, priced_at=NULL, priced_by_user_id=NULL
+          WHERE company_id=$1 AND sales_invoice_id=$2`,
+        [companyId, inv.id],
+      );
       continue;
     }
     if (!rollId) {
