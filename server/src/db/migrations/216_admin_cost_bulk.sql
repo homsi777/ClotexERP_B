@@ -3,7 +3,7 @@
 CREATE TABLE IF NOT EXISTS admin_cost_rates_batches (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   company_id uuid NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
-  kind text NOT NULL CHECK (kind IN ('COST', 'SELLING_PRICE')),
+  kind text NOT NULL CHECK (kind IN ('COST', 'SELLING_PRICE', 'DEFAULT', 'IMPORT')),
   mode text,
   basis text CHECK (basis IS NULL OR basis IN ('METER', 'KG')),
   currency_code text,
