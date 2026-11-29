@@ -90,6 +90,11 @@ test('management v2: analytics, preferences, optional location alert, owner-side
     assert.equal(an.inventoryByStatus.find((s) => s.status === 'AVAILABLE')!.kg, 50);
     assert.equal(an.inventoryByWarehouse[0].warehouse, 'المستودع الرئيسي'); assert.equal(an.inventoryByWarehouse[0].rolls, 2);
     assert.equal(((await call('GET', '/api/management/analytics?period=month', tB)).json().data as { sales: unknown[] }).sales.length, 0, 'فرع آخر لا يرى مبيعات هذا الفرع');
+    // أمن: لوحة الإدارة العامة لا تعرض أي تكلفة أو قيمة مخزون بالتكلفة أو ربحاً متوقعاً (للمالك فقط عبر مسار التكلفة الإدارية)
+    for (const path of ['/api/management/analytics?period=month', '/api/management/overview?period=month']) {
+      const raw = (await call('GET', path, tA)).body;
+      assert.doesNotMatch(raw, /inventoryValuation|costValue|sellValue|costUsd|unit_cost|unitCost|expectedProfit/i, `${path} لا يكشف تكلفة`);
+    }
     assert.equal((await call('GET', `/api/platform/analytics?branchId=${a}&period=year`, tOwner)).json().data.bucketUnit, 'month', 'السنة تجميع شهري');
     assert.equal((await call('GET', `/api/platform/analytics?branchId=${a}`, tA)).statusCode, 403);
     assert.equal((await call('GET', '/api/management/analytics?period=custom', tA)).statusCode, 400, 'مخصّص بلا تواريخ');
