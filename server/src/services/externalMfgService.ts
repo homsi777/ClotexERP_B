@@ -394,7 +394,8 @@ async function planCostLoads(db: PoolClient, companyId: string, invoiceCcy: stri
           AND (EXISTS (SELECT 1 FROM external_job_return_line_services x WHERE x.return_line_id=q.id AND x.service_id=$5)
                OR (NOT EXISTS (SELECT 1 FROM external_job_return_line_services x2 WHERE x2.return_line_id=q.id)
                    AND EXISTS (SELECT 1 FROM external_job_return_services bs WHERE bs.batch_id=q.batch_id AND bs.service_id=$5)))
-        ORDER BY q.id`, [companyId, l.job_id, l.batch_id, l.fabric_item_id, svc?.id ?? l.job_service_id])).rows;
+        ORDER BY q.id
+        FOR UPDATE OF r`, [companyId, l.job_id, l.batch_id, l.fabric_item_id, svc?.id ?? l.job_service_id])).rows;
     if (!ben.length) continue;
     const useKg = l.pricing_unit === 'KG' && ben.every((b) => b.kg != null && b.kg > 0);
     const w = ben.map((b) => (l.pricing_unit === 'ROLL' ? 1 : useKg ? b.kg! : b.len));
