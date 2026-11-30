@@ -94,7 +94,7 @@ export async function validateAndBuildReturnDraft(
   client: PoolClient,
   companyId: string,
   data: CreateReturnBody,
-  opts: { excludeReturnId: string | null },
+  opts: { excludeReturnId: string | null; stockAlreadyReceived?: boolean },
 ): Promise<ValidatedReturnDraft> {
   const st = data.settlementType ?? 'CREDIT_BALANCE';
   if (st === 'MIXED') {
@@ -163,11 +163,13 @@ export async function validateAndBuildReturnDraft(
         if (!srcLn) {
           throw Object.assign(new Error('سطر غير موجود في فاتورة البيع الأصلية'), { code: 'VALIDATION' });
         }
-        if (srcLn.fabric_roll_id && fr && String(fr) !== String(srcLn.fabric_roll_id)) {
-          throw Object.assign(new Error(`التوب المختار لا يطابق سطر الفاتورة (${srcLn.barcode ?? ''})`), { code: 'VALIDATION' });
-        }
-        if (!fr && srcLn.fabric_roll_id) {
-          fr = srcLn.fabric_roll_id;
+        if (!opts.stockAlreadyReceived) {
+          if (srcLn.fabric_roll_id && fr && String(fr) !== String(srcLn.fabric_roll_id)) {
+            throw Object.assign(new Error(`التوب المختار لا يطابق سطر الفاتورة (${srcLn.barcode ?? ''})`), { code: 'VALIDATION' });
+          }
+          if (!fr && srcLn.fabric_roll_id) {
+            fr = srcLn.fabric_roll_id;
+          }
         }
         if (!fi && srcLn.fabric_item_id) {
           fi = srcLn.fabric_item_id;

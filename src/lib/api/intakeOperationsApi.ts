@@ -30,6 +30,9 @@ export interface CreateIntakeOperationPayload {
   customerId?: string | null;
   fabricStage?: 'RAW' | 'FINISHED' | null;
   preparationTypeId?: string | null;
+  /** مرتجع: فاتورة بيع أصلية من البرنامج، أو رقم فاتورة خارجية (إما/أو). */
+  originalSalesInvoiceId?: string | null;
+  externalInvoiceNo?: string | null;
 }
 
 export interface FinalizeIntakeOperationResult {

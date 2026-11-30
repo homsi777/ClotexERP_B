@@ -5,6 +5,7 @@ import { Loader2, Settings } from 'lucide-react';
 import { listSuppliers, type ApiSupplier } from '../../lib/api/suppliersApi';
 import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
 import { listCustomers, type ApiCustomer } from '../../lib/api/customersApi';
+import { listEligibleSalesInvoices, type EligibleSalesInvoice } from '../../lib/api/returnsApi';
 import { listPreparationTypes, type PreparationType } from '../../lib/api/externalJobsApi';
 import { createIntakeOperation, type IntakeActionType } from '../../lib/api/intakeOperationsApi';
 import { ApiRequestError } from '../../lib/api/client';
@@ -39,6 +40,20 @@ export const IntakeOperationNew: React.FC = () => {
   const [warehouseId, setWarehouseId] = useState('');
   const [actionType, setActionType] = useState<IntakeActionType>('STOCK');
   const [customerId, setCustomerId] = useState('');
+  const [returnSource, setReturnSource] = useState<'invoice' | 'external'>('invoice');
+  const [salesInvoiceId, setSalesInvoiceId] = useState('');
+  const [externalInvoiceNo, setExternalInvoiceNo] = useState('');
+  const [eligibleInvoices, setEligibleInvoices] = useState<EligibleSalesInvoice[]>([]);
+  useEffect(() => {
+    setSalesInvoiceId('');
+    setEligibleInvoices([]);
+    if (actionType !== 'RETURN' || !customerId) return;
+    let live = true;
+    void listEligibleSalesInvoices({ customerId, pageSize: 200 })
+      .then((r) => { if (live) setEligibleInvoices(r.data.filter((x) => x.eligible)); })
+      .catch(() => { if (live) setEligibleInvoices([]); });
+    return () => { live = false; };
+  }, [actionType, customerId]);
   const [fabricStage, setFabricStage] = useState<'RAW' | 'FINISHED' | ''>('');
   const [preparationTypeId, setPreparationTypeId] = useState('');
 
@@ -101,6 +116,10 @@ export const IntakeOperationNew: React.FC = () => {
       showToast({ type: 'warning', message: t('customerRequiredForReturn') });
       return;
     }
+    if (actionType === 'RETURN' && returnSource === 'invoice' && !salesInvoiceId) {
+      showToast({ type: 'warning', message: t('returnInvoiceRequired') });
+      return;
+    }
     if (actionType === 'PROCESSING' && (!fabricStage || !preparationTypeId)) {
       showToast({ type: 'warning', message: t('processingFieldsRequired') });
       return;
@@ -114,6 +133,8 @@ export const IntakeOperationNew: React.FC = () => {
         customerId: actionType === 'RETURN' ? customerId : null,
         fabricStage: actionType === 'PROCESSING' ? (fabricStage as 'RAW' | 'FINISHED') : null,
         preparationTypeId: actionType === 'PROCESSING' ? preparationTypeId : null,
+        originalSalesInvoiceId: actionType === 'RETURN' && returnSource === 'invoice' ? salesInvoiceId : null,
+        externalInvoiceNo: actionType === 'RETURN' && returnSource === 'external' ? externalInvoiceNo.trim() || null : null,
       });
       showToast({ type: 'success', message: t('createdSuccess', { orderNo: op.order_no }) });
       navigate(`/inventory/create?intakeOperationId=${op.id}`);
@@ -231,6 +252,50 @@ export const IntakeOperationNew: React.FC = () => {
               ))}
             </select>
           </label>
+        )}
+
+        {actionType === 'RETURN' && customerId && (
+          <div className="space-y-2 rounded-lg border border-slate-200 p-3">
+            <span className="text-xs font-bold text-slate-600">{t('returnSourceLabel')}</span>
+            <div className="flex gap-2">
+              {(['invoice', 'external'] as const).map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setReturnSource(k)}
+                  className={`flex-1 rounded-lg border px-3 py-2 text-sm font-bold ${returnSource === k ? 'border-indigo-500 bg-indigo-50 text-indigo-700' : 'border-slate-200 text-slate-600'}`}
+                >
+                  {t(k === 'invoice' ? 'returnSourceInvoice' : 'returnSourceExternal')}
+                </button>
+              ))}
+            </div>
+            {returnSource === 'invoice' ? (
+              <>
+                <select
+                  value={salesInvoiceId}
+                  onChange={(e) => setSalesInvoiceId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono"
+                >
+                  <option value="">{t('chooseOriginalInvoice')}</option>
+                  {eligibleInvoices.map((o) => (
+                    <option key={o.id} value={o.id}>{o.invoice_no} — {o.invoice_date} — {o.total_amount} {o.currency_code}</option>
+                  ))}
+                </select>
+                {!eligibleInvoices.length && <p className="text-xs text-slate-500">{t('noEligibleInvoices')}</p>}
+                <p className="text-xs text-slate-500">{t('returnSourceInvoiceHint')}</p>
+              </>
+            ) : (
+              <>
+                <input
+                  value={externalInvoiceNo}
+                  onChange={(e) => setExternalInvoiceNo(e.target.value)}
+                  placeholder={t('externalInvoicePlaceholder')}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                />
+                <p className="text-xs text-slate-500">{t('returnSourceExternalHint')}</p>
+              </>
+            )}
+          </div>
         )}
 
         {actionType === 'PROCESSING' && (

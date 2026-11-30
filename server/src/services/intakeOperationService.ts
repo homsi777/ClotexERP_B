@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import { createProcessingExternalJob } from './externalJobService.js';
 import { validateAndBuildReturnDraft, type CreateReturnBody } from './returnInvoiceDraftValidation.js';
+import { getSourceSalesInvoiceForReturn } from './returnInvoiceEligibilityService.js';
 import { createSalesInvoice } from './salesInvoiceService.js';
 import { todayYmd } from '../utils/businessDate.js';
 
@@ -15,6 +16,9 @@ const createIntakeOperationSchema = z.object({
   customerId: z.string().uuid().optional().nullable(),
   fabricStage: z.enum(['RAW', 'FINISHED']).optional().nullable(),
   preparationTypeId: z.string().uuid().optional().nullable(),
+  // المرتجع فقط: إما فاتورة بيع أصلية من البرنامج، أو رقم فاتورة خارجية (مرجع نصي). لا الاثنان معاً.
+  originalSalesInvoiceId: z.string().uuid().optional().nullable(),
+  externalInvoiceNo: z.string().trim().max(100).optional().nullable(),
 });
 
 /** عند actionType='STOCK' فقط — الأتواب المُحدَّدة للبيع (بسعرها لكل منها)
@@ -43,6 +47,8 @@ export type IntakeOperationRow = {
   result_dispatch_slip_id: string | null;
   result_return_invoice_id: string | null;
   result_sales_invoice_id: string | null;
+  original_sales_invoice_id: string | null;
+  external_invoice_no: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -109,6 +115,23 @@ export async function createIntakeOperation(
     if (!prepRow.rows[0].is_active) throw Object.assign(new Error('نوع التجهيز غير فعّال'), { code: 'VALIDATION' });
   }
 
+  if (input.actionType !== 'RETURN' && (input.originalSalesInvoiceId || input.externalInvoiceNo)) {
+    throw Object.assign(new Error('الفاتورة الأصلية تخص إجراء "مرتجع" فقط'), { code: 'VALIDATION' });
+  }
+  if (input.originalSalesInvoiceId && input.externalInvoiceNo) {
+    throw Object.assign(new Error('اختر فاتورة من البرنامج أو فاتورة خارجية، وليس الاثنين معاً'), { code: 'VALIDATION' });
+  }
+  if (input.originalSalesInvoiceId) {
+    const inv = await client.query<{ customer_id: string }>(
+      `SELECT customer_id FROM sales_invoices WHERE id=$1 AND company_id=$2 AND document_status='CONFIRMED'`,
+      [input.originalSalesInvoiceId, companyId],
+    );
+    if (!inv.rows.length) throw Object.assign(new Error('فاتورة البيع غير موجودة أو غير مؤكدة'), { code: 'NOT_FOUND' });
+    if (String(inv.rows[0].customer_id) !== String(input.customerId)) {
+      throw Object.assign(new Error('العميل لا يطابق فاتورة البيع الأصلية'), { code: 'VALIDATION' });
+    }
+  }
+
   if (input.customerId) {
     const custRow = await client.query('SELECT id FROM customers WHERE id=$1 AND company_id=$2', [input.customerId, companyId]);
     if (!custRow.rows.length) throw Object.assign(new Error('العميل غير موجود'), { code: 'NOT_FOUND' });
@@ -119,13 +142,15 @@ export async function createIntakeOperation(
   const ins = await client.query<IntakeOperationRow>(
     `INSERT INTO intake_operations (
        company_id, order_no, supplier_id, warehouse_id, action_type,
-       customer_id, fabric_stage, preparation_type_id, created_by_user_id
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+       customer_id, fabric_stage, preparation_type_id, created_by_user_id,
+       original_sales_invoice_id, external_invoice_no
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
      RETURNING *`,
     [
       companyId, orderNo, input.actionType === 'RETURN' ? null : input.supplierId,
       input.warehouseId, input.actionType,
       input.customerId ?? null, input.fabricStage ?? null, input.preparationTypeId ?? null, userId,
+      input.originalSalesInvoiceId ?? null, input.externalInvoiceNo?.trim() || null,
     ],
   );
   return ins.rows[0];
@@ -158,6 +183,43 @@ type FinalizeResult = {
  * مقبول فقط عند actionType='STOCK' — الأتواب المحدَّدة للبيع فيه تُستثنى من
  * إرسالية المخزون وتُباع بفاتورة واحدة حقيقية لعميل واحد بدلاً من ذلك.
  */
+/** يوزّع الأتواب المُدخلة على أسطر فاتورة البيع الأصلية بالخامة نفسها وبحدود الكمية المتاحة للإرجاع (السعر يُورَّث من السطر). */
+function allocateRollsToOriginalLines(
+  rolls: Array<{ item_id: string; length_m: string; barcode: string }>,
+  srcLines: Array<{ id: string; fabric_item_id: string | null; unit: string; available_meters: number; line_no: number }>,
+  orderNo: string,
+): CreateReturnBody['lines'] {
+  const left = new Map(srcLines.map((l) => [l.id, l.available_meters]));
+  const out: CreateReturnBody['lines'] = [];
+  for (const r of rolls) {
+    let need = Math.round((Number(r.length_m) || 0) * 1000) / 1000;
+    for (const l of srcLines) {
+      if (need <= 0.0005) break;
+      if (l.fabric_item_id !== r.item_id || l.unit === 'kg') continue;
+      const avail = left.get(l.id) ?? 0;
+      if (avail <= 0.0005) continue;
+      const take = Math.min(need, avail);
+      const yard = l.unit === 'yard';
+      const qty = yard ? Math.floor((take / 0.9144) * 1000) / 1000 : Math.floor(take * 1000) / 1000;
+      if (qty <= 0) continue;
+      left.set(l.id, avail - (yard ? qty * 0.9144 : qty));
+      need = Math.round((need - (yard ? qty * 0.9144 : qty)) * 1000) / 1000;
+      out.push({
+        description: `مرتجع — توب ${r.barcode} (عملية إدخال ${orderNo})`,
+        quantity: qty, unitPrice: 0, unit: yard ? 'yard' : 'meter', fabricRollId: null, fabricItemId: r.item_id,
+        originalSalesInvoiceLineId: l.id, originalPurchaseInvoiceLineId: null, returnReason: null, notes: null,
+      });
+    }
+    if (need > 0.01) {
+      throw Object.assign(
+        new Error(`التوب ${r.barcode}: لا توجد في الفاتورة الأصلية كمية مباعة كافية من هذه الخامة (ينقص ${need} م). اختر الفاتورة الصحيحة أو استخدم «فاتورة خارجية».`),
+        { code: 'VALIDATION' },
+      );
+    }
+  }
+  return out;
+}
+
 export async function finalizeIntakeOperation(
   client: PoolClient,
   companyId: string,
@@ -289,7 +351,7 @@ export async function finalizeIntakeOperation(
     // RETURN — فاتورة مرتجع مبيعات حقيقية، مسودة غير مُرحَّلة محاسبياً حتى
     // تُسعَّر وتُؤكَّد لاحقاً (postReturnInvoiceToGl هو ما يخصم فعلياً من ذمة
     // العميل، عبر PATCH /:id/confirm الموجود أصلاً — لا نكرر منطقه هنا).
-    const lines: CreateReturnBody['lines'] = rolls.map((r) => ({
+    let lines: CreateReturnBody['lines'] = rolls.map((r) => ({
       description: `مرتجع — توب ${r.barcode} (عملية إدخال ${op.order_no})`,
       quantity: Number(r.length_m) || 0,
       unitPrice: 0,
@@ -301,14 +363,21 @@ export async function finalizeIntakeOperation(
       returnReason: null,
       notes: null,
     }));
+    let originalInvoiceNo = op.external_invoice_no?.trim() || `عملية إدخال خامة ${op.order_no}`;
+    if (op.original_sales_invoice_id) {
+      const src = await getSourceSalesInvoiceForReturn(client, companyId, op.original_sales_invoice_id, null);
+      if (!src) throw Object.assign(new Error('فاتورة البيع الأصلية غير موجودة أو غير مؤكدة'), { code: 'NOT_FOUND' });
+      originalInvoiceNo = String((src.header as { invoice_no?: string }).invoice_no ?? originalInvoiceNo);
+      lines = allocateRollsToOriginalLines(rolls, src.lines, op.order_no);
+    }
 
     const body: CreateReturnBody = {
       returnType: 'SALES_RETURN',
       customerId: op.customer_id,
       supplierId: null,
-      originalSalesInvoiceId: null,
+      originalSalesInvoiceId: op.original_sales_invoice_id,
       originalPurchaseInvoiceId: null,
-      originalInvoiceNo: `عملية إدخال خامة ${op.order_no}`,
+      originalInvoiceNo,
       returnDate: undefined,
       currencyCode: 'USD',
       exchangeRateToUsd: 1,
@@ -320,8 +389,11 @@ export async function finalizeIntakeOperation(
       lines,
     };
 
-    const validated = await validateAndBuildReturnDraft(client, companyId, body, { excludeReturnId: null });
+    // الأتواب أُدخلت فعلاً كأتواب جديدة بالمخزن: لا يُربط البند بتوب الفاتورة الأصلية كي لا يُضاف المخزون مرتين عند تأكيد المرتجع.
+    const validated = await validateAndBuildReturnDraft(client, companyId, body, { excludeReturnId: null, stockAlreadyReceived: true });
     const returnNo = `RTN-${op.order_no}`;
+    const usdRate = validated.usdConverted ? validated.exchangeRateToUsd : 0;
+    const usd = (n: number) => (usdRate > 0 && Number.isFinite(n) ? Math.round((n / usdRate) * 100) / 100 : 0);
 
     const ins = await client.query<{ id: string; return_no: string }>(
       `INSERT INTO return_invoices (
@@ -330,8 +402,8 @@ export async function finalizeIntakeOperation(
          return_date, currency_code, exchange_rate_to_usd,
          subtotal, discount_total, tax_total, total_amount,
          subtotal_usd, discount_total_usd, tax_total_usd, total_amount_usd,
-         status, notes, created_by_user_id
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now()::date,$11,$12,$13,$14,$15,$16,$13,$14,$15,$16,'DRAFT',$17,$18)
+         status, notes, created_by_user_id, usd_converted
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now()::date,$11,$12,$13,$14,$15,$16,$19,$20,$21,$22,'DRAFT',$17,$18,$23)
        RETURNING id, return_no`,
       [
         companyId, returnNo, body.returnType, body.customerId, body.supplierId,
@@ -340,6 +412,8 @@ export async function finalizeIntakeOperation(
         validated.currencyCode, validated.exchangeRateToUsd,
         validated.subtotal, validated.discountTotal, validated.taxTotal, validated.totalAmount,
         body.notes, userId,
+        usd(validated.subtotal), usd(validated.discountTotal), usd(validated.taxTotal), usd(validated.totalAmount),
+        validated.usdConverted,
       ],
     );
     const returnId = ins.rows[0].id;
@@ -350,12 +424,12 @@ export async function finalizeIntakeOperation(
            company_id, return_invoice_id, fabric_roll_id, fabric_item_id,
            description, quantity, unit, unit_price, line_total, unit_price_usd, line_total_usd, notes,
            original_sales_invoice_line_id, original_purchase_invoice_line_id, returned_from_quantity, return_reason
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$8,$9,$10,$11,$12,$13,$14)`,
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$15,$16,$10,$11,$12,$13,$14)`,
         [
           companyId, returnId, ln.fabricRollId, ln.fabricItemId,
           ln.description, ln.quantity, ln.unit, ln.unitPrice, ln.lineTotal, ln.notes,
           ln.originalSalesInvoiceLineId, ln.originalPurchaseInvoiceLineId,
-          ln.returnedFromQuantity, ln.returnReason,
+          ln.returnedFromQuantity, ln.returnReason, usd(ln.unitPrice), usd(ln.lineTotal),
         ],
       );
     }
