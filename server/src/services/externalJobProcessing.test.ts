@@ -176,8 +176,13 @@ function createFakeDb() {
         .reduce((sum, l) => sum + Number(l.sent_length_m || 0), 0);
       return { rows: job ? [{ name: 'مصنعية', quantity }] : [] };
     }
+    if (sql.startsWith('select supplier_id,preparation_type_id from external_jobs')) {
+      const [id, companyId] = params as [string, string];
+      const job = externalJobs.find((j) => j.id === id && j.company_id === companyId);
+      return { rows: job ? [{ supplier_id: job.supplier_id, preparation_type_id: job.preparation_type_id }] : [] };
+    }
     if (sql.startsWith('insert into external_job_services')) {
-      return { rows: [] };
+      return { rows: [{ id: `svc-${Math.random().toString(36).slice(2)}` }] };
     }
     if (sql.includes('from external_job_return_batches') && sql.includes('union all') && sql.includes('external_job_settlements')) {
       // لا دفعات إرجاع ولا تسويات بهذه الاختبارات — لا يمنع الإلغاء/تعديل الخدمات.
