@@ -2,6 +2,11 @@ import type { PoolClient } from 'pg';
 import { summarizeMonthlyStatuses, type MonthlyStatusSummary } from './hr/attendanceStatus.js';
 import { computeMonthlyOvertime, type OvertimeMonthResult } from './hr/overtime.js';
 import { getPool } from '../db/pool.js';
+import { isWithinService } from './hr/servicePeriod.js';
+import { leaveNeedsApproval, validateLeaveApproval } from './hr/leaveApproval.js';
+import { effectiveWageOn, loadWageHistories, applyDueWageChanges } from './hr/employeeWageService.js';
+import { computeMonthDetail } from './hr/hrReportService.js';
+import { isReviewRequired } from './hr/hrSettings.js';
 
 type ServiceErrorCode = 'VALIDATION' | 'NOT_FOUND';
 
@@ -28,6 +33,8 @@ export type AttendanceImportResult = {
   protectedSkipped: number;
   /** صفوف ناقصة (حضور بلا انصراف أو العكس) لم تُستبدَل بها سجلات كاملة مستوردة سابقاً. */
   incompleteKept: number;
+  /** صفوف خارج مدة خدمة الموظف (قبل التعيين أو بعد انتهاء الخدمة) لم تُستورد. */
+  outsideService: number;
   unmatched: Array<{ fingerprintCode: string; nameInFile: string; count: number }>;
 };
 
@@ -41,11 +48,14 @@ export async function importAttendanceRows(
 ): Promise<AttendanceImportResult> {
   if (!input.rows.length) fail('لا توجد صفوف للاستيراد', 'VALIDATION');
 
-  const employees = await client.query<{ id: string; fingerprint_code: string }>(
-    `SELECT id, fingerprint_code FROM payroll_employees WHERE company_id = $1 AND fingerprint_code IS NOT NULL`,
+  const employees = await client.query<{ id: string; fingerprint_code: string; hire_date: string | null; termination_date: string | null }>(
+    `SELECT id, fingerprint_code, hire_date::text AS hire_date, termination_date::text AS termination_date
+       FROM payroll_employees WHERE company_id = $1 AND fingerprint_code IS NOT NULL`,
     [input.companyId],
   );
   const employeeByFingerprint = new Map(employees.rows.map((e) => [e.fingerprint_code, e.id]));
+  const serviceByEmployee = new Map(employees.rows.map((e) => [e.id, { hire: e.hire_date, term: e.termination_date }]));
+  let outsideService = 0;
 
   let imported = 0;
   let updated = 0;
@@ -59,6 +69,13 @@ export async function importAttendanceRows(
       const existing = unmatchedCounts.get(row.fingerprintCode);
       if (existing) existing.count++;
       else unmatchedCounts.set(row.fingerprintCode, { nameInFile: row.nameInFile, count: 1 });
+      continue;
+    }
+
+    // لا يُحتسب حضور خارج مدة خدمة الموظف (قبل التعيين أو بعد انتهاء الخدمة).
+    const svc = serviceByEmployee.get(employeeId);
+    if (svc && !isWithinService(row.attendanceDate, svc.hire, svc.term)) {
+      outsideService++;
       continue;
     }
 
@@ -103,6 +120,7 @@ export async function importAttendanceRows(
     updated,
     protectedSkipped,
     incompleteKept,
+    outsideService,
     unmatched: Array.from(unmatchedCounts.entries()).map(([fingerprintCode, v]) => ({
       fingerprintCode,
       nameInFile: v.nameInFile,
@@ -163,11 +181,10 @@ export async function updateAttendanceRecordManual(
     otNightHours?: number;
     otHoliday1Hours?: number;
     otHoliday2Hours?: number;
-    reason: string;
+    /** اختياري: يُسجَّل المستخدم والتاريخ والتعديل في سجل التدقيق في كل الأحوال. */
+    reason?: string | null;
   },
 ) {
-  if (!input.reason?.trim()) fail('سبب التعديل مطلوب', 'VALIDATION');
-
   const existing = await client.query<{ check_in_time: string | null; check_out_time: string | null }>(
     `SELECT check_in_time, check_out_time FROM attendance_daily_records WHERE id=$1 AND company_id=$2`,
     [input.id, input.companyId],
@@ -214,7 +231,7 @@ export async function updateAttendanceRecordManual(
       totalHours,
       input.dayType ?? null,
       input.userId,
-      input.reason.trim(),
+      input.reason?.trim() || null,
       input.otDayHours ?? null,
       input.otNightHours ?? null,
       input.otHoliday1Hours ?? null,
@@ -399,15 +416,26 @@ export async function approveMonthlyAttendanceReview(
   const summary = summaries[0];
   if (!summary) fail('الموظف غير موجود أو غير نشط', 'NOT_FOUND');
 
+  // خطوة المراجعة شرط قبل الاعتماد إن فعّلها المالك من إعدادات الموارد البشرية.
+  if (await isReviewRequired(client, input.companyId)) {
+    const rv = await client.query(
+      `SELECT 1 FROM monthly_attendance_reviews WHERE company_id=$1 AND employee_id=$2 AND period_month=$3 AND period_year=$4 AND reviewed_at IS NOT NULL`,
+      [input.companyId, input.employeeId, input.periodMonth, input.periodYear],
+    );
+    if (!rv.rows.length) fail('يجب مراجعة الكشف الشهري قبل اعتماده', 'VALIDATION');
+  }
+  // لقطة كاملة تُجمَّد مع الاعتماد: الأجر الساري، الحضور، الإضافي، الإجازات والرصيد، الغياب والجزاءات، والصافي.
+  const detail = await computeMonthDetail(client, input.companyId, input.employeeId, input.periodYear, input.periodMonth);
+
   const row = await client.query(
     `INSERT INTO monthly_attendance_reviews (
        company_id, employee_id, period_month, period_year, status,
        days_present, total_hours, total_late_minutes, total_permission_minutes,
-       notes, approved_by_user_id, approved_at
-     ) VALUES ($1,$2,$3,$4,'APPROVED',$5,$6,$7,$8,$9,$10,now())
+       notes, approved_by_user_id, approved_at, snapshot
+     ) VALUES ($1,$2,$3,$4,'APPROVED',$5,$6,$7,$8,$9,$10,now(),$11::jsonb)
      ON CONFLICT (company_id, employee_id, period_month, period_year)
      DO UPDATE SET status='APPROVED', days_present=$5, total_hours=$6, total_late_minutes=$7,
-       total_permission_minutes=$8, notes=$9, approved_by_user_id=$10, approved_at=now(), updated_at=now()
+       total_permission_minutes=$8, notes=$9, approved_by_user_id=$10, approved_at=now(), snapshot=$11::jsonb, updated_at=now()
      RETURNING *`,
     [
       input.companyId,
@@ -420,7 +448,31 @@ export async function approveMonthlyAttendanceReview(
       summary.totalPermissionMinutes,
       input.notes ?? null,
       input.userId,
+      detail ? JSON.stringify(detail) : null,
     ],
+  );
+  return row.rows[0];
+}
+
+/** مراجعة كشف شهر موظف (قبل الاعتماد). تُسجَّل باسم المراجع ووقتها، ولا تجمّد الكشف. */
+export async function reviewMonthlyAttendance(
+  client: PoolClient,
+  input: { companyId: string; userId: string | null; employeeId: string; periodMonth: number; periodYear: number },
+) {
+  const approved = await client.query(
+    `SELECT 1 FROM monthly_attendance_reviews WHERE company_id=$1 AND employee_id=$2 AND period_month=$3 AND period_year=$4 AND status='APPROVED'`,
+    [input.companyId, input.employeeId, input.periodMonth, input.periodYear],
+  );
+  if (approved.rows.length) fail('هذا الشهر مُعتمَد مسبقاً', 'VALIDATION');
+  const emp = await client.query(`SELECT 1 FROM payroll_employees WHERE id=$1 AND company_id=$2`, [input.employeeId, input.companyId]);
+  if (!emp.rows.length) fail('الموظف غير موجود', 'NOT_FOUND');
+  const row = await client.query(
+    `INSERT INTO monthly_attendance_reviews (company_id, employee_id, period_month, period_year, status, reviewed_by_user_id, reviewed_at)
+     VALUES ($1,$2,$3,$4,'DRAFT',$5,now())
+     ON CONFLICT (company_id, employee_id, period_month, period_year)
+     DO UPDATE SET reviewed_by_user_id=$5, reviewed_at=now(), updated_at=now()
+     RETURNING *`,
+    [input.companyId, input.employeeId, input.periodMonth, input.periodYear, input.userId],
   );
   return row.rows[0];
 }
@@ -440,15 +492,22 @@ export async function setAttendanceStatus(
     employeeId: string;
     date: string;
     statusCode: string | null;
-    reason: string;
+    reason?: string | null;
+    /** موافقة المدير المباشر على الإجازة (تُشترط للسنوية وبإذن والزواج: قبل موعدها بيوم على الأقل). */
+    approvedBy?: string | null;
+    approvedOn?: string | null;
   },
 ) {
-  if (!input.reason?.trim()) fail('سبب التعديل مطلوب', 'VALIDATION');
-  const emp = await client.query(`SELECT 1 FROM payroll_employees WHERE id=$1 AND company_id=$2`, [
-    input.employeeId,
-    input.companyId,
-  ]);
+  const emp = await client.query<{ hire_date: string | null; termination_date: string | null }>(
+    `SELECT hire_date::text AS hire_date, termination_date::text AS termination_date FROM payroll_employees WHERE id=$1 AND company_id=$2`,
+    [input.employeeId, input.companyId],
+  );
   if (!emp.rows.length) fail('الموظف غير موجود', 'NOT_FOUND');
+  if (!isWithinService(input.date, emp.rows[0].hire_date, emp.rows[0].termination_date)) {
+    fail('هذا التاريخ خارج مدة خدمة الموظف (قبل التعيين أو بعد انتهاء الخدمة)', 'VALIDATION');
+  }
+  const approvalError = validateLeaveApproval({ statusCode: input.statusCode, date: input.date, approvedBy: input.approvedBy, approvedOn: input.approvedOn });
+  if (approvalError) fail(approvalError, 'VALIDATION');
 
   const d = new Date(`${input.date}T00:00:00Z`);
   const month = d.getUTCMonth() + 1;
@@ -462,17 +521,24 @@ export async function setAttendanceStatus(
 
   const row = await client.query(
     `INSERT INTO attendance_daily_records
-       (company_id, employee_id, attendance_date, status_code, source, edited_by_user_id, edited_at, edit_reason)
-     VALUES ($1,$2,$3::date,$4,'MANUAL',$5,now(),$6)
+       (company_id, employee_id, attendance_date, status_code, source, edited_by_user_id, edited_at, edit_reason,
+        leave_approved_by, leave_approved_on, leave_reason)
+     VALUES ($1,$2,$3::date,$4,'MANUAL',$5,now(),$6,$7,$8::date,$9)
      ON CONFLICT (company_id, employee_id, attendance_date) DO UPDATE SET
        status_code = EXCLUDED.status_code,
        source = 'MANUAL',
        edited_by_user_id = EXCLUDED.edited_by_user_id,
        edited_at = now(),
        edit_reason = EXCLUDED.edit_reason,
+       leave_approved_by = EXCLUDED.leave_approved_by,
+       leave_approved_on = EXCLUDED.leave_approved_on,
+       leave_reason = EXCLUDED.leave_reason,
        updated_at = now()
      RETURNING *`,
-    [input.companyId, input.employeeId, input.date, input.statusCode, input.userId, input.reason.trim()],
+    [input.companyId, input.employeeId, input.date, input.statusCode, input.userId, input.reason?.trim() || null,
+      leaveNeedsApproval(input.statusCode) ? input.approvedBy?.trim() || null : null,
+      leaveNeedsApproval(input.statusCode) ? input.approvedOn?.slice(0, 10) || null : null,
+      input.statusCode && input.statusCode !== 'UNAUTH_ABSENCE' ? input.reason?.trim() || null : null],
   );
   return row.rows[0];
 }
@@ -502,8 +568,10 @@ export async function computeMonthlyStatusEffects(
   employeeId?: string,
 ): Promise<MonthlyEffectsRow[]> {
   const pool = getPool();
-  const emps = await pool.query<{ id: string; employee_code: string; full_name: string; salary_period: string; base_salary: string; workday_hours: string | null; base_share_percent: string | null }>(
-    `SELECT id, employee_code, full_name, salary_period, base_salary, workday_hours, base_share_percent
+  await applyDueWageChanges(pool, companyId);
+  const emps = await pool.query<{ id: string; employee_code: string; full_name: string; salary_period: string; base_salary: string; workday_hours: string | null; base_share_percent: string | null; hire_date: string | null; termination_date: string | null }>(
+    `SELECT id, employee_code, full_name, salary_period, base_salary, workday_hours, base_share_percent,
+            hire_date::text AS hire_date, termination_date::text AS termination_date
        FROM payroll_employees
       WHERE company_id=$1 AND is_active = true ${employeeId ? 'AND id=$2' : ''}
       ORDER BY employee_code`,
@@ -511,6 +579,8 @@ export async function computeMonthlyStatusEffects(
   );
   const from = `${year}-${String(month).padStart(2, '0')}-01`;
   const to = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+  const histories = await loadWageHistories(pool, companyId, employeeId ? [employeeId] : undefined);
+  const serviceOf = new Map(emps.rows.map((x) => [x.id, x]));
   const recs = await pool.query<{ employee_id: string; attendance_date: string; status_code: string | null }>(
     `SELECT employee_id, attendance_date::text AS attendance_date, status_code
        FROM attendance_daily_records
@@ -534,13 +604,16 @@ export async function computeMonthlyStatusEffects(
   );
   const byEmp = new Map<string, { date: string; status: string | null }[]>();
   for (const r of recs.rows) {
+    const sv = serviceOf.get(r.employee_id);
+    if (sv && !isWithinService(r.attendance_date.slice(0, 10), sv.hire_date, sv.termination_date)) continue;
     const arr = byEmp.get(r.employee_id) ?? [];
     arr.push({ date: r.attendance_date.slice(0, 10), status: r.status_code });
     byEmp.set(r.employee_id, arr);
   }
   return emps.rows.map((e) => {
     const monthly = e.salary_period === 'monthly';
-    const wage = Number(e.base_salary);
+    // الأجر الساري في أول يوم من الشهر (التغيير المؤرخ يسري من تاريخه فقط ولا يغيّر الأشهر السابقة).
+    const wage = effectiveWageOn(histories, e.id, Number(e.base_salary), from);
     const hrs = otByEmp.get(e.id) ?? { day: 0, night: 0, holiday1: 0, holiday2: 0 };
     const workday = e.workday_hours != null ? Number(e.workday_hours) : 8;
     return {

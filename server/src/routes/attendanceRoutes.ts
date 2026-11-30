@@ -12,6 +12,7 @@ import {
   createShiftType,
   computeMonthlyAttendanceSummaries,
   approveMonthlyAttendanceReview,
+  reviewMonthlyAttendance,
   setAttendanceStatus,
   computeMonthlyStatusEffects,
   createEmployeesFromFingerprints,
@@ -20,6 +21,7 @@ import { computeDailyAlerts, computeAnnualReport } from '../services/hr/hrInsigh
 import { ATTENDANCE_STATUS_CODES } from '../services/hr/attendanceStatus.js';
 import { insertAuditLog } from '../services/auditLogService.js';
 import { todayYmd } from '../utils/businessDate.js';
+import { computeEmployeePeriodSummary, computeMonthDetail } from '../services/hr/hrReportService.js';
 
 function requirePermission(user: { role: string; permissions: string[] } | undefined, code: string): boolean {
   if (!user) return false;
@@ -68,7 +70,7 @@ const manualUpdateBody = z.object({
   otNightHours: z.coerce.number().min(0).max(24).optional(),
   otHoliday1Hours: z.coerce.number().min(0).max(24).optional(),
   otHoliday2Hours: z.coerce.number().min(0).max(24).optional(),
-  reason: z.string().min(1, 'سبب التعديل مطلوب'),
+  reason: z.string().trim().max(500).optional().nullable(),
 });
 
 const setStatusBody = z.object({
@@ -76,7 +78,10 @@ const setStatusBody = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   // null = مسح الحالة
   statusCode: z.enum(ATTENDANCE_STATUS_CODES as [string, ...string[]]).nullable(),
-  reason: z.string().trim().min(1, 'سبب التعديل مطلوب'),
+  reason: z.string().trim().max(500).optional().nullable(),
+  // موافقة المدير المباشر على الإجازة (تُشترط للسنوية وبإذن والزواج، قبل موعدها بيوم على الأقل)
+  approvedBy: z.string().trim().max(120).optional().nullable(),
+  approvedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
 });
 
 const createEmployeesBody = z.object({
@@ -128,7 +133,8 @@ export const attendanceRoutes: FastifyPluginAsync = async (app) => {
     try {
       await client.query('BEGIN');
       const row = await setAttendanceStatus(client, {
-        companyId, userId, employeeId: d.employeeId, date: d.date, statusCode: d.statusCode, reason: d.reason,
+        companyId, userId, employeeId: d.employeeId, date: d.date, statusCode: d.statusCode, reason: d.reason ?? null,
+        approvedBy: d.approvedBy ?? null, approvedOn: d.approvedOn ?? null,
       });
       await insertAuditLog(client, {
         companyId,
@@ -136,7 +142,7 @@ export const attendanceRoutes: FastifyPluginAsync = async (app) => {
         action: 'ATTENDANCE_STATUS_SET',
         entityType: 'attendance_daily_record',
         entityId: row.id,
-        details: { employeeId: d.employeeId, date: d.date, statusCode: d.statusCode, reason: d.reason },
+        details: { employeeId: d.employeeId, date: d.date, statusCode: d.statusCode, reason: d.reason ?? null, approvedBy: d.approvedBy ?? null, approvedOn: d.approvedOn ?? null },
       });
       await client.query('COMMIT');
       return reply.send({ ok: true, data: row });
@@ -180,6 +186,74 @@ export const attendanceRoutes: FastifyPluginAsync = async (app) => {
     }
     const rows = await computeMonthlyStatusEffects(companyId, year, month, q.employeeId || undefined);
     return reply.send({ ok: true, data: { year, month, rows } });
+  });
+
+  // ملخص موظف لفترة: بطاقات + تفصيل شهري + السجل اليومي (للعرض والتصدير والطباعة).
+  app.get('/employee-summary', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!requirePermission(req.user, 'attendance.manage')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
+    const q = req.query as Record<string, string>;
+    const ymd = /^\d{4}-\d{2}-\d{2}$/;
+    if (!z.string().uuid().safeParse(q.employeeId).success || !ymd.test(q.from ?? '') || !ymd.test(q.to ?? '') || q.from > q.to) {
+      return sendError(reply, 400, 'اختر الموظف وفترة صالحة', 'VALIDATION');
+    }
+    if ((Date.parse(q.to) - Date.parse(q.from)) / 86400000 > 400) return sendError(reply, 400, 'الفترة أطول من المسموح (400 يوم)', 'VALIDATION');
+    const data = await computeEmployeePeriodSummary(getPool(), req.user!.companyId, q.employeeId, q.from, q.to);
+    if (!data) return sendError(reply, 404, 'الموظف غير موجود', 'NOT_FOUND');
+    return reply.send({ ok: true, data });
+  });
+
+  // تفصيل شهر موظف (الكشف الشهري): حيّ، أو اللقطة المجمّدة إن كان الشهر معتمداً.
+  app.get('/monthly-detail', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!requirePermission(req.user, 'attendance.manage')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
+    const q = req.query as Record<string, string>;
+    const year = Number.parseInt(q.year ?? '', 10);
+    const month = Number.parseInt(q.month ?? '', 10);
+    if (!z.string().uuid().safeParse(q.employeeId).success || !(year >= 2000 && year <= 2100) || !(month >= 1 && month <= 12)) {
+      return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    }
+    const { companyId } = req.user!;
+    const frozen = await getPool().query<{ snapshot: unknown; approved_at: string; approved_by: string | null; reviewed_at: string | null; reviewed_by: string | null }>(
+      `SELECT m.snapshot, m.approved_at::text AS approved_at, ua.username AS approved_by, m.reviewed_at::text AS reviewed_at, ur.username AS reviewed_by
+         FROM monthly_attendance_reviews m
+         LEFT JOIN users ua ON ua.id = m.approved_by_user_id LEFT JOIN users ur ON ur.id = m.reviewed_by_user_id
+        WHERE m.company_id=$1 AND m.employee_id=$2 AND m.period_year=$3 AND m.period_month=$4`,
+      [companyId, q.employeeId, year, month],
+    );
+    const fr = frozen.rows[0];
+    if (fr?.snapshot) {
+      return reply.send({ ok: true, data: { detail: fr.snapshot, frozen: true, approvedAt: fr.approved_at, approvedBy: fr.approved_by, reviewedAt: fr.reviewed_at, reviewedBy: fr.reviewed_by } });
+    }
+    const detail = await computeMonthDetail(getPool(), companyId, q.employeeId, year, month);
+    if (!detail) return sendError(reply, 404, 'الموظف غير موجود', 'NOT_FOUND');
+    return reply.send({ ok: true, data: { detail, frozen: false, approvedAt: null, approvedBy: null, reviewedAt: fr?.reviewed_at ?? null, reviewedBy: fr?.reviewed_by ?? null } });
+  });
+
+  // مراجعة كشف شهر موظف قبل الاعتماد (صلاحية «مراجعة»).
+  app.post('/monthly-review/review', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!requirePermission(req.user, 'attendance.review')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
+    const { companyId, sub: userId } = req.user!;
+    const parsed = approveReviewBody.safeParse(req.body);
+    if (!parsed.success) return sendError(reply, 400, parsed.error.issues[0]?.message || ArabicErrors.validation, 'VALIDATION');
+    const d = parsed.data;
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const row = await reviewMonthlyAttendance(client, { companyId, userId, employeeId: d.employeeId, periodMonth: d.periodMonth, periodYear: d.periodYear });
+      await insertAuditLog(client, {
+        companyId, userId, action: 'ATTENDANCE_MONTHLY_REVIEW_REVIEWED', entityType: 'monthly_attendance_review',
+        entityId: (row as { id?: string }).id ?? null, details: { employeeId: d.employeeId, periodMonth: d.periodMonth, periodYear: d.periodYear },
+      });
+      await client.query('COMMIT');
+      return reply.status(201).send({ ok: true, data: row });
+    } catch (error) {
+      await client.query('ROLLBACK');
+      const err = error as { code?: string; message?: string };
+      if (err?.code === 'VALIDATION') return sendError(reply, 400, err.message || ArabicErrors.validation, 'VALIDATION');
+      if (err?.code === 'NOT_FOUND') return sendError(reply, 404, err.message || 'غير موجود', 'NOT_FOUND');
+      return sendError(reply, 500, ArabicErrors.server, 'SERVER');
+    } finally {
+      client.release();
+    }
   });
 
   app.get('/', { preHandler: authenticateRequest }, async (req, reply) => {
@@ -243,7 +317,7 @@ export const attendanceRoutes: FastifyPluginAsync = async (app) => {
         otNightHours: d.otNightHours,
         otHoliday1Hours: d.otHoliday1Hours,
         otHoliday2Hours: d.otHoliday2Hours,
-        reason: d.reason,
+        reason: d.reason ?? null,
       });
       await insertAuditLog(client, {
         companyId,
@@ -251,7 +325,7 @@ export const attendanceRoutes: FastifyPluginAsync = async (app) => {
         action: 'ATTENDANCE_RECORD_MANUALLY_EDITED',
         entityType: 'attendance_daily_record',
         entityId: id,
-        details: { reason: d.reason, checkInTime: d.checkInTime, checkOutTime: d.checkOutTime, lateMinutes: d.lateMinutes, permissionMinutes: d.permissionMinutes, dayType: d.dayType, otDayHours: d.otDayHours, otNightHours: d.otNightHours, otHoliday1Hours: d.otHoliday1Hours, otHoliday2Hours: d.otHoliday2Hours },
+        details: { reason: d.reason ?? null, checkInTime: d.checkInTime, checkOutTime: d.checkOutTime, lateMinutes: d.lateMinutes, permissionMinutes: d.permissionMinutes, dayType: d.dayType, otDayHours: d.otDayHours, otNightHours: d.otNightHours, otHoliday1Hours: d.otHoliday1Hours, otHoliday2Hours: d.otHoliday2Hours },
       });
       await client.query('COMMIT');
       return reply.send({ ok: true, data: row });

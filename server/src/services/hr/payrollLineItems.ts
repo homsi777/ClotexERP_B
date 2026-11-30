@@ -30,6 +30,9 @@ export const DEDUCTION_KINDS = [
   // TASK 014: تأتي من حالات الحضور (يعبّئها المحاسب ويحفظها بنفسه).
   'ATTENDANCE_ABSENCE_DEDUCTION',
   'ATTENDANCE_HALF_PAY_DEDUCTION',
+  // قسط سلفة مرتبط بقسط محدد (لا يُخصم مرتين) + خصم تسوية المدة الخدمية لمن بدأ/ترك العمل في الشهر.
+  'ADVANCE_INSTALLMENT',
+  'SERVICE_PRORATION_DEDUCTION',
 ] as const;
 
 export const PAYROLL_ITEM_KINDS = [...ADDITION_KINDS, ...DEDUCTION_KINDS] as const;
@@ -46,6 +49,7 @@ export const payrollItemSchema = z.object({
   kind: z.enum(PAYROLL_ITEM_KINDS),
   amount: z.coerce.number().positive('المبلغ يجب أن يكون أكبر من صفر'),
   note: z.string().trim().max(500).optional().nullable(),
+  installmentId: z.string().uuid().optional().nullable(),
 });
 
 export type PayrollItemInput = z.infer<typeof payrollItemSchema>;

@@ -99,3 +99,16 @@ CROSS JOIN (VALUES
   ]::text[])
 ) AS t(name, codes)
 ON CONFLICT (company_id, name) DO NOTHING;
+
+-- ───── تسوية أرصدة الإجازات (إضافة/خصم أيام بسبب) — تبقى الحسبة النظامية كما هي ─────
+CREATE TABLE IF NOT EXISTS leave_balance_adjustments (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  employee_id uuid NOT NULL REFERENCES payroll_employees(id) ON DELETE CASCADE,
+  year integer NOT NULL CHECK (year BETWEEN 2000 AND 2100),
+  days numeric(6,2) NOT NULL CHECK (days <> 0),
+  reason text,
+  created_by_user_id uuid REFERENCES users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_leave_balance_adjustments_emp ON leave_balance_adjustments(company_id, employee_id, year);
