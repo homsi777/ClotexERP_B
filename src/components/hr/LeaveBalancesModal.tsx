@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Loader2 } from 'lucide-react';
-import { getLeaveBalances, type LeaveBalanceRow } from '../../lib/api/payrollApi';
+import { adjustLeaveBalance, getLeaveBalances, type LeaveBalanceRow } from '../../lib/api/payrollApi';
+import { usePermissions } from '../../hooks/usePermissions';
 
 type Props = { onClose: () => void };
 
@@ -15,6 +16,28 @@ export const LeaveBalancesModal: React.FC<Props> = ({ onClose }) => {
   const [rows, setRows] = useState<LeaveBalanceRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const { has } = usePermissions();
+  const canAdjust = has('payroll.manage');
+  const [reloadTick, setReloadTick] = useState(0);
+  const [adjFor, setAdjFor] = useState<string | null>(null);
+  const [adjDays, setAdjDays] = useState('');
+  const [adjReason, setAdjReason] = useState('');
+  const [adjBusy, setAdjBusy] = useState(false);
+
+  const saveAdjust = async (employeeId: string) => {
+    setAdjBusy(true);
+    try {
+      await adjustLeaveBalance({ employeeId, year, days: Number(adjDays), reason: adjReason.trim() || null });
+      setAdjFor(null);
+      setAdjDays('');
+      setAdjReason('');
+      setReloadTick((n) => n + 1);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'تعذّرت التسوية');
+    } finally {
+      setAdjBusy(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -33,7 +56,7 @@ export const LeaveBalancesModal: React.FC<Props> = ({ onClose }) => {
     return () => {
       cancelled = true;
     };
-  }, [year, t]);
+  }, [year, t, reloadTick]);
 
   const missing = rows.filter((r) => r.missingHireDate).length;
 
@@ -71,6 +94,7 @@ export const LeaveBalancesModal: React.FC<Props> = ({ onClose }) => {
                   <th className="p-2 text-right">{t('leaveBalances.colUsed')}</th>
                   <th className="p-2 text-right">{t('leaveBalances.colRemaining')}</th>
                   <th className="p-2 text-right">{t('leaveBalances.colUsable')}</th>
+                  {canAdjust && <th className="p-2 text-right">تسوية</th>}
                 </tr>
               </thead>
               <tbody>
@@ -85,6 +109,22 @@ export const LeaveBalancesModal: React.FC<Props> = ({ onClose }) => {
                     <td className="p-2">{r.usedDays}</td>
                     <td className={`p-2 font-bold ${r.remainingDays !== null && r.remainingDays < 0 ? 'text-rose-600' : 'text-emerald-700'}`}>{r.remainingDays ?? '—'}</td>
                     <td className="p-2" dir="ltr">{r.usableFrom ?? '—'}</td>
+                    {canAdjust && (
+                      <td className="p-2">
+                        {adjFor === r.employeeId ? (
+                          <div className="flex flex-wrap items-center gap-1">
+                            <input type="number" step="0.5" value={adjDays} onChange={(e) => setAdjDays(e.target.value)} placeholder="± أيام" className="w-20 rounded border border-slate-300 px-1.5 py-1 text-xs" dir="ltr" />
+                            <input value={adjReason} onChange={(e) => setAdjReason(e.target.value)} placeholder="السبب" className="w-28 rounded border border-slate-300 px-1.5 py-1 text-xs" />
+                            <button type="button" disabled={adjBusy || !Number(adjDays)} onClick={() => void saveAdjust(r.employeeId)} className="rounded bg-emerald-600 px-2 py-1 text-xs font-bold text-white disabled:opacity-50">حفظ</button>
+                            <button type="button" onClick={() => setAdjFor(null)} className="rounded border px-2 py-1 text-xs">×</button>
+                          </div>
+                        ) : (
+                          <button type="button" onClick={() => setAdjFor(r.employeeId)} className="rounded border border-indigo-200 bg-indigo-50 px-2 py-1 text-xs font-bold text-indigo-700">
+                            تعديل الرصيد{r.adjustmentDays ? ` (${r.adjustmentDays > 0 ? '+' : ''}${r.adjustmentDays})` : ''}
+                          </button>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

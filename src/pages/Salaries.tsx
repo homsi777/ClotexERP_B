@@ -4,6 +4,10 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { PayrollLineItemsModal } from '../components/hr/PayrollLineItemsModal';
+import { RunDisbursementModal } from '../components/hr/RunDisbursementModal';
+import { AdvanceScheduleModal } from '../components/hr/AdvanceScheduleModal';
+import { HrReviewSetting } from '../components/hr/HrReviewSetting';
+import { AdvancesPanel } from '../components/hr/AdvancesPanel';
 import { LeaveBalancesModal } from '../components/hr/LeaveBalancesModal';
 import {
   Briefcase,
@@ -28,6 +32,7 @@ import {
   listPayrollRuns,
   markPayrollRunPaid,
   confirmPayrollRun,
+  reviewPayrollRun,
   payEmployeeSalary,
   listAdvanceInstallments,
   markAdvanceInstallmentPaid,
@@ -101,6 +106,9 @@ export const Salaries = () => {
   const [search, setSearch] = useState('');
 
   const [payRun, setPayRun] = useState<PayrollRunDto | null>(null);
+  const [disbRun, setDisbRun] = useState<PayrollRunDto | null>(null);
+  const [scheduleFor, setScheduleFor] = useState<{ advanceId: string; advanceNo: string } | null>(null);
+  const [reviewingRunId, setReviewingRunId] = useState<string | null>(null);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [advancesImportOpen, setAdvancesImportOpen] = useState(false);
   const [confirmingRunId, setConfirmingRunId] = useState<string | null>(null);
@@ -402,6 +410,19 @@ export const Salaries = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load]);
 
+  const handleReviewRun = useCallback(async (run: PayrollRunDto) => {
+    setReviewingRunId(run.id);
+    try {
+      await reviewPayrollRun(run.id);
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'تعذّرت المراجعة');
+    } finally {
+      setReviewingRunId(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [load]);
+
   const openRunPayModal = useCallback(async (run: PayrollRunDto) => {
     setAdvanceEmployee(null);
     setPayEmployee(null);
@@ -451,13 +472,13 @@ export const Salaries = () => {
 
   const submitCashOut = async () => {
     if (!payRun && !payEmployee && !advanceEmployee) return;
-    if (!payCashboxId) {
+    if (!advanceRequestOnly && !payCashboxId) {
       setPayErr(t('errors.chooseCashbox'));
       return;
     }
     const payRate =
       payTargetCurrency === 'USD' ? 1 : normalizeExchangeRate(payExchangeRateToUsd);
-    if (payTargetCurrency !== 'USD' && !payRate) {
+    if (!advanceRequestOnly && payTargetCurrency !== 'USD' && !payRate) {
       setPayErr(t('errors.exchangeRateInvalid'));
       return;
     }
@@ -474,7 +495,7 @@ export const Salaries = () => {
         }
         const installments = Number(installmentCount) || 1;
         await createEmployeeAdvance(advanceEmployee.id, {
-          cashboxId: payCashboxId,
+          cashboxId: advanceRequestOnly ? undefined : payCashboxId,
           advanceDate: payDate,
           amount,
           notes: t('notes.advance', { name: advanceEmployee.full_name }),
@@ -540,6 +561,8 @@ export const Salaries = () => {
     setTimeout(() => win.print(), 300);
   };
 
+  // من لا يملك صلاحية «صرف السلف» يقدّم طلباً فقط (بلا صندوق ولا حركة نقدية)؛ المالك يعتمد ويصرف.
+  const advanceRequestOnly = Boolean(advanceEmployee) && !hasPermission('advances.disburse');
   const payTargetCurrency = advanceEmployee?.currency_code || payEmployee?.currency_code || payRun?.currency_code || 'USD';
   const payTargetAmount = payEmployee ? Number(payEmployee.base_salary) : Number(payRun?.total_net || 0);
   const payTargetTitle = advanceEmployee ? t('payModal.titleAdvance') : payEmployee ? t('payModal.titleDeliver') : t('payModal.titleRun');
@@ -583,6 +606,7 @@ export const Salaries = () => {
         <div>
           <h2 className="text-2xl font-bold text-slate-900">{t('pageTitle')}</h2>
           <p className="text-slate-500 mt-1">{t('pageSubtitle')}</p>
+          <HrReviewSetting canEdit={hasPermission('payroll.approve')} />
         </div>
         <div className="flex flex-wrap gap-2">
           <Link
@@ -603,7 +627,7 @@ export const Salaries = () => {
               {t('buttons.importExcel')}
             </button>
           )}
-          {hasPermission('advances.manage') && (
+          {hasPermission('advances.create') && (
             <button type="button" onClick={() => setAdvancesImportOpen(true)} className="bg-white border border-slate-200 text-slate-700 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-slate-50">
               <Upload className="w-4 h-4" />
               استيراد سلف من Excel
@@ -675,6 +699,20 @@ export const Salaries = () => {
                   <span className={`px-2 py-1 rounded text-xs font-bold ${run.status === 'PAID' ? 'bg-emerald-100 text-emerald-800' : run.status === 'CONFIRMED' ? 'bg-indigo-100 text-indigo-800' : run.status === 'DRAFT' ? 'bg-amber-100 text-amber-900' : 'bg-slate-100 text-slate-600'}`}>
                     {run.status}
                   </span>
+                  {run.status === 'DRAFT' && run.reviewed_at && (
+                    <span className="rounded bg-sky-100 px-2 py-1 text-xs font-bold text-sky-800">تمت المراجعة</span>
+                  )}
+                  {run.status === 'DRAFT' && !run.reviewed_at && hasPermission('payroll.review') && (
+                    <button
+                      type="button"
+                      onClick={() => void handleReviewRun(run)}
+                      disabled={reviewingRunId === run.id}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-800 hover:bg-sky-100 disabled:opacity-60"
+                    >
+                      {reviewingRunId === run.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
+                      مراجعة المسير
+                    </button>
+                  )}
                   {run.status === 'DRAFT' && hasPermission('payroll.approve') && (
                     <button
                       type="button"
@@ -686,10 +724,9 @@ export const Salaries = () => {
                       {t('runs.confirm')}
                     </button>
                   )}
-                  {run.status === 'CONFIRMED' && hasPermission('payroll.disburse') && (
-                    <button type="button" onClick={() => void openRunPayModal(run)} className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700">
-                      <Wallet className="w-3.5 h-3.5" />
-                      {t('runs.payFromCashbox')}
+                  {(run.status === 'CONFIRMED' || run.status === 'PAID') && (
+                    <button type="button" onClick={() => setDisbRun(run)} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                      كشف الصرف
                     </button>
                   )}
                   <button type="button" onClick={() => void openPrintRunModal(run)} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
@@ -735,6 +772,15 @@ export const Salaries = () => {
                         {inst.status === 'PAID' ? ` — ${t('installments.paidLabel')}` : ''}
                       </span>
                     </div>
+                    {inst.status === 'PENDING' && hasPermission('advances.edit') && (
+                      <button
+                        type="button"
+                        onClick={() => setScheduleFor({ advanceId: inst.advance_id, advanceNo: inst.advance_no })}
+                        className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                      >
+                        تعديل الجدول
+                      </button>
+                    )}
                     {inst.status === 'PENDING' && hasPermission('advances.approve') && (
                       <button
                         type="button"
@@ -867,7 +913,7 @@ export const Salaries = () => {
                             {t('table.deliver')}
                           </button>
                         )}
-                        {hasPermission('advances.manage') && (
+                        {hasPermission('advances.create') && (
                           <button type="button" onClick={() => void openAdvanceModal(emp)} disabled={!emp.is_active} className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-600 disabled:opacity-40">
                             <BanknoteArrowDown className="w-3.5 h-3.5" />
                             {t('table.advance')}
@@ -979,7 +1025,7 @@ export const Salaries = () => {
                   <p className="text-xs text-slate-500 mt-1">{t('payModal.installmentCountHint')}</p>
                 </div>
               )}
-              {payTargetCurrency !== 'USD' ? (
+              {payTargetCurrency !== 'USD' && !advanceRequestOnly ? (
                 <Field label={t('payModal.exchangeRateLabel', { currency: payTargetCurrency })}>
                   <input
                     type="number"
@@ -993,6 +1039,9 @@ export const Salaries = () => {
                   />
                 </Field>
               ) : null}
+              {advanceRequestOnly ? (
+                <p className="rounded-lg border border-sky-200 bg-sky-50 p-2 text-xs font-bold text-sky-800">سيُسجَّل طلب سلفة فقط، ولن تُنفَّذ أي حركة صندوق. يراجعه المراقب ويعتمده المالك ثم يصرفه.</p>
+              ) : (
               <Field label={t('payModal.cashboxLabel')}>
                 <select value={payCashboxId} onChange={(e) => setPayCashboxId(e.target.value)} disabled={payModalLoading} className="w-full border border-slate-200 rounded-lg px-3 py-2.5 bg-white text-sm">
                   <option value="">{t('payModal.chooseCashboxOption')}</option>
@@ -1011,13 +1060,14 @@ export const Salaries = () => {
                   </p>
                 ) : null}
               </Field>
+              )}
               <Field label={t('payModal.dateLabel')}>
                 <DateInput value={payDate} onChange={(e) => setPayDate(e.target.value)} disabled={payModalLoading} className="w-full border border-slate-200 rounded-lg px-3 py-2.5 text-sm" />
               </Field>
               <div className="flex justify-end gap-2 pt-2">
                 <button type="button" onClick={closePayModal} disabled={payModalLoading} className="px-4 py-2 border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50">{t('payModal.cancel')}</button>
-                <button type="button" disabled={payModalLoading || !payCashboxId} onClick={() => void submitCashOut()} className="px-4 py-2 bg-emerald-600 text-white rounded-lg font-medium hover:bg-emerald-700 disabled:opacity-50">
-                  {payModalLoading ? t('payModal.registering') : advanceEmployee ? t('payModal.confirmAdvance') : t('payModal.confirmDelivery')}
+                <button type="button" disabled={payModalLoading || (!advanceRequestOnly && !payCashboxId)} onClick={() => void submitCashOut()} className="px-4 py-2 bg-emerald-600 text-white rounded-lg font-medium hover:bg-emerald-700 disabled:opacity-50">
+                  {payModalLoading ? t('payModal.registering') : advanceEmployee ? (advanceRequestOnly ? 'تقديم طلب سلفة' : t('payModal.confirmAdvance')) : t('payModal.confirmDelivery')}
                 </button>
               </div>
             </div>
@@ -1084,6 +1134,20 @@ export const Salaries = () => {
                       <span>
                         <span className="font-mono text-xs text-slate-500">{line.employee_code}</span>{' '}
                         <span className="font-bold text-slate-800">{line.employee_name}</span>
+                        {line.bank_amount_effective != null && Number(line.bank_amount_effective) > 0 && (
+                          <span className="ms-2 rounded bg-indigo-50 px-1.5 text-[10px] font-bold text-indigo-700">
+                            نقد {Number(line.cash_amount_effective).toLocaleString()} / تحويل {Number(line.bank_amount_effective).toLocaleString()}
+                          </span>
+                        )}
+                        <span className="mt-0.5 block text-[10px] font-normal text-slate-500">
+                          شامل {Number(line.employee_comprehensive ?? 0).toLocaleString()}
+                          {line.basic_wage != null ? ` | أساسي ${Number(line.basic_wage).toLocaleString()}` : ''}
+                          {Number(line.transport_allowance ?? 0) > 0 ? ` | انتقال ${Number(line.transport_allowance).toLocaleString()}` : ''}
+                          {Number(line.other_allowances ?? 0) > 0 ? ` | بدلات ${Number(line.other_allowances).toLocaleString()}` : ''}
+                          {line.regularity_incentive != null ? ` | انتظام ${Number(line.regularity_incentive).toLocaleString()}` : ''}
+                          {line.quality_incentive != null ? ` | جودة ${Number(line.quality_incentive).toLocaleString()}` : ''}
+                          {` | استحقاقات ${Number(line.allowances).toLocaleString()} | خصومات ${Number(line.deductions).toLocaleString()} | صافي ${Number(line.net_salary).toLocaleString()}`}
+                        </span>
                       </span>
                       {printRun.status === 'DRAFT' && hasPermission('payroll.manage') && (
                         <button
@@ -1114,7 +1178,28 @@ export const Salaries = () => {
         </div>
       )}
 
+      <AdvancesPanel onChanged={() => void loadPendingInstallments()} />
+
       {leaveBalancesOpen && <LeaveBalancesModal onClose={() => setLeaveBalancesOpen(false)} />}
+
+      {scheduleFor && (
+        <AdvanceScheduleModal
+          advanceId={scheduleFor.advanceId}
+          advanceNo={scheduleFor.advanceNo}
+          pending={pendingInstallments.filter((i) => i.advance_id === scheduleFor.advanceId && i.status === 'PENDING').map((i) => ({ due_month: i.due_month, due_year: i.due_year, amount: i.amount }))}
+          onClose={() => setScheduleFor(null)}
+          onSaved={() => { setScheduleFor(null); void loadPendingInstallments(); }}
+        />
+      )}
+
+      {disbRun && (
+        <RunDisbursementModal
+          run={disbRun}
+          canDisburse={hasPermission('payroll.disburse')}
+          onClose={() => setDisbRun(null)}
+          onPaid={() => { setDisbRun(null); void load(); }}
+        />
+      )}
 
       {printRun && itemsEditLine && (
         <PayrollLineItemsModal

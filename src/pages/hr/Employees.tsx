@@ -20,6 +20,8 @@ import {
 import { ApiRequestError } from '../../lib/api/client';
 import { listShiftTypes, type ShiftTypeDto } from '../../lib/api/attendanceApi';
 import { usePermissions } from '../../hooks/usePermissions';
+import { EmployeeFinanceFields, emptyFinance, type FinanceFormState } from '../../components/hr/EmployeeFinanceFields';
+import { WageChangeModal } from '../../components/hr/WageChangeModal';
 
 type EmployeeFormState = {
   employeeCode: string;
@@ -140,6 +142,8 @@ export function Employees() {
   const [history, setHistory] = useState<EmployeeWageHistoryDto[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [shiftTypes, setShiftTypes] = useState<ShiftTypeDto[]>([]);
+  const [fin, setFin] = useState<FinanceFormState>(() => emptyFinance());
+  const [wageChangeFor, setWageChangeFor] = useState<PayrollEmployeeDto | null>(null);
 
   useEffect(() => {
     listShiftTypes().then((res) => setShiftTypes(res.data)).catch(() => setShiftTypes([]));
@@ -172,6 +176,7 @@ export function Employees() {
   function openCreate() {
     setEditingId(null);
     setForm(emptyForm());
+    setFin(emptyFinance());
     setError(null);
     setModalOpen(true);
   }
@@ -179,6 +184,16 @@ export function Employees() {
   function openEdit(emp: PayrollEmployeeDto) {
     setEditingId(emp.id);
     setForm(formFromEmployee(emp));
+    setFin({
+      nationalId: emp.national_id ?? '', insuranceNo: emp.insurance_no ?? '', nationality: emp.nationality ?? '',
+      payMode: emp.pay_mode ?? 'CASH', bankCashboxId: emp.bank_cashbox_id ?? '', bankAccountNo: emp.bank_account_no ?? '',
+      splitBankAmount: emp.split_bank_amount != null ? String(Number(emp.split_bank_amount)) : '',
+      wageMode: emp.wage_mode ?? 'COMPREHENSIVE', basicWage: emp.basic_wage != null ? String(Number(emp.basic_wage)) : '',
+      transportAllowance: emp.transport_allowance != null ? String(Number(emp.transport_allowance)) : '',
+      otherAllowances: emp.other_allowances != null ? String(Number(emp.other_allowances)) : '',
+      regularityIncentive: emp.regularity_incentive != null ? String(Number(emp.regularity_incentive)) : '',
+      qualityIncentive: emp.quality_incentive != null ? String(Number(emp.quality_incentive)) : '',
+    });
     setError(null);
     setModalOpen(true);
   }
@@ -228,6 +243,19 @@ export function Employees() {
       notes: form.notes.trim() || null,
       wageChangeNotes: form.wageChangeNotes.trim() || null,
       shiftTypeId: form.shiftTypeId || null,
+      nationalId: fin.nationalId.trim() || null,
+      insuranceNo: fin.insuranceNo.trim() || null,
+      nationality: fin.nationality.trim() || null,
+      payMode: fin.payMode,
+      bankCashboxId: fin.payMode === 'CASH' ? null : fin.bankCashboxId || null,
+      bankAccountNo: fin.payMode === 'CASH' ? null : fin.bankAccountNo.trim() || null,
+      splitBankAmount: fin.payMode === 'SPLIT' ? Number(fin.splitBankAmount) || null : null,
+      wageMode: fin.wageMode,
+      basicWage: fin.wageMode === 'COMPONENTS' ? Number(fin.basicWage) || 0 : null,
+      transportAllowance: Number(fin.transportAllowance) || 0,
+      otherAllowances: Number(fin.otherAllowances) || 0,
+      regularityIncentive: fin.wageMode === 'COMPONENTS' ? Number(fin.regularityIncentive) || 0 : null,
+      qualityIncentive: fin.wageMode === 'COMPONENTS' ? Number(fin.qualityIncentive) || 0 : null,
     };
     try {
       if (editingId) {
@@ -506,9 +534,6 @@ export function Employees() {
                     <option value="TERMINATED">{t('status.TERMINATED')}</option>
                   </select>
                 </Field>
-                <Field label={t('modal.fields.baseSalary')}>
-                  <input type="number" min="0" value={form.baseSalary} onChange={(e) => setForm({ ...form, baseSalary: e.target.value })} className={inputCls} dir="ltr" />
-                </Field>
                 <Field label={t('modal.fields.currencyCode')}>
                   <select value={form.currencyCode} onChange={(e) => setForm({ ...form, currencyCode: e.target.value })} className={`${inputCls} bg-white`}>
                     <option value="USD">USD</option>
@@ -523,9 +548,6 @@ export function Employees() {
                     <option value="weekly">{t('modal.salaryPeriod.weekly')}</option>
                   </select>
                 </Field>
-                <Field label={t('modal.fields.wageChangeNotes')}>
-                  <input value={form.wageChangeNotes} onChange={(e) => setForm({ ...form, wageChangeNotes: e.target.value })} className={inputCls} />
-                </Field>
                 <Field label={t('modal.fields.shiftType')}>
                   <select value={form.shiftTypeId} onChange={(e) => setForm({ ...form, shiftTypeId: e.target.value })} className={`${inputCls} bg-white`}>
                     <option value="">—</option>
@@ -534,6 +556,27 @@ export function Employees() {
                     ))}
                   </select>
                 </Field>
+                <div className="md:col-span-3">
+                  <EmployeeFinanceFields
+                    value={fin}
+                    onChange={setFin}
+                    baseSalary={form.baseSalary}
+                    onBaseSalary={(v) => setForm({ ...form, baseSalary: v })}
+                    baseSharePercent={form.baseSharePercent}
+                    birthDate={form.birthDate}
+                    editing={Boolean(editingId)}
+                    currency={form.currencyCode}
+                  />
+                  {editingId && (
+                    <button
+                      type="button"
+                      onClick={() => { const emp = employees.find((x) => x.id === editingId); if (emp) setWageChangeFor(emp); }}
+                      className="mt-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm font-bold text-indigo-700 hover:bg-indigo-100"
+                    >
+                      تسجيل تغيير أجر (زيادة سنوية / تعديل راتب)
+                    </button>
+                  )}
+                </div>
                 <div className="md:col-span-3">
                   <Field label={t('modal.fields.notes')}>
                     <textarea value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className={inputCls} rows={2} />
@@ -559,6 +602,14 @@ export function Employees() {
         </div>
       )}
 
+      {wageChangeFor && (
+        <WageChangeModal
+          employee={wageChangeFor}
+          onClose={() => setWageChangeFor(null)}
+          onSaved={() => { setWageChangeFor(null); setModalOpen(false); void load(); }}
+        />
+      )}
+
       {historyEmployee && (
         <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-slate-950/55 p-4">
           <div className="max-h-[80vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white shadow-2xl">
@@ -579,7 +630,11 @@ export function Employees() {
                     <li key={h.id} className="rounded-lg border border-slate-200 p-3 text-sm">
                       <div className="flex justify-between font-bold text-slate-800">
                         <span>{t('modal.wageHistoryEffectiveFrom')}: {h.effective_from.slice(0, 10)}</span>
-                        <span>{Number(h.base_salary).toLocaleString()}</span>
+                        <span>{h.previous_wage != null ? `${Number(h.previous_wage).toLocaleString()} ← ` : ''}{Number(h.base_salary).toLocaleString()}</span>
+                      </div>
+                      <div className="mt-1 text-xs font-bold text-indigo-700">
+                        {({ INITIAL: 'أجر البداية', ANNUAL_INCREASE: 'زيادة سنوية', ADJUSTMENT: 'تعديل راتب', IMPORT: 'استيراد', OTHER: 'تعديل' } as Record<string, string>)[h.change_type ?? 'OTHER']}
+                        {h.applied_at == null && (h.change_type === 'ANNUAL_INCREASE' || h.change_type === 'ADJUSTMENT') && <span className="ms-2 rounded bg-amber-100 px-1.5 text-amber-800">لم يحن تاريخ سريانه بعد</span>}
                       </div>
                       {h.notes && <div className="mt-1 text-xs text-slate-500">{h.notes}</div>}
                       {h.created_by && <div className="mt-1 text-xs text-slate-400">{t('modal.wageHistoryBy')}: {h.created_by}</div>}

@@ -559,6 +559,8 @@ export async function postPayrollPaymentToGl(
     currencyCode: string;
     cashboxId: string;
     userId: string | null;
+    /** صرف مقسَّم: جزء التحويل البنكي يُرحَّل على حساب البنك المختار والباقي على الصندوق النقدي. */
+    bank?: { amount: number; cashboxId: string } | null;
   },
 ): Promise<void> {
   await ensureCompanyGlCoa(client, input.companyId);
@@ -590,14 +592,23 @@ export async function postPayrollPaymentToGl(
         currencyCode: ccy,
         description: `شطب ذمة رواتب ${input.payrollNo}`,
       },
-      {
-        glAccountId: cashId,
-        debit: 0,
-        credit: amt,
-        currencyCode: ccy,
-        description: `صرف صافي رواتب ${input.payrollNo}`,
-        cashboxId: input.cashboxId,
-      },
+      ...(input.bank && round2(input.bank.amount) > 0
+        ? [
+            ...(amt - round2(input.bank.amount) > 0.004
+              ? [{ glAccountId: cashId, debit: 0, credit: round2(amt - round2(input.bank.amount)), currencyCode: ccy, description: `صرف نقدي من صافي رواتب ${input.payrollNo}`, cashboxId: input.cashboxId }]
+              : []),
+            { glAccountId: cashId, debit: 0, credit: round2(input.bank.amount), currencyCode: ccy, description: `تحويل بنكي من صافي رواتب ${input.payrollNo}`, cashboxId: input.bank.cashboxId },
+          ]
+        : [
+            {
+              glAccountId: cashId,
+              debit: 0,
+              credit: amt,
+              currencyCode: ccy,
+              description: `صرف صافي رواتب ${input.payrollNo}`,
+              cashboxId: input.cashboxId,
+            },
+          ]),
     ],
   });
 }

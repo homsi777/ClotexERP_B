@@ -3,10 +3,12 @@ import { useTranslation } from 'react-i18next';
 import { Loader2, Plus, Trash2 } from 'lucide-react';
 import {
   savePayrollLineItems,
+  listDueInstallments,
+  type DueInstallmentDto,
   type PayrollLineItemKind,
   type PayrollRunLineDto,
 } from '../../lib/api/payrollApi';
-import { getMonthlyStatusEffects } from '../../lib/api/attendanceApi';
+import { getMonthlyStatusEffects, getMonthDetail } from '../../lib/api/attendanceApi';
 import { useToast } from '../NonBlockingToast';
 
 const ADDITION_KINDS: PayrollLineItemKind[] = [
@@ -20,7 +22,7 @@ const ADDITION_KINDS: PayrollLineItemKind[] = [
 const DEDUCTION_KINDS: PayrollLineItemKind[] = ['PURCHASE_DEDUCTION', 'SETTLEMENT_DEDUCT'];
 const NOTE_REQUIRED = new Set<PayrollLineItemKind>(['SALARY_ADJUSTMENT', 'SETTLEMENT_ADD', 'SETTLEMENT_DEDUCT']);
 
-type Row = { key: string; kind: PayrollLineItemKind; amount: string; note: string };
+type Row = { key: string; kind: PayrollLineItemKind; amount: string; note: string; installmentId?: string | null };
 
 const isAddition = (k: PayrollLineItemKind) => ADDITION_KINDS.includes(k);
 const money = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -54,8 +56,11 @@ export const PayrollLineItemsModal: React.FC<Props> = ({ runId, periodMonth, per
       kind: it.kind,
       amount: String(it.amount),
       note: it.note ?? '',
+      installmentId: it.installment_id ?? null,
     })),
   );
+  const [dueInst, setDueInst] = useState<DueInstallmentDto[] | null>(null);
+  const [prorBusy, setProrBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [fetchingAttendance, setFetchingAttendance] = useState(false);
   const [otHours, setOtHours] = useState('');
@@ -139,6 +144,37 @@ export const PayrollLineItemsModal: React.FC<Props> = ({ runId, periodMonth, per
       showToast({ type: 'error', message: e instanceof Error ? e.message : t('lineItems.overtimeFailed') });
     } finally {
       setOtBusy(false);
+    }
+  };
+  // أقساط السلف المستحقة لهذا الموظف حتى شهر المسير: كل قسط يُربط ببند واحد فلا يُخصم مرتين.
+  const loadDue = async () => {
+    try {
+      const res = await listDueInstallments(runId, line.id);
+      setDueInst(res.data);
+    } catch (e) {
+      showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّر تحميل الأقساط' });
+    }
+  };
+  const addInstallment = (d: DueInstallmentDto) => {
+    if (rows.some((r) => r.installmentId === d.id)) return;
+    setRows((cur) => [...cur, { key: nextKey(), kind: 'ADVANCE_INSTALLMENT', amount: String(Number(d.amount)), installmentId: d.id, note: `قسط ${d.installment_no}/${d.installment_count} — سلفة ${d.advance_no} (${d.due_month}/${d.due_year})` }]);
+  };
+  // موظف بدأ أو ترك العمل خلال الشهر: يُخصم الفرق بين الشامل والاستحقاق عن مدة الخدمة فقط.
+  const fillProration = async () => {
+    setProrBusy(true);
+    try {
+      const res = await getMonthDetail(line.employee_id, periodYear, periodMonth);
+      const d = res.data.detail;
+      const loss = Math.round((d.wage.effectiveComprehensive - d.wage.proratedComprehensive) * 100) / 100;
+      if (!(loss > 0)) {
+        showToast({ type: 'warning', message: 'الموظف خدم الشهر كاملاً؛ لا تسوية مطلوبة' });
+        return;
+      }
+      setRows((cur) => [...cur.filter((r) => r.kind !== 'SERVICE_PRORATION_DEDUCTION'), { key: nextKey(), kind: 'SERVICE_PRORATION_DEDUCTION', amount: String(loss), note: `مدة الخدمة ${d.service.serviceDays} من ${d.service.daysInMonth} يوماً (${d.service.from} → ${d.service.to})` }]);
+    } catch (e) {
+      showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّر الحساب' });
+    } finally {
+      setProrBusy(false);
     }
   };
   const importedFromExcel = Boolean(line.excel_detail && Object.keys(line.excel_detail).length > 0);
@@ -231,7 +267,7 @@ export const PayrollLineItemsModal: React.FC<Props> = ({ runId, periodMonth, per
       await savePayrollLineItems(
         runId,
         line.id,
-        rows.map((r) => ({ kind: r.kind, amount: Number(r.amount), note: r.note.trim() || null })),
+        rows.map((r) => ({ kind: r.kind, amount: Number(r.amount), note: r.note.trim() || null, installmentId: r.installmentId ?? null })),
       );
       showToast({ type: 'success', message: t('lineItems.saved') });
       onSaved();
@@ -278,6 +314,26 @@ export const PayrollLineItemsModal: React.FC<Props> = ({ runId, periodMonth, per
             {otAttBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
             {t('lineItems.overtimeFromAttendance')}
           </button>
+
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2">
+            <button type="button" onClick={() => void loadDue()} className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-800 hover:bg-rose-100">
+              + قسط سلفة مستحق
+            </button>
+            <button type="button" onClick={() => void fillProration()} disabled={prorBusy} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-60">
+              {prorBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}تسوية مدة الخدمة (بدأ/ترك العمل بالشهر)
+            </button>
+            {dueInst && (
+              <div className="w-full space-y-1 text-xs">
+                {dueInst.length === 0 && <p className="text-slate-500">لا أقساط مستحقة غير مخصومة لهذا الموظف.</p>}
+                {dueInst.map((d) => (
+                  <button key={d.id} type="button" onClick={() => addInstallment(d)} disabled={rows.some((r) => r.installmentId === d.id)}
+                    className="me-2 rounded border border-slate-300 bg-white px-2 py-1 font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+                    {d.advance_no} — قسط {d.installment_no}/{d.installment_count} — {d.due_month}/{d.due_year} — {Number(d.amount).toLocaleString()}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
 
           <div className="flex flex-wrap items-end gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2">
             <span className="text-xs font-bold text-slate-700">{t('lineItems.overtimeTitle')}</span>

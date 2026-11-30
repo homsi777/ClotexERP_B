@@ -234,7 +234,9 @@
       "ATTENDANCE_ABSENCE_DEDUCTION": "خصم غياب بدون إذن",
       "ATTENDANCE_HALF_PAY_DEDUCTION": "خصم نصف أجر (مرضية/زواج)",
       "OVERTIME": "إضافي",
-      "ATTENDANCE_OVERTIME": "إضافي (من الحضور)"
+      "ATTENDANCE_OVERTIME": "إضافي (من الحضور)",
+      "ADVANCE_INSTALLMENT": "قسط سلفة",
+      "SERVICE_PRORATION_DEDUCTION": "تسوية مدة الخدمة"
     },
     "groupAdditions": "استحقاقات",
     "groupDeductions": "استقطاعات",
