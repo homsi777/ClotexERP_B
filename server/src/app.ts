@@ -28,6 +28,7 @@ import { systemRoutes } from './routes/systemRoutes.js';
 import { telegramRoutes } from './routes/telegramRoutes.js';
 import { warehouseLocationRoutes, warehouseRoutes } from './routes/warehouseRoutes.js';
 import { warehouseZoneRoutes } from './routes/warehouseZoneRoutes.js';
+import { yarnCategoryRoutes } from './routes/yarnCategoryRoutes.js';
 import { stocktakeRoutes } from './routes/stocktakeRoutes.js';
 import { returnInvoiceRoutes } from './routes/returnInvoiceRoutes.js';
 import { partyActivityLogRoutes } from './routes/partyActivityLogRoutes.js';
@@ -158,6 +159,7 @@ export async function buildApp() {
   await app.register(warehouseRoutes, { prefix: '/api/warehouses' });
   await app.register(warehouseLocationRoutes, { prefix: '/api/warehouse-locations' });
   await app.register(warehouseZoneRoutes, { prefix: '/api/warehouse-zones' });
+  await app.register(yarnCategoryRoutes, { prefix: '/api/yarn/categories' });
   await app.register(stocktakeRoutes, { prefix: '/api/stocktake' });
   await app.register(fabricCategoryRoutes, { prefix: '/api/fabric/categories' });
   await app.register(fabricItemRoutes, { prefix: '/api/fabric/items' });
