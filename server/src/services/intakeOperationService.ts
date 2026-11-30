@@ -137,6 +137,33 @@ export async function createIntakeOperation(
     if (!custRow.rows.length) throw Object.assign(new Error('العميل غير موجود'), { code: 'NOT_FOUND' });
   }
 
+  // فتح العملية ثم إغلاقها دون إدخال أي توب لا يجب أن يستهلك رقماً جديداً: تُعاد تهيئة آخر مسودة فارغة لهذا المستخدم
+  // (بلا أتواب ولا نتائج) بدل إنشاء عملية جديدة برقم تالٍ. لا حذف: الصف نفسه يُحدَّث ويحتفظ برقمه.
+  if (userId) {
+    const stale = await client.query<{ id: string }>(
+      `SELECT o.id FROM intake_operations o
+        WHERE o.company_id=$1 AND o.created_by_user_id=$2 AND o.status='DRAFT'
+          AND o.result_external_job_id IS NULL AND o.result_dispatch_slip_id IS NULL
+          AND o.result_return_invoice_id IS NULL AND o.result_sales_invoice_id IS NULL
+          AND NOT EXISTS (SELECT 1 FROM fabric_rolls r WHERE r.intake_operation_id = o.id)
+        ORDER BY o.created_at DESC LIMIT 1 FOR UPDATE SKIP LOCKED`,
+      [companyId, userId],
+    );
+    if (stale.rows.length) {
+      const reused = await client.query<IntakeOperationRow>(
+        `UPDATE intake_operations SET supplier_id=$3, warehouse_id=$4, action_type=$5, customer_id=$6, fabric_stage=$7,
+                preparation_type_id=$8, original_sales_invoice_id=$9, external_invoice_no=$10, updated_at=now()
+          WHERE id=$1 AND company_id=$2 RETURNING *`,
+        [
+          stale.rows[0].id, companyId, input.actionType === 'RETURN' ? null : input.supplierId, input.warehouseId, input.actionType,
+          input.customerId ?? null, input.fabricStage ?? null, input.preparationTypeId ?? null,
+          input.originalSalesInvoiceId ?? null, input.externalInvoiceNo?.trim() || null,
+        ],
+      );
+      return reused.rows[0];
+    }
+  }
+
   const orderNo = await generateSequentialDocumentNo(client, companyId, 'INTAKE_ORDER');
 
   const ins = await client.query<IntakeOperationRow>(
