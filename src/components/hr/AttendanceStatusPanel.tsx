@@ -34,6 +34,9 @@ export const AttendanceStatusPanel: React.FC<Props> = ({ onChanged }) => {
   const [date, setDate] = useState(todayIso());
   const [statusCode, setStatusCode] = useState('');
   const [reason, setReason] = useState('');
+  const [approvedBy, setApprovedBy] = useState('');
+  const [approvedOn, setApprovedOn] = useState('');
+  const [empSearch, setEmpSearch] = useState('');
   const [saving, setSaving] = useState(false);
 
   const now = new Date();
@@ -78,15 +81,24 @@ export const AttendanceStatusPanel: React.FC<Props> = ({ onChanged }) => {
   );
 
   const save = async () => {
-    if (!employeeId || !date || !reason.trim()) {
-      showToast({ type: 'warning', message: t('status.fillRequired') });
+    if (!employeeId || !date) {
+      showToast({ type: 'warning', message: 'اختر الموظف والتاريخ' });
+      return;
+    }
+    if (needsApproval && (!approvedBy.trim() || !approvedOn)) {
+      showToast({ type: 'warning', message: 'هذه الإجازة تتطلب اسم المدير المباشر وتاريخ موافقته (قبل موعد الإجازة بيوم على الأقل)' });
       return;
     }
     setSaving(true);
     try {
-      await setAttendanceStatus({ employeeId, date, statusCode: statusCode || null, reason: reason.trim() });
+      await setAttendanceStatus({
+        employeeId, date, statusCode: statusCode || null, reason: reason.trim() || null,
+        approvedBy: needsApproval ? approvedBy.trim() : null, approvedOn: needsApproval ? approvedOn : null,
+      });
       showToast({ type: 'success', message: statusCode ? t('status.saved') : t('status.cleared') });
       setReason('');
+      setApprovedBy('');
+      setApprovedOn('');
       setTick((n) => n + 1);
       onChanged?.();
     } catch (e) {
@@ -95,6 +107,12 @@ export const AttendanceStatusPanel: React.FC<Props> = ({ onChanged }) => {
       setSaving(false);
     }
   };
+
+  const needsApproval = ['ANNUAL', 'PERMITTED_ABSENCE', 'MARRIAGE'].includes(statusCode);
+  const shownEmployees = useMemo(() => {
+    const q = empSearch.trim().toLowerCase();
+    return q ? employees.filter((e) => e.full_name.toLowerCase().includes(q) || e.employee_code.toLowerCase().includes(q)) : employees;
+  }, [employees, empSearch]);
 
   const ruleLabel = (rule: string) => (rule === 'GRADUATED' ? t('status.ruleGraduated') : t('status.ruleLegacy'));
 
@@ -108,9 +126,10 @@ export const AttendanceStatusPanel: React.FC<Props> = ({ onChanged }) => {
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <label className="block text-xs font-bold text-slate-600">
           {t('filters.employee')}
+          <input value={empSearch} onChange={(e) => setEmpSearch(e.target.value)} placeholder="بحث بالاسم أو الكود" className={`${inputCls} mb-1`} />
           <select value={employeeId} onChange={(e) => setEmployeeId(e.target.value)} className={`${inputCls} bg-white`}>
             <option value="">—</option>
-            {employees.map((e) => (
+            {shownEmployees.map((e) => (
               <option key={e.id} value={e.id}>{e.full_name} ({e.employee_code})</option>
             ))}
           </select>
@@ -129,9 +148,21 @@ export const AttendanceStatusPanel: React.FC<Props> = ({ onChanged }) => {
           </select>
         </label>
         <label className="block text-xs font-bold text-slate-600 lg:col-span-2">
-          {t('editModal.reason')}
+          السبب (اختياري)
           <input value={reason} onChange={(e) => setReason(e.target.value)} className={inputCls} />
         </label>
+        {needsApproval && (
+          <>
+            <label className="block text-xs font-bold text-slate-600">
+              المدير المباشر الموافق
+              <input value={approvedBy} onChange={(e) => setApprovedBy(e.target.value)} className={inputCls} />
+            </label>
+            <label className="block text-xs font-bold text-slate-600">
+              تاريخ الموافقة (قبل الإجازة بيوم على الأقل)
+              <input type="date" value={approvedOn} onChange={(e) => setApprovedOn(e.target.value)} className={inputCls} />
+            </label>
+          </>
+        )}
       </div>
       <button
         type="button"

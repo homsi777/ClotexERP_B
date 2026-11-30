@@ -1,6 +1,7 @@
 import { DateInput } from '../../components/common/DateInput';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AttendanceStatusPanel } from '../../components/hr/AttendanceStatusPanel';
+import { EmployeeAttendanceSummary } from '../../components/hr/EmployeeAttendanceSummary';
 import { attendanceStatusLabel } from '../../lib/hr/attendanceStatusLabels';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, CheckCircle2, Loader2, Pencil, Upload, X } from 'lucide-react';
@@ -320,10 +321,6 @@ function EditModal({
   if (!record) return null;
 
   async function handleSave() {
-    if (!reason.trim()) {
-      setError(t('errors.reasonRequired'));
-      return;
-    }
     setSaving(true);
     setError(null);
     try {
@@ -337,7 +334,7 @@ function EditModal({
         otNightHours: Number(otNight) || 0,
         otHoliday1Hours: Number(otH1) || 0,
         otHoliday2Hours: Number(otH2) || 0,
-        reason: reason.trim(),
+        reason: reason.trim() || null,
       });
       onSaved();
       onClose();
@@ -401,7 +398,7 @@ function EditModal({
                   <input type="number" min={0} max={24} step={0.25} value={otH2} onChange={(e) => setOtH2(e.target.value)} className={`mt-1 ${inputCls}`} dir="ltr" />
                 </label>
               </div>
-              <label className="block text-xs font-bold text-slate-600">{t('editModal.reason')}</label>
+              <label className="block text-xs font-bold text-slate-600">سبب التعديل (اختياري)</label>
               <input value={reason} onChange={(e) => setReason(e.target.value)} className={`mt-1 ${inputCls}`} />
             </div>
           </div>
@@ -561,6 +558,7 @@ export function Attendance() {
       {canManage && <ShiftTypesPanel />}
 
       {canManage && <AttendanceStatusPanel onChanged={() => void load()} />}
+      {canManage && <EmployeeAttendanceSummary />}
 
       <div className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
         <div>
