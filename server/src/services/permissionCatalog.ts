@@ -113,8 +113,12 @@ export const PERMISSION_MODULES: PermissionModule[] = [
   { code: 'finance.expenses', name: 'المصاريف التشغيلية', group: 'treasury', financial: true, actions: ['view', 'create', 'edit', 'delete', 'approve', 'print', 'export'], prefixes: ['/api/expenses'], needsView: ['treasury.cashboxes'] },
   { code: 'finance.ledger', name: 'القيود المحاسبية والتدقيق المالي', group: 'treasury', financial: true, actions: ['view', 'create', 'approve', 'print', 'export'], prefixes: ['/api/finance', '/api/financial-audit', '/api/reports/financial'] },
 
-  { code: 'hr.payroll', name: 'الرواتب', group: 'hr', financial: true, actions: ['view', 'create', 'edit', 'delete', 'approve', 'disburse', 'review', 'print', 'export'], prefixes: ['/api/payroll', '/api/reports/payroll', '/api/reports/payroll-summary'], legacyAny: ['payroll.view', 'payroll.manage', 'advances.manage'],
-    legacy: { view: W('payroll.view'), create: W('payroll.manage'), edit: W('payroll.manage'), delete: W('payroll.manage'), approve: W('payroll.approve', 'advances.approve'), disburse: W('payroll.disburse'), review: W('payroll.review') } },
+  { code: 'hr.payroll', name: 'الرواتب', group: 'hr', financial: true, actions: ['view', 'create', 'edit', 'delete', 'approve', 'disburse', 'review', 'print', 'export'], prefixes: ['/api/payroll', '/api/reports/payroll', '/api/reports/payroll-summary'], legacyAny: ['payroll.view', 'payroll.manage'],
+    legacy: { view: W('payroll.view'), create: W('payroll.manage'), edit: W('payroll.manage'), delete: W('payroll.manage'), approve: W('payroll.approve'), disburse: W('payroll.disburse'), review: W('payroll.review') } },
+  // السلف بصلاحيات مستقلة عن الرواتب: طلب/تعديل (الموارد البشرية)، مراجعة (المراقبة)، اعتماد وصرف (المالك).
+  { code: 'hr.advances', name: 'السلف والأقساط', group: 'hr', financial: true, actions: ['view', 'create', 'edit', 'approve', 'disburse', 'review', 'print', 'export'],
+    prefixes: ['/api/payroll/advances', '/api/payroll/advance-installments'], needsView: ['hr.payroll'],
+    legacy: { view: W('advances.view'), create: W('advances.create'), edit: W('advances.edit'), approve: W('advances.approve'), disburse: W('advances.disburse'), review: W('advances.review') } },
   { code: 'hr.attendance', name: 'الحضور والانصراف', group: 'hr', actions: ['view', 'create', 'edit', 'delete', 'approve', 'review', 'print', 'export'], prefixes: ['/api/attendance'], legacyAny: ['attendance.manage'],
     legacy: { create: W('attendance.manage'), edit: W('attendance.manage'), delete: W('attendance.manage'), approve: W('attendance.approve'), review: W('attendance.review') } },
 
@@ -193,6 +197,7 @@ export function effectiveCustomPermissions(selected: Iterable<string>): string[]
 const OPEN_PATH_PARTS = /\/(search|preview|lookup|resolve|calculate|calc|validate|check-duplicate|next-barcode|next-no|suggest)(\/|$|\?)/i;
 const APPROVE_PARTS = /\/(confirm|approve|post|finalize|close|transition|release|resolve-defect|settlements|inventory-complete|inventory-reopen|clear|deposit|return|settle|approve-shortage|approve-charge|service-pricing|cost-allocation)(\/|$|\?)/i;
 const REVIEW_PARTS = /\/review(\/|$|\?)/i;
+const DISBURSE_PARTS = /\/disburse(\/|$|\?)/i;
 const PRINT_PARTS = /\/(print|pdf)(\/|$|\?)/i;
 const EXPORT_PARTS = /\/(export|excel|xlsx|download)(\/|$|\?)/i;
 const CANCEL_PARTS = /\/(cancel|void|delete|remove)(\/|$|\?)/i;
@@ -223,6 +228,8 @@ export function resolveRoutePolicy(routeUrl: string, method: string): RoutePolic
     action = 'delete';
   } else if (REVIEW_PARTS.test(rest)) {
     action = 'review';
+  } else if (DISBURSE_PARTS.test(rest)) {
+    action = 'disburse';
   } else if (APPROVE_PARTS.test(rest)) {
     action = 'approve';
   } else if (PRINT_PARTS.test(rest)) {
@@ -232,6 +239,8 @@ export function resolveRoutePolicy(routeUrl: string, method: string): RoutePolic
   } else {
     action = verb === 'POST' ? 'create' : 'edit';
   }
+  // تعليم قسط سلفة مدفوعاً = اعتماد (المالك)، لا «تعديل» الموارد البشرية.
+  if (m.code === 'hr.advances' && /\/mark-paid(\/|$|\?)/i.test(rest)) action = 'approve';
   // إجراء غير مُعرَّف للوحدة ← أقرب إجراء متاح.
   const fallback: Partial<Record<ActionKey, ActionKey>> = { approve: 'edit', delete: 'edit', print: 'view', export: 'view', create: 'edit', price: 'edit', costView: 'view', review: 'approve', disburse: 'approve' };
   let guard = 0;

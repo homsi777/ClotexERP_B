@@ -79,6 +79,27 @@ ALTER TABLE payroll_run_line_items ADD CONSTRAINT payroll_run_line_items_kind_ch
   'ADVANCE_INSTALLMENT', 'SERVICE_PRORATION_DEDUCTION'
 ));
 
+-- ───── السلف: طلب ← مراجعة ← اعتماد ← صرف (فصل كامل عن صلاحيات الرواتب) ─────
+-- السلف القائمة تبقى «مصروفة» كما كانت. طلب السلفة لا يحتاج صندوقاً؛ الصندوق يُحدَّد عند الصرف فقط.
+ALTER TABLE payroll_employee_advances ALTER COLUMN cashbox_id DROP NOT NULL;
+ALTER TABLE payroll_employee_advances ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'DISBURSED';
+ALTER TABLE payroll_employee_advances ADD COLUMN IF NOT EXISTS reviewed_by_user_id uuid REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE payroll_employee_advances ADD COLUMN IF NOT EXISTS reviewed_at timestamptz;
+ALTER TABLE payroll_employee_advances ADD COLUMN IF NOT EXISTS approved_by_user_id uuid REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE payroll_employee_advances ADD COLUMN IF NOT EXISTS approved_at timestamptz;
+ALTER TABLE payroll_employee_advances ADD COLUMN IF NOT EXISTS disbursed_by_user_id uuid REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE payroll_employee_advances ADD COLUMN IF NOT EXISTS disbursed_at timestamptz;
+ALTER TABLE payroll_employee_advances ADD COLUMN IF NOT EXISTS cancelled_by_user_id uuid REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE payroll_employee_advances ADD COLUMN IF NOT EXISTS cancelled_at timestamptz;
+-- الصندوق مطلوب للسلفة المصروفة فقط (طلب/مراجعة/اعتماد/إلغاء بلا صندوق)، والمستورد من Excel كما كان.
+ALTER TABLE payroll_employee_advances DROP CONSTRAINT IF EXISTS payroll_employee_advances_cashbox_chk;
+ALTER TABLE payroll_employee_advances ADD CONSTRAINT payroll_employee_advances_cashbox_chk
+  CHECK (cashbox_id IS NOT NULL OR source = 'EXCEL_IMPORT' OR status IN ('REQUESTED', 'REVIEWED', 'APPROVED', 'CANCELLED'));
+DO $$ BEGIN
+  ALTER TABLE payroll_employee_advances ADD CONSTRAINT payroll_employee_advances_status_chk
+    CHECK (status IN ('REQUESTED', 'REVIEWED', 'APPROVED', 'DISBURSED', 'CANCELLED'));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
 -- ───── قوالب الصلاحيات الثلاثة (لكل فرع): تُنسخ إلى المستخدم من شاشة الصلاحيات، ولا تغيّر أي صلاحية قائمة ─────
 INSERT INTO permission_templates (company_id, name, codes)
 SELECT c.id, t.name, t.codes
@@ -86,15 +107,18 @@ FROM companies c
 CROSS JOIN (VALUES
   ('الموارد البشرية', ARRAY[
     'p:hr.attendance.view','p:hr.attendance.create','p:hr.attendance.edit','p:hr.attendance.print','p:hr.attendance.export',
-    'p:hr.payroll.view','p:hr.payroll.create','p:hr.payroll.edit','p:hr.payroll.print','p:hr.payroll.export'
+    'p:hr.payroll.view','p:hr.payroll.create','p:hr.payroll.edit','p:hr.payroll.print','p:hr.payroll.export',
+    'p:hr.advances.view','p:hr.advances.create','p:hr.advances.edit'
   ]::text[]),
   ('المراجعة والمراقبة', ARRAY[
     'p:hr.attendance.view','p:hr.attendance.review','p:hr.attendance.print','p:hr.attendance.export',
-    'p:hr.payroll.view','p:hr.payroll.review','p:hr.payroll.print','p:hr.payroll.export'
+    'p:hr.payroll.view','p:hr.payroll.review','p:hr.payroll.print','p:hr.payroll.export',
+    'p:hr.advances.view','p:hr.advances.review','p:hr.advances.print','p:hr.advances.export'
   ]::text[]),
   ('المالك — اعتماد وصرف الرواتب', ARRAY[
     'p:hr.attendance.view','p:hr.attendance.approve','p:hr.attendance.review','p:hr.attendance.print','p:hr.attendance.export',
-    'p:hr.payroll.view','p:hr.payroll.review','p:hr.payroll.approve','p:hr.payroll.disburse','p:hr.payroll.print','p:hr.payroll.export'
+    'p:hr.payroll.view','p:hr.payroll.review','p:hr.payroll.approve','p:hr.payroll.disburse','p:hr.payroll.print','p:hr.payroll.export',
+    'p:hr.advances.view','p:hr.advances.review','p:hr.advances.approve','p:hr.advances.disburse','p:hr.advances.print','p:hr.advances.export'
   ]::text[])
 ) AS t(name, codes)
 ON CONFLICT (company_id, name) DO NOTHING;

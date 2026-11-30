@@ -113,7 +113,9 @@ const employeeSalaryPaymentBody = z.object({
 });
 
 const employeeAdvanceBody = z.object({
-  cashboxId: z.string().uuid(),
+  employeeId: z.string().uuid().optional(),
+  // يُرسَل فقط ممن يملك صلاحية صرف السلف (صرف فوري)؛ وإلا يُنشأ طلب بلا حركة صندوق.
+  cashboxId: z.string().uuid().optional().nullable(),
   advanceDate: z.string().optional().nullable(),
   amount: z.coerce.number().positive(),
   notes: z.string().optional().nullable(),
@@ -198,6 +200,19 @@ function round2(n: number): number {
 function requirePermission(user: { role: string; permissions: string[] } | undefined, code: string): boolean {
   if (!user) return false;
   return user.role === 'admin' || user.permissions.includes(code);
+}
+
+type AdvanceAction = 'view' | 'create' | 'edit' | 'review' | 'approve' | 'disburse';
+/**
+ * صلاحيات السلف مستقلة عن الرواتب. مستخدم الوضع «مخصّص» لا يحصل عليها إلا من وحدة «السلف والأقساط» في المصفوفة.
+ * أدوار الوضع الافتراضي القديمة التي تحمل «إدارة السلف» تحتفظ بسلوكها السابق (كل شيء عدا الاعتماد الذي له رمزه الخاص).
+ */
+function hasAdvancePermission(user: { role: string; permissions: string[]; customPerms?: boolean } | undefined, action: AdvanceAction): boolean {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  if (user.permissions.includes(`advances.${action}`)) return true;
+  if (!user.customPerms && action !== 'approve' && user.permissions.includes('advances.manage')) return true;
+  return false;
 }
 
 type EmployeeBody = z.infer<typeof employeeBody>;
@@ -785,176 +800,267 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     }
   });
 
-  app.post('/employees/:id/advance', { preHandler: authenticateRequest }, async (req, reply) => {
-    if (!requirePermission(req.user, 'advances.manage')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
+  // ───── السلف: طلب ← مراجعة ← اعتماد ← صرف ─────
+  type AdvanceRow = { id: string; employee_id: string; advance_no: string; advance_date: string; amount: string; currency_code: string; notes: string | null; status: string; installment_count: number | null; reviewed_at: string | null };
+
+  /** ينشئ طلب سلفة وجدول أقساطها (بلا أي حركة صندوق). */
+  async function createAdvanceRequest(
+    client: import('pg').PoolClient,
+    companyId: string,
+    userId: string,
+    employeeId: string,
+    d: z.infer<typeof employeeAdvanceBody>,
+  ): Promise<{ id: string; advance_no: string; employee: { full_name: string; employee_code: string; currency_code: string } }> {
+    const emp = await client.query<{ id: string; employee_code: string; full_name: string; currency_code: string }>(
+      `SELECT id, employee_code, full_name, currency_code FROM payroll_employees WHERE id=$1 AND company_id=$2 AND is_active=true FOR UPDATE`,
+      [employeeId, companyId],
+    );
+    if (!emp.rows.length) throw Object.assign(new Error('الموظف غير موجود أو موقوف'), { code: 'NOT_FOUND' });
+    const employee = emp.rows[0];
+    const amount = round2(d.amount);
+    const advanceDate = (d.advanceDate?.trim() || todayYmd()).slice(0, 10);
+    const advanceNo = generateDocumentNo('ADV');
+    const installmentCount = d.installmentCount && d.installmentCount > 1 ? d.installmentCount : null;
+    const ins = await client.query<{ id: string }>(
+      `INSERT INTO payroll_employee_advances (company_id, employee_id, advance_no, advance_date, amount, currency_code, notes, created_by_user_id, installment_count, status)
+       VALUES ($1,$2,$3,$4::date,$5,$6,$7,$8,$9,'REQUESTED') RETURNING id`,
+      [companyId, employee.id, advanceNo, advanceDate, amount, employee.currency_code, d.notes ?? null, userId, installmentCount],
+    );
+    await generateInstallments(client, companyId, ins.rows[0].id, employee.id, amount, installmentCount, advanceDate, d.installmentStartMonth, d.installmentStartYear);
+    await insertAuditLog(client, {
+      companyId, userId, action: 'ADVANCE_REQUESTED', entityType: 'payroll_employee_advance', entityId: ins.rows[0].id,
+      details: { employeeId: employee.id, employeeCode: employee.employee_code, amount, currencyCode: employee.currency_code, installmentCount },
+    });
+    return { id: ins.rows[0].id, advance_no: advanceNo, employee };
+  }
+
+  async function generateInstallments(
+    client: import('pg').PoolClient, companyId: string, advanceId: string, employeeId: string, amount: number,
+    installmentCount: number | null, advanceDate: string, startMonthIn?: number, startYearIn?: number,
+  ) {
+    if (!installmentCount) return;
+    const advanceStart = new Date(`${advanceDate}T00:00:00`);
+    let startMonth = startMonthIn ?? advanceStart.getMonth() + 1;
+    let startYear = startYearIn ?? advanceStart.getFullYear();
+    const baseInstallment = Math.floor((amount / installmentCount) * 100) / 100;
+    let allocated = 0;
+    for (let n = 1; n <= installmentCount; n++) {
+      const installmentAmount = n === installmentCount ? round2(amount - allocated) : baseInstallment;
+      allocated = round2(allocated + installmentAmount);
+      await client.query(
+        `INSERT INTO advance_installments (company_id, advance_id, employee_id, installment_no, due_month, due_year, amount)
+         VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+        [companyId, advanceId, employeeId, n, startMonth, startYear, installmentAmount],
+      );
+      startMonth++;
+      if (startMonth > 12) { startMonth = 1; startYear++; }
+    }
+  }
+
+  /** الصرف الفعلي: سند صرف مؤكد وحركة صندوق. لا يُستدعى إلا بصلاحية «صرف السلف». */
+  async function disburseAdvanceTx(
+    client: import('pg').PoolClient,
+    companyId: string,
+    userId: string,
+    advanceId: string,
+    opts: { cashboxId: string; paymentDate?: string | null; exchangeRateToUsd?: number },
+  ) {
+    const adv = await client.query<AdvanceRow & { employee_code: string; full_name: string }>(
+      `SELECT a.id, a.employee_id, a.advance_no, a.advance_date::text AS advance_date, a.amount::text AS amount, a.currency_code, a.notes, a.status,
+              a.installment_count, a.reviewed_at, e.employee_code, e.full_name
+         FROM payroll_employee_advances a JOIN payroll_employees e ON e.id = a.employee_id
+        WHERE a.id=$1 AND a.company_id=$2 FOR UPDATE OF a`,
+      [advanceId, companyId],
+    );
+    if (!adv.rows.length) throw Object.assign(new Error('السلفة غير موجودة'), { code: 'NOT_FOUND' });
+    const a = adv.rows[0];
+    if (a.status !== 'APPROVED') throw Object.assign(new Error('تُصرف السلفة المعتمدة فقط'), { code: 'VALIDATION' });
+    const amount = Number(a.amount);
+    const payDate = (opts.paymentDate?.trim() || todayYmd()).slice(0, 10);
+    const box = await client.query<{ currency_code: string }>(`SELECT currency_code FROM cashboxes WHERE id=$1 AND company_id=$2 AND is_active=true`, [opts.cashboxId, companyId]);
+    if (!box.rows.length) throw Object.assign(new Error('الصندوق غير موجود أو غير نشط'), { code: 'NOT_FOUND' });
+    const resolved = await resolveCashboxOutAmount(client, companyId, {
+      paymentAmount: amount, paymentCurrency: a.currency_code, cashboxCurrency: box.rows[0].currency_code, paymentExchangeRateToUsd: opts.exchangeRateToUsd,
+    });
+    const crossNote = resolved.cashboxCurrency !== String(a.currency_code || 'USD').trim().toUpperCase() ? ` — مكافئ ${amount} ${a.currency_code}` : '';
+    const description = `سلفة موظف ${a.full_name} - ${a.advance_no}${crossNote}`;
+    const voucher = await insertDraftVoucher(client, {
+      companyId, userId, voucherType: 'PAYMENT', voucherDate: payDate, cashboxId: opts.cashboxId, partyType: 'EMPLOYEE', partyId: a.employee_id,
+      partyName: a.full_name, amount: resolved.cashboxAmount, currencyCode: resolved.cashboxCurrency, exchangeRateToUsd: resolved.cashboxExchangeRateToUsd,
+      amountUsd: resolved.amountUsd, description, notes: a.notes ?? null, referenceDocumentType: 'EMPLOYEE_ADVANCE', referenceDocumentNo: a.advance_no,
+    });
+    await applyVoucherConfirmation(client, {
+      companyId, voucherId: voucher.id, voucherNo: voucher.voucherNo, voucherDate: payDate, voucherType: 'PAYMENT', amount: resolved.cashboxAmount,
+      currencyCode: resolved.cashboxCurrency, exchangeRateToUsd: resolved.cashboxExchangeRateToUsd, amountUsd: resolved.amountUsd, cashboxId: opts.cashboxId,
+      partyType: 'EMPLOYEE', partyId: a.employee_id, partyName: a.full_name, description, userId,
+    });
+    await client.query(`UPDATE vouchers SET status='CONFIRMED', confirmed_at=now(), updated_at=now() WHERE id=$1`, [voucher.id]);
+    await client.query(
+      `UPDATE payroll_employee_advances SET status='DISBURSED', voucher_id=$3, cashbox_id=$4, disbursed_by_user_id=$5, disbursed_at=now()
+        WHERE id=$1 AND company_id=$2`,
+      [advanceId, companyId, voucher.id, opts.cashboxId, userId],
+    );
+    await insertAuditLog(client, {
+      companyId, userId, action: 'PAYROLL_ADVANCE_CREATED', entityType: 'payroll_employee_advance', entityId: advanceId,
+      details: { employeeId: a.employee_id, employeeCode: a.employee_code, amount, currencyCode: a.currency_code, installmentCount: a.installment_count, cashboxId: opts.cashboxId, voucherNo: voucher.voucherNo, disbursed: true },
+    });
+    return { voucherId: voucher.id, voucherNo: voucher.voucherNo, advanceNo: a.advance_no };
+  }
+
+  const advErr = (reply: import('fastify').FastifyReply, e: unknown) => {
+    const err = e as { code?: string; message?: string };
+    if (err.code === 'VALIDATION' || err.code === 'NOT_FOUND') return sendError(reply, err.code === 'NOT_FOUND' ? 404 : 400, err.message ?? ArabicErrors.validation, err.code);
+    throw e;
+  };
+
+  /** إنشاء طلب سلفة (الموارد البشرية). الصرف الفوري بصندوق يتطلب صلاحية «صرف السلف». */
+  const createAdvanceHandler = async (req: import('fastify').FastifyRequest, reply: import('fastify').FastifyReply, employeeIdFromPath: string | null) => {
+    if (!hasAdvancePermission(req.user, 'create')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     const { companyId, sub: userId } = req.user!;
-    const { id } = req.params as { id: string };
     const parsed = employeeAdvanceBody.safeParse(req.body ?? {});
     if (!parsed.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     const d = parsed.data;
-    const advanceDate = (d.advanceDate?.trim() || todayYmd()).slice(0, 10);
-
-    const pool = getPool();
-    const client = await pool.connect();
+    const employeeId = employeeIdFromPath ?? d.employeeId;
+    if (!employeeId) return sendError(reply, 400, 'اختر الموظف', 'VALIDATION');
+    if (d.cashboxId && !hasAdvancePermission(req.user, 'disburse')) {
+      return sendError(reply, 403, 'ليست لديك صلاحية صرف السلف أو تنفيذ حركة صندوق؛ سجّل طلب السلفة وسيعتمدها المالك ويصرفها', 'FORBIDDEN');
+    }
+    const client = await getPool().connect();
     try {
       await client.query('BEGIN');
-      const emp = await client.query<{
-        id: string;
-        employee_code: string;
-        full_name: string;
-        currency_code: string;
-      }>(
-        `SELECT id, employee_code, full_name, currency_code
-         FROM payroll_employees
-         WHERE id=$1 AND company_id=$2 AND is_active=true
-         FOR UPDATE`,
-        [id, companyId],
-      );
-      if (!emp.rows.length) {
-        await client.query('ROLLBACK');
-        return sendError(reply, 404, 'الموظف غير موجود أو موقوف', 'NOT_FOUND');
-      }
-      const employee = emp.rows[0];
-      const amount = round2(d.amount);
-      const box = await client.query<{ currency_code: string }>(
-        `SELECT currency_code FROM cashboxes WHERE id=$1 AND company_id=$2 AND is_active=true`,
-        [d.cashboxId, companyId],
-      );
-      if (!box.rows.length) {
-        await client.query('ROLLBACK');
-        return sendError(reply, 404, 'الصندوق غير موجود أو غير نشط', 'NOT_FOUND');
-      }
-      const resolved = await resolveCashboxOutAmount(client, companyId, {
-        paymentAmount: amount,
-        paymentCurrency: employee.currency_code,
-        cashboxCurrency: box.rows[0].currency_code,
-        paymentExchangeRateToUsd: d.exchangeRateToUsd,
-      });
-      const advanceNo = generateDocumentNo('ADV');
-      const crossNote =
-        resolved.cashboxCurrency !== String(employee.currency_code || 'USD').trim().toUpperCase()
-          ? ` — مكافئ ${amount} ${employee.currency_code}`
-          : '';
-      const description = `سلفة موظف ${employee.full_name} - ${advanceNo}${crossNote}`;
-
-      const voucher = await insertDraftVoucher(client, {
-        companyId,
-        userId,
-        voucherType: 'PAYMENT',
-        voucherDate: advanceDate,
-        cashboxId: d.cashboxId,
-        partyType: 'EMPLOYEE',
-        partyId: employee.id,
-        partyName: employee.full_name,
-        amount: resolved.cashboxAmount,
-        currencyCode: resolved.cashboxCurrency,
-        exchangeRateToUsd: resolved.cashboxExchangeRateToUsd,
-        amountUsd: resolved.amountUsd,
-        description,
-        notes: d.notes ?? null,
-        referenceDocumentType: 'EMPLOYEE_ADVANCE',
-        referenceDocumentNo: advanceNo,
-      });
-
-      await applyVoucherConfirmation(client, {
-        companyId,
-        voucherId: voucher.id,
-        voucherNo: voucher.voucherNo,
-        voucherDate: advanceDate,
-        voucherType: 'PAYMENT',
-        amount: resolved.cashboxAmount,
-        currencyCode: resolved.cashboxCurrency,
-        exchangeRateToUsd: resolved.cashboxExchangeRateToUsd,
-        amountUsd: resolved.amountUsd,
-        cashboxId: d.cashboxId,
-        partyType: 'EMPLOYEE',
-        partyId: employee.id,
-        partyName: employee.full_name,
-        description,
-        userId,
-      });
-
-      await client.query(`UPDATE vouchers SET status='CONFIRMED', confirmed_at=now(), updated_at=now() WHERE id=$1`, [
-        voucher.id,
-      ]);
-
-      const installmentCount = d.installmentCount && d.installmentCount > 1 ? d.installmentCount : null;
-      const ins = await client.query(
-        `INSERT INTO payroll_employee_advances (
-           company_id, employee_id, voucher_id, cashbox_id, advance_no, advance_date,
-           amount, currency_code, notes, created_by_user_id, installment_count
-         ) VALUES ($1,$2,$3,$4,$5,$6::date,$7,$8,$9,$10,$11)
-         RETURNING id, advance_no, advance_date, amount, currency_code, created_at`,
-        [
-          companyId,
-          employee.id,
-          voucher.id,
-          d.cashboxId,
-          advanceNo,
-          advanceDate,
-          amount,
-          employee.currency_code,
-          d.notes ?? null,
-          userId,
-          installmentCount,
-        ],
-      );
-
-      if (installmentCount) {
-        const advanceStart = new Date(`${advanceDate}T00:00:00`);
-        let startMonth = d.installmentStartMonth ?? advanceStart.getMonth() + 1;
-        let startYear = d.installmentStartYear ?? advanceStart.getFullYear();
-        const baseInstallment = Math.floor((amount / installmentCount) * 100) / 100;
-        let allocated = 0;
-        for (let n = 1; n <= installmentCount; n++) {
-          const isLast = n === installmentCount;
-          const installmentAmount = isLast ? round2(amount - allocated) : baseInstallment;
-          allocated = round2(allocated + installmentAmount);
-          await client.query(
-            `INSERT INTO advance_installments (company_id, advance_id, employee_id, installment_no, due_month, due_year, amount)
-             VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-            [companyId, ins.rows[0].id, employee.id, n, startMonth, startYear, installmentAmount],
-          );
-          startMonth++;
-          if (startMonth > 12) {
-            startMonth = 1;
-            startYear++;
-          }
+      const created = await createAdvanceRequest(client, companyId, userId, employeeId, d);
+      let voucher: { voucherId: string; voucherNo: string } | null = null;
+      if (d.cashboxId) {
+        // صرف فوري لمن يملك الاعتماد والصرف معاً: يُعتمد ثم يُصرف في المعاملة نفسها.
+        if (!hasAdvancePermission(req.user, 'approve')) {
+          await client.query('ROLLBACK');
+          return sendError(reply, 403, 'الصرف الفوري يتطلب صلاحيتي الاعتماد والصرف', 'FORBIDDEN');
         }
+        await client.query(`UPDATE payroll_employee_advances SET status='APPROVED', approved_by_user_id=$3, approved_at=now() WHERE id=$1 AND company_id=$2`, [created.id, companyId, userId]);
+        voucher = await disburseAdvanceTx(client, companyId, userId, created.id, { cashboxId: d.cashboxId, paymentDate: d.advanceDate, exchangeRateToUsd: d.exchangeRateToUsd });
       }
-
-      await insertAuditLog(client, {
-        companyId,
-        userId,
-        action: 'PAYROLL_ADVANCE_CREATED',
-        entityType: 'payroll_employee_advance',
-        entityId: ins.rows[0].id,
-        details: { employeeId: employee.id, employeeCode: employee.employee_code, amount, currencyCode: employee.currency_code, installmentCount },
-      });
       await client.query('COMMIT');
-      return reply.status(201).send({
-        ok: true,
-        data: {
-          ...ins.rows[0],
-          voucher_id: voucher.id,
-          voucher_no: voucher.voucherNo,
-          employee_id: employee.id,
-        },
-      });
+      return reply.status(201).send({ ok: true, data: { id: created.id, advance_no: created.advance_no, employee_id: employeeId, status: voucher ? 'DISBURSED' : 'REQUESTED', voucher_id: voucher?.voucherId ?? null, voucher_no: voucher?.voucherNo ?? null } });
     } catch (e: unknown) {
       await client.query('ROLLBACK');
-      const code = (e as { code?: string }).code;
-      if (code === 'VALIDATION' || code === 'NOT_FOUND') {
-        return sendError(reply, 400, e instanceof Error ? e.message : ArabicErrors.validation, code);
+      return advErr(reply, e);
+    } finally {
+      client.release();
+    }
+  };
+
+  app.post('/employees/:id/advance', { preHandler: authenticateRequest }, async (req, reply) => createAdvanceHandler(req, reply, (req.params as { id: string }).id));
+  app.post('/advances', { preHandler: authenticateRequest }, async (req, reply) => createAdvanceHandler(req, reply, null));
+
+  app.get('/advances', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!hasAdvancePermission(req.user, 'view')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
+    const q = req.query as Record<string, string>;
+    const rows = await getPool().query(
+      `SELECT a.id, a.advance_no, a.advance_date::text AS advance_date, a.amount::text AS amount, a.currency_code, a.status, a.notes, a.installment_count,
+              a.created_at, a.reviewed_at, a.approved_at, a.disbursed_at, e.id AS employee_id, e.employee_code, e.full_name,
+              uc.username AS requested_by, ur.username AS reviewed_by, ua.username AS approved_by, ud.username AS disbursed_by,
+              (SELECT count(*)::int FROM advance_installments i WHERE i.advance_id=a.id AND i.status='PENDING') AS pending_installments
+         FROM payroll_employee_advances a
+         JOIN payroll_employees e ON e.id = a.employee_id
+         LEFT JOIN users uc ON uc.id = a.created_by_user_id LEFT JOIN users ur ON ur.id = a.reviewed_by_user_id
+         LEFT JOIN users ua ON ua.id = a.approved_by_user_id LEFT JOIN users ud ON ud.id = a.disbursed_by_user_id
+        WHERE a.company_id=$1 AND ($2::text IS NULL OR a.status=$2) AND ($3::uuid IS NULL OR a.employee_id=$3)
+        ORDER BY a.created_at DESC LIMIT 300`,
+      [req.user!.companyId, q.status || null, z.string().uuid().safeParse(q.employeeId).success ? q.employeeId : null],
+    );
+    return reply.send({ ok: true, data: rows.rows });
+  });
+
+  /** تعديل بيانات طلب السلفة (قبل الاعتماد فقط): المبلغ والتاريخ والملاحظات وعدد الأقساط؛ يُعاد توليد الأقساط. */
+  app.put('/advances/:id', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!hasAdvancePermission(req.user, 'edit')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
+    const { companyId, sub: userId } = req.user!;
+    const { id } = req.params as { id: string };
+    const parsed = z.object({
+      amount: z.coerce.number().positive().optional(), advanceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), notes: z.string().max(500).optional().nullable(),
+      installmentCount: z.coerce.number().int().min(1).max(60).optional(), installmentStartMonth: z.coerce.number().int().min(1).max(12).optional(),
+      installmentStartYear: z.coerce.number().int().min(2000).max(2100).optional(),
+    }).safeParse(req.body ?? {});
+    if (!parsed.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    const d = parsed.data;
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const cur = await client.query<AdvanceRow>(
+        `SELECT id, employee_id, advance_no, advance_date::text AS advance_date, amount::text AS amount, currency_code, notes, status, installment_count, reviewed_at
+           FROM payroll_employee_advances WHERE id=$1 AND company_id=$2 FOR UPDATE`, [id, companyId]);
+      if (!cur.rows.length) { await client.query('ROLLBACK'); return sendError(reply, 404, 'السلفة غير موجودة', 'NOT_FOUND'); }
+      const a = cur.rows[0];
+      if (!['REQUESTED', 'REVIEWED'].includes(a.status)) { await client.query('ROLLBACK'); return sendError(reply, 400, 'لا يُعدَّل إلا طلب لم يُعتمد بعد', 'INVALID_STATE'); }
+      const linked = await client.query(`SELECT 1 FROM advance_installments i JOIN payroll_run_line_items it ON it.installment_id = i.id WHERE i.advance_id=$1 LIMIT 1`, [id]);
+      if (linked.rows.length) { await client.query('ROLLBACK'); return sendError(reply, 409, 'أقساط هذه السلفة مُدرَجة في مسير', 'INVALID_STATE'); }
+      const amount = d.amount != null ? round2(d.amount) : Number(a.amount);
+      const date = d.advanceDate ?? a.advance_date.slice(0, 10);
+      const count = d.installmentCount != null ? (d.installmentCount > 1 ? d.installmentCount : null) : a.installment_count;
+      // أي تعديل بعد المراجعة يُلغيها فتُراجَع من جديد.
+      await client.query(
+        `UPDATE payroll_employee_advances SET amount=$3, advance_date=$4::date, notes=$5, installment_count=$6, status='REQUESTED', reviewed_by_user_id=NULL, reviewed_at=NULL
+          WHERE id=$1 AND company_id=$2`,
+        [id, companyId, amount, date, d.notes !== undefined ? d.notes : a.notes, count],
+      );
+      await client.query(`DELETE FROM advance_installments WHERE advance_id=$1 AND company_id=$2 AND status='PENDING'`, [id, companyId]);
+      await generateInstallments(client, companyId, id, a.employee_id, amount, count, date, d.installmentStartMonth, d.installmentStartYear);
+      await insertAuditLog(client, { companyId, userId, action: 'ADVANCE_REQUEST_EDITED', entityType: 'payroll_employee_advance', entityId: id, details: { before: { amount: a.amount, date: a.advance_date, installmentCount: a.installment_count }, after: { amount, date, installmentCount: count } } });
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data: { id } });
+    } catch (e) {
+      await client.query('ROLLBACK');
+      return advErr(reply, e);
+    } finally {
+      client.release();
+    }
+  });
+
+  const advanceStep = (path: string, perm: AdvanceAction, from: string[], to: string, setCols: string, audit: string) => {
+    app.post(`/advances/:id/${path}`, { preHandler: authenticateRequest }, async (req, reply) => {
+      if (!hasAdvancePermission(req.user, perm)) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
+      const { companyId, sub: userId } = req.user!;
+      const { id } = req.params as { id: string };
+      if (path === 'approve' && (await isReviewRequired(getPool(), companyId))) {
+        const r = await getPool().query(`SELECT reviewed_at FROM payroll_employee_advances WHERE id=$1 AND company_id=$2`, [id, companyId]);
+        if (r.rows.length && !r.rows[0].reviewed_at) return sendError(reply, 400, 'يجب مراجعة طلب السلفة قبل اعتماده', 'INVALID_STATE');
       }
-      throw e;
+      const upd = await getPool().query(
+        `UPDATE payroll_employee_advances SET status=$3, ${setCols} WHERE id=$1 AND company_id=$2 AND status = ANY($4::text[]) RETURNING id, status`,
+        [id, companyId, to, from, userId],
+      );
+      if (!upd.rows.length) return sendError(reply, 400, 'لا يمكن تنفيذ هذا الإجراء على حالة السلفة الحالية', 'INVALID_STATE');
+      await insertAuditLog(getPool(), { companyId, userId, action: audit, entityType: 'payroll_employee_advance', entityId: id, details: {} });
+      return reply.send({ ok: true, data: upd.rows[0] });
+    });
+  };
+  advanceStep('review', 'review', ['REQUESTED'], 'REVIEWED', 'reviewed_by_user_id=$5, reviewed_at=now()', 'ADVANCE_REVIEWED');
+  advanceStep('approve', 'approve', ['REQUESTED', 'REVIEWED'], 'APPROVED', 'approved_by_user_id=$5, approved_at=now()', 'ADVANCE_APPROVED');
+  advanceStep('cancel', 'edit', ['REQUESTED', 'REVIEWED'], 'CANCELLED', 'cancelled_by_user_id=$5, cancelled_at=now()', 'ADVANCE_CANCELLED');
+
+  /** صرف السلفة المعتمدة من صندوق: المالك فقط (صلاحية «صرف السلف»). */
+  app.post('/advances/:id/disburse', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!hasAdvancePermission(req.user, 'disburse')) return sendError(reply, 403, 'ليست لديك صلاحية صرف السلف أو تنفيذ حركة صندوق', 'FORBIDDEN');
+    const { companyId, sub: userId } = req.user!;
+    const { id } = req.params as { id: string };
+    const parsed = z.object({ cashboxId: z.string().uuid(), paymentDate: z.string().optional().nullable(), exchangeRateToUsd: z.coerce.number().positive().optional() }).safeParse(req.body ?? {});
+    if (!parsed.success) return sendError(reply, 400, 'اختر الصندوق', 'VALIDATION');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const res = await disburseAdvanceTx(client, companyId, userId, id, parsed.data);
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data: { id, status: 'DISBURSED', voucher_id: res.voucherId, voucher_no: res.voucherNo } });
+    } catch (e) {
+      await client.query('ROLLBACK');
+      return advErr(reply, e);
     } finally {
       client.release();
     }
   });
 
   app.get('/advance-installments', { preHandler: authenticateRequest }, async (req, reply) => {
-    if (!requirePermission(req.user, 'advances.manage')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
+    if (!hasAdvancePermission(req.user, 'view')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     const { companyId } = req.user!;
     const q = req.query as Record<string, string>;
     const conditions = ['ai.company_id = $1'];
@@ -987,7 +1093,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.patch('/advance-installments/:id/mark-paid', { preHandler: authenticateRequest }, async (req, reply) => {
-    if (!requirePermission(req.user, 'advances.approve')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
+    if (!hasAdvancePermission(req.user, 'approve')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     const { companyId, sub: userId } = req.user!;
     const { id } = req.params as { id: string };
     const pool = getPool();
@@ -1413,7 +1519,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.post('/advances/import', { preHandler: authenticateRequest }, async (req, reply) => {
-    if (!requirePermission(req.user, 'advances.manage')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
+    if (!hasAdvancePermission(req.user, 'create')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     const { companyId, sub: userId } = req.user!;
     const parsed = importAdvancesBody.safeParse(req.body);
     if (!parsed.success) return sendError(reply, 400, parsed.error.issues[0]?.message || ArabicErrors.validation, 'VALIDATION');
@@ -2022,10 +2128,10 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
   });
 
   // ───── تعديل جدول أقساط سلفة: يعيد توزيع الأقساط غير المدفوعة وغير المخصومة بمسير فقط ─────
-  app.put('/advances/:advanceId/installments', { preHandler: authenticateRequest }, async (req, reply) => {
-    if (!requirePermission(req.user, 'advances.manage')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
+  app.put('/advances/:id/installments', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!hasAdvancePermission(req.user, 'edit')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     const { companyId, sub: userId } = req.user!;
-    const { advanceId } = req.params as { advanceId: string };
+    const { id: advanceId } = req.params as { id: string };
     const parsed = z.object({
       installments: z.array(z.object({ month: z.coerce.number().int().min(1).max(12), year: z.coerce.number().int().min(2000).max(2100), amount: z.coerce.number().positive() })).min(1).max(60),
       reason: z.string().trim().max(500).optional().nullable(),

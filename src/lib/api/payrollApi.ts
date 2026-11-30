@@ -183,7 +183,7 @@ export async function payEmployeeSalary(
 export async function createEmployeeAdvance(
   employeeId: string,
   payload: {
-    cashboxId: string;
+    cashboxId?: string;
     advanceDate?: string | null;
     amount: number;
     notes?: string | null;
@@ -593,4 +593,37 @@ export async function adjustLeaveBalance(payload: { employeeId: string; year: nu
 
 export async function changeAdvanceSchedule(advanceId: string, installments: Array<{ month: number; year: number; amount: number }>, reason?: string | null) {
   return apiFetch<{ ok: boolean }>(`/api/payroll/advances/${encodeURIComponent(advanceId)}/installments`, { method: 'PUT', body: JSON.stringify({ installments, reason }) });
+}
+
+// ───── طلبات السلف: طلب ← مراجعة ← اعتماد ← صرف ─────
+export interface AdvanceRequestDto {
+  id: string;
+  advance_no: string;
+  advance_date: string;
+  amount: string;
+  currency_code: string;
+  status: 'REQUESTED' | 'REVIEWED' | 'APPROVED' | 'DISBURSED' | 'CANCELLED';
+  notes: string | null;
+  installment_count: number | null;
+  employee_id: string;
+  employee_code: string;
+  full_name: string;
+  requested_by: string | null;
+  reviewed_by: string | null;
+  approved_by: string | null;
+  disbursed_by: string | null;
+  pending_installments: number;
+}
+
+export async function listAdvances(status?: string) {
+  const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+  return apiFetch<{ ok: boolean; data: AdvanceRequestDto[] }>(`/api/payroll/advances${qs}`);
+}
+
+export async function advanceAction(advanceId: string, action: 'review' | 'approve' | 'cancel') {
+  return apiFetch<{ ok: boolean }>(`/api/payroll/advances/${encodeURIComponent(advanceId)}/${action}`, { method: 'POST', body: JSON.stringify({}) });
+}
+
+export async function disburseAdvance(advanceId: string, payload: { cashboxId: string; paymentDate?: string | null; exchangeRateToUsd?: number }) {
+  return apiFetch<{ ok: boolean }>(`/api/payroll/advances/${encodeURIComponent(advanceId)}/disburse`, { method: 'POST', body: JSON.stringify(payload) });
 }
