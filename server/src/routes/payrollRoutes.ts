@@ -19,6 +19,8 @@ import {
 } from '../services/hr/payrollLineItems.js';
 import { computeAnnualLeaveBalance, tenYearsInsuranceDateFrom } from '../services/hr/leaveBalance.js';
 import { todayYmd } from '../utils/businessDate.js';
+import { computeWageStructure, ageOn, pickEffectiveWage } from '../services/hr/wageStructure.js';
+import { applyDueWageChanges, recordWageChange } from '../services/hr/employeeWageService.js';
 
 const employeeBody = z.object({
   employeeCode: z.string().min(1),
@@ -47,6 +49,34 @@ const employeeBody = z.object({
   status: z.enum(['ACTIVE', 'TERMINATED', 'SUSPENDED']).optional().default('ACTIVE'),
   wageChangeNotes: z.string().optional().nullable(),
   shiftTypeId: z.string().uuid().optional().nullable(),
+  // الهوية والتأمين والجنسية (تُحفظ فقط إن أُرسلت)
+  nationalId: z.string().trim().max(40).optional().nullable(),
+  insuranceNo: z.string().trim().max(40).optional().nullable(),
+  nationality: z.string().trim().max(60).optional().nullable(),
+  // طريقة القبض: نقداً / تحويل بنكي / تقسيم؛ والبنك من الحسابات البنكية المعرّفة بالخزينة
+  payMode: z.enum(['CASH', 'BANK', 'SPLIT']).optional(),
+  bankCashboxId: z.string().uuid().optional().nullable(),
+  bankAccountNo: z.string().trim().max(60).optional().nullable(),
+  splitBankAmount: z.coerce.number().nonnegative().optional().nullable(),
+  // بنية الأجر: baseSalary = الشامل (COMPREHENSIVE) أو تُحسب من المكوّنات (COMPONENTS)
+  wageMode: z.enum(['COMPREHENSIVE', 'COMPONENTS']).optional(),
+  basicWage: z.coerce.number().nonnegative().optional().nullable(),
+  transportAllowance: z.coerce.number().nonnegative().optional().nullable(),
+  otherAllowances: z.coerce.number().nonnegative().optional().nullable(),
+  regularityIncentive: z.coerce.number().nonnegative().optional().nullable(),
+  qualityIncentive: z.coerce.number().nonnegative().optional().nullable(),
+});
+
+const wageChangeBody = z.object({
+  changeType: z.enum(['ANNUAL_INCREASE', 'ADJUSTMENT']),
+  effectiveFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  newWage: z.coerce.number().positive().optional(),
+  basicWage: z.coerce.number().nonnegative().optional(),
+  transportAllowance: z.coerce.number().nonnegative().optional(),
+  otherAllowances: z.coerce.number().nonnegative().optional(),
+  regularityIncentive: z.coerce.number().nonnegative().optional(),
+  qualityIncentive: z.coerce.number().nonnegative().optional(),
+  reason: z.string().trim().max(500).optional().nullable(),
 });
 
 const lineInput = z.object({
@@ -166,6 +196,34 @@ function requirePermission(user: { role: string; permissions: string[] } | undef
   return user.role === 'admin' || user.permissions.includes(code);
 }
 
+type EmployeeBody = z.infer<typeof employeeBody>;
+
+/** يتحقق من إعداد القبض: التحويل/التقسيم يتطلبان حساباً بنكياً معرَّفاً بالخزينة ورقم حساب، والتقسيم مبلغ تحويل صالح. */
+async function validatePayConfig(
+  client: { query: (sql: string, params?: unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }> },
+  companyId: string,
+  payMode: 'CASH' | 'BANK' | 'SPLIT',
+  bankCashboxId: string | null,
+  bankAccountNo: string | null,
+  splitBankAmount: number | null,
+  comprehensive: number,
+): Promise<void> {
+  if (payMode === 'CASH') return;
+  if (!bankCashboxId) throw Object.assign(new Error('اختر البنك من الحسابات البنكية المعرّفة'), { code: 'VALIDATION' });
+  if (!bankAccountNo?.trim()) throw Object.assign(new Error('رقم الحساب البنكي مطلوب'), { code: 'VALIDATION' });
+  const box = await client.query(`SELECT account_kind FROM cashboxes WHERE id=$1 AND company_id=$2`, [bankCashboxId, companyId]);
+  if (!box.rows.length || box.rows[0].account_kind !== 'BANK') {
+    throw Object.assign(new Error('الحساب المختار ليس حساباً بنكياً معرّفاً بالنظام'), { code: 'VALIDATION' });
+  }
+  if (payMode === 'SPLIT') {
+    const amt = Number(splitBankAmount);
+    if (!(amt > 0)) throw Object.assign(new Error('مبلغ التحويل البنكي مطلوب عند التقسيم'), { code: 'VALIDATION' });
+    if (comprehensive > 0 && amt > comprehensive) throw Object.assign(new Error('مبلغ التحويل أكبر من الأجر الشامل'), { code: 'VALIDATION' });
+  }
+}
+
+const withAge = <T extends { birth_date?: string | null }>(r: T) => ({ ...r, age: ageOn(r.birth_date ?? null, todayYmd()) });
+
 export const payrollRoutes: FastifyPluginAsync = async (app) => {
   // TASK 011: رصيد الإجازات السنوي المحسوب لكل موظف نشط — قراءة فقط، لا يغيّر أي بيانات.
   // العمر وسنوات التأمينات غير مخزّنة بعد، فيُعلَّم من لا يمكن التحقق من شريحة الـ30 يوماً.
@@ -243,16 +301,21 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
 
     const where = conditions.join(' AND ');
     const pool = getPool();
+    await applyDueWageChanges(pool, companyId);
     const rows = await pool.query(
       `SELECT pe.id, pe.employee_code, pe.full_name, pe.address, pe.job_title, pe.department, pe.phone,
               pe.base_salary, pe.currency_code, pe.salary_period, pe.hire_date, pe.is_active, pe.notes,
               pe.gender, pe.birth_date, pe.insurance_start_date, pe.base_share_percent, pe.workday_hours,
               pe.fingerprint_code, pe.factory, pe.category, pe.payment_method, pe.termination_date, pe.status, pe.shift_type_id,
               pe.created_at, pe.updated_at,
+              pe.national_id, pe.insurance_no, pe.nationality, pe.pay_mode, pe.bank_cashbox_id, pe.bank_account_no, pe.split_bank_amount,
+              pe.wage_mode, pe.basic_wage, pe.transport_allowance, pe.other_allowances, pe.regularity_incentive, pe.quality_incentive,
+              bk.name AS bank_name,
               COALESCE(sal.total_paid, 0)::text AS total_salary_paid,
               COALESCE(adv.total_advances, 0)::text AS total_advances,
               COALESCE(sal.payment_count, 0)::int + COALESCE(adv.advance_count, 0)::int AS payment_count
        FROM payroll_employees pe
+       LEFT JOIN cashboxes bk ON bk.id = pe.bank_cashbox_id AND bk.company_id = pe.company_id
        LEFT JOIN LATERAL (
          SELECT COALESCE(SUM(l.net_salary), 0) AS total_paid, COUNT(*)::int AS payment_count
          FROM payroll_run_lines l
@@ -267,7 +330,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
        WHERE ${where} ORDER BY pe.employee_code ASC`,
       params,
     );
-    return reply.send({ ok: true, data: rows.rows });
+    return reply.send({ ok: true, data: rows.rows.map(withAge) });
   });
 
   app.post('/employees', { preHandler: authenticateRequest }, async (req, reply) => {
@@ -281,13 +344,21 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+      const structure = computeWageStructure({
+        mode: d.wageMode ?? 'COMPREHENSIVE', comprehensive: d.baseSalary, basic: d.basicWage, transport: d.transportAllowance,
+        other: d.otherAllowances, regularity: d.regularityIncentive, quality: d.qualityIncentive, baseSharePercent: d.baseSharePercent,
+      });
+      const payMode = d.payMode ?? 'CASH';
+      await validatePayConfig(client, companyId, payMode, d.bankCashboxId ?? null, d.bankAccountNo ?? null, d.splitBankAmount ?? null, structure.comprehensive);
       const row = await client.query(
         `INSERT INTO payroll_employees (
            company_id, employee_code, full_name, address, job_title, department, phone,
            base_salary, currency_code, salary_period, hire_date, notes,
            fingerprint_code, factory, category, payment_method, termination_date, status, shift_type_id,
-           birth_date, insurance_start_date, base_share_percent, workday_hours, gender
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::date,$12,$13,$14,$15,$16,$17::date,$18,$19,$20::date,$21::date,$22,$23,$24)
+           birth_date, insurance_start_date, base_share_percent, workday_hours, gender,
+           national_id, insurance_no, nationality, pay_mode, bank_cashbox_id, bank_account_no, split_bank_amount,
+           wage_mode, basic_wage, transport_allowance, other_allowances, regularity_incentive, quality_incentive
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::date,$12,$13,$14,$15,$16,$17::date,$18,$19,$20::date,$21::date,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37)
          RETURNING *`,
         [
           companyId,
@@ -297,7 +368,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
           d.jobTitle ?? null,
           d.department ?? null,
           d.phone ?? null,
-          d.baseSalary,
+          structure.comprehensive,
           d.currencyCode,
           d.salaryPeriod,
           d.hireDate ?? null,
@@ -314,17 +385,22 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
           d.baseSharePercent ?? null,
           d.workdayHours ?? null,
           d.gender ?? null,
+          d.nationalId || null, d.insuranceNo || null, d.nationality || null, payMode,
+          payMode === 'CASH' ? null : d.bankCashboxId ?? null, payMode === 'CASH' ? null : d.bankAccountNo || null,
+          payMode === 'SPLIT' ? d.splitBankAmount ?? null : null,
+          structure.mode, structure.basic, structure.transport, structure.other, structure.regularity, structure.quality,
         ],
       );
       await client.query(
-        `INSERT INTO employee_wage_rule_history (company_id, employee_id, effective_from, base_salary, notes, created_by_user_id)
-         VALUES ($1,$2,COALESCE($3::date, current_date),$4,$5,$6)`,
-        [companyId, row.rows[0].id, d.hireDate ?? null, d.baseSalary, d.wageChangeNotes ?? null, userId],
+        `INSERT INTO employee_wage_rule_history (company_id, employee_id, effective_from, base_salary, notes, created_by_user_id, change_type, applied_at)
+         VALUES ($1,$2,COALESCE($3::date, current_date),$4,$5,$6,'INITIAL',now())`,
+        [companyId, row.rows[0].id, d.hireDate ?? null, structure.comprehensive, d.wageChangeNotes ?? null, userId],
       );
       await client.query('COMMIT');
-      return reply.status(201).send({ ok: true, data: row.rows[0] });
+      return reply.status(201).send({ ok: true, data: withAge(row.rows[0]) });
     } catch (e: unknown) {
       await client.query('ROLLBACK');
+      if ((e as { code?: string }).code === 'VALIDATION') return sendError(reply, 400, (e as Error).message, 'VALIDATION');
       if ((e as { code?: string }).code === '23505')
         return sendError(reply, 409, 'رمز الموظف أو رقم البصمة مستخدم مسبقاً', 'DUPLICATE');
       throw e;
@@ -345,15 +421,36 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      const prior = await client.query<{ base_salary: string }>(
-        `SELECT base_salary FROM payroll_employees WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+      const prior = await client.query<Record<string, string | null>>(
+        `SELECT base_salary, base_share_percent, wage_mode, basic_wage, transport_allowance, other_allowances,
+                regularity_incentive, quality_incentive, national_id, insurance_no, nationality, pay_mode,
+                bank_cashbox_id, bank_account_no, split_bank_amount
+           FROM payroll_employees WHERE id=$1 AND company_id=$2 FOR UPDATE`,
         [id, companyId],
       );
       if (!prior.rows.length) {
         await client.query('ROLLBACK');
         return sendError(reply, 404, 'الموظف غير موجود', 'NOT_FOUND');
       }
-      const baseSalaryChanged = Number(prior.rows[0].base_salary) !== d.baseSalary;
+      const pr = prior.rows[0];
+      const num = (v: string | null | undefined) => (v == null ? null : Number(v));
+      const pick = <T,>(incoming: T | undefined, current: T): T => (incoming !== undefined ? incoming : current);
+      const structure = computeWageStructure({
+        mode: (d.wageMode ?? pr.wage_mode ?? 'COMPREHENSIVE') as 'COMPREHENSIVE' | 'COMPONENTS',
+        comprehensive: d.baseSalary,
+        basic: pick(d.basicWage, num(pr.basic_wage)),
+        transport: pick(d.transportAllowance, num(pr.transport_allowance)),
+        other: pick(d.otherAllowances, num(pr.other_allowances)),
+        regularity: pick(d.regularityIncentive, num(pr.regularity_incentive)),
+        quality: pick(d.qualityIncentive, num(pr.quality_incentive)),
+        baseSharePercent: pick(d.baseSharePercent, num(pr.base_share_percent)),
+      });
+      const payMode = (d.payMode ?? pr.pay_mode ?? 'CASH') as 'CASH' | 'BANK' | 'SPLIT';
+      const bankCashboxId = payMode === 'CASH' ? null : pick(d.bankCashboxId, pr.bank_cashbox_id) ?? null;
+      const bankAccountNo = payMode === 'CASH' ? null : (pick(d.bankAccountNo, pr.bank_account_no) || null);
+      const splitBankAmount = payMode === 'SPLIT' ? (pick(d.splitBankAmount, num(pr.split_bank_amount)) ?? null) : null;
+      await validatePayConfig(client, companyId, payMode, bankCashboxId, bankAccountNo, splitBankAmount, structure.comprehensive);
+      const baseSalaryChanged = Number(pr.base_salary) !== structure.comprehensive;
 
       const row = await client.query(
         `UPDATE payroll_employees SET
@@ -366,6 +463,9 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
            base_share_percent = CASE WHEN $26 THEN $25::numeric ELSE base_share_percent END,
            workday_hours = CASE WHEN $28 THEN $27::numeric ELSE workday_hours END,
            gender = CASE WHEN $30 THEN $29 ELSE gender END,
+           national_id=$31, insurance_no=$32, nationality=$33, pay_mode=$34, bank_cashbox_id=$35, bank_account_no=$36,
+           split_bank_amount=$37, wage_mode=$38, basic_wage=$39, transport_allowance=$40, other_allowances=$41,
+           regularity_incentive=$42, quality_incentive=$43,
            updated_at=now()
          WHERE id=$1 AND company_id=$2
          RETURNING *`,
@@ -378,7 +478,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
           d.jobTitle ?? null,
           d.department ?? null,
           d.phone ?? null,
-          d.baseSalary,
+          structure.comprehensive,
           d.currencyCode,
           d.salaryPeriod,
           d.hireDate ?? null,
@@ -400,13 +500,18 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
           d.workdayHours !== undefined,
           d.gender ?? null,
           d.gender !== undefined,
+          pick(d.nationalId, pr.national_id) || null,
+          pick(d.insuranceNo, pr.insurance_no) || null,
+          pick(d.nationality, pr.nationality) || null,
+          payMode, bankCashboxId, bankAccountNo, splitBankAmount,
+          structure.mode, structure.basic, structure.transport, structure.other, structure.regularity, structure.quality,
         ],
       );
       if (baseSalaryChanged) {
         await client.query(
-          `INSERT INTO employee_wage_rule_history (company_id, employee_id, effective_from, base_salary, notes, created_by_user_id)
-           VALUES ($1,$2,current_date,$3,$4,$5)`,
-          [companyId, id, d.baseSalary, d.wageChangeNotes ?? null, userId],
+          `INSERT INTO employee_wage_rule_history (company_id, employee_id, effective_from, base_salary, previous_wage, change_type, notes, created_by_user_id, applied_at)
+           VALUES ($1,$2,current_date,$3,$4,'OTHER',$5,$6,now())`,
+          [companyId, id, structure.comprehensive, pr.base_salary, d.wageChangeNotes ?? null, userId],
         );
         await insertAuditLog(client, {
           companyId,
@@ -414,13 +519,14 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
           action: 'PAYROLL_EMPLOYEE_WAGE_CHANGED',
           entityType: 'payroll_employee',
           entityId: id,
-          details: { previousBaseSalary: prior.rows[0].base_salary, newBaseSalary: d.baseSalary, notes: d.wageChangeNotes ?? null },
+          details: { previousBaseSalary: pr.base_salary, newBaseSalary: structure.comprehensive, notes: d.wageChangeNotes ?? null },
         });
       }
       await client.query('COMMIT');
-      return reply.send({ ok: true, data: row.rows[0] });
+      return reply.send({ ok: true, data: withAge(row.rows[0]) });
     } catch (e: unknown) {
       await client.query('ROLLBACK');
+      if ((e as { code?: string }).code === 'VALIDATION') return sendError(reply, 400, (e as Error).message, 'VALIDATION');
       if ((e as { code?: string }).code === '23505')
         return sendError(reply, 409, 'رمز الموظف أو رقم البصمة مستخدم مسبقاً', 'DUPLICATE');
       throw e;
@@ -449,7 +555,8 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     const { id } = req.params as { id: string };
     const pool = getPool();
     const rows = await pool.query(
-      `SELECT h.id, h.effective_from, h.base_salary, h.allowances, h.notes, h.created_at, u.username AS created_by
+      `SELECT h.id, h.effective_from, h.base_salary, h.allowances, h.notes, h.created_at, u.username AS created_by,
+              h.change_type, h.previous_wage, h.components, h.applied_at
        FROM employee_wage_rule_history h
        LEFT JOIN users u ON u.id = h.created_by_user_id
        WHERE h.company_id=$1 AND h.employee_id=$2
@@ -457,6 +564,78 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       [companyId, id],
     );
     return reply.send({ ok: true, data: rows.rows });
+  });
+
+  // تغيير أجر مؤرخ (زيادة سنوية أو تعديل راتب): سجل مستقل يسري من تاريخه فقط ولا يمسّ المسيرات السابقة.
+  app.post('/employees/:id/wage-changes', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!requirePermission(req.user, 'payroll.manage')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
+    const { companyId, sub: userId } = req.user!;
+    const { id } = req.params as { id: string };
+    const parsed = wageChangeBody.safeParse(req.body);
+    if (!parsed.success) return sendError(reply, 400, parsed.error.issues[0]?.message || ArabicErrors.validation, 'VALIDATION');
+    const d = parsed.data;
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const emp = await client.query<Record<string, string | null>>(
+        `SELECT base_salary, wage_mode, base_share_percent, basic_wage, transport_allowance, other_allowances, regularity_incentive, quality_incentive
+           FROM payroll_employees WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+        [id, companyId],
+      );
+      if (!emp.rows.length) {
+        await client.query('ROLLBACK');
+        return sendError(reply, 404, 'الموظف غير موجود', 'NOT_FOUND');
+      }
+      const e0 = emp.rows[0];
+      const num = (v: string | null | undefined) => (v == null ? null : Number(v));
+      const mode = (e0.wage_mode ?? 'COMPREHENSIVE') as 'COMPREHENSIVE' | 'COMPONENTS';
+      if (mode === 'COMPREHENSIVE' && !d.newWage) {
+        await client.query('ROLLBACK');
+        return sendError(reply, 400, 'أدخل الأجر الشامل الجديد', 'VALIDATION');
+      }
+      const structure = computeWageStructure({
+        mode,
+        comprehensive: d.newWage ?? 0,
+        basic: d.basicWage ?? num(e0.basic_wage),
+        transport: d.transportAllowance ?? num(e0.transport_allowance),
+        other: d.otherAllowances ?? num(e0.other_allowances),
+        regularity: d.regularityIncentive ?? num(e0.regularity_incentive),
+        quality: d.qualityIncentive ?? num(e0.quality_incentive),
+        baseSharePercent: num(e0.base_share_percent),
+      });
+      if (!(structure.comprehensive > 0)) {
+        await client.query('ROLLBACK');
+        return sendError(reply, 400, 'الأجر الجديد يجب أن يكون أكبر من صفر', 'VALIDATION');
+      }
+      const dayBefore = new Date(Date.parse(`${d.effectiveFrom}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
+      const hist = await client.query<{ effective_from: string; base_salary: string; created_at: string }>(
+        `SELECT effective_from::text AS effective_from, base_salary::text AS base_salary, created_at::text AS created_at
+           FROM employee_wage_rule_history WHERE company_id=$1 AND employee_id=$2`,
+        [companyId, id],
+      );
+      const previousWage = pickEffectiveWage(
+        hist.rows.map((h) => ({ effectiveFrom: h.effective_from, wage: Number(h.base_salary), createdAt: h.created_at })),
+        dayBefore,
+        Number(e0.base_salary),
+      );
+      const rec = await recordWageChange(client, {
+        employeeId: id, companyId, userId, changeType: d.changeType, effectiveFrom: d.effectiveFrom,
+        newWage: structure.comprehensive, previousWage, reason: d.reason ?? null,
+        components: { basic: structure.basic, transport: structure.transport, other: structure.other, regularity: structure.regularity, quality: structure.quality },
+      });
+      await insertAuditLog(client, {
+        companyId, userId, action: 'PAYROLL_EMPLOYEE_WAGE_CHANGE_RECORDED', entityType: 'payroll_employee', entityId: id,
+        details: { changeType: d.changeType, effectiveFrom: d.effectiveFrom, previousWage, newWage: structure.comprehensive, reason: d.reason ?? null, appliedNow: rec.appliedNow },
+      });
+      await client.query('COMMIT');
+      return reply.status(201).send({ ok: true, data: { id: rec.id, previousWage, newWage: structure.comprehensive, effectiveFrom: d.effectiveFrom, appliedNow: rec.appliedNow } });
+    } catch (e: unknown) {
+      await client.query('ROLLBACK');
+      if ((e as { code?: string }).code === 'VALIDATION') return sendError(reply, 400, (e as Error).message, 'VALIDATION');
+      throw e;
+    } finally {
+      client.release();
+    }
   });
 
   app.post('/employees/:id/pay-salary', { preHandler: authenticateRequest }, async (req, reply) => {
