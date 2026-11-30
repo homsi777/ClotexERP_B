@@ -23,7 +23,7 @@ export function SupplierServicesPicker({ supplierId, rolls, value, onChange, onL
     setLinked(null);
     if (!supplierId) return;
     let live = true;
-    listSupplierServicesApi(supplierId, true).then((r) => { if (live) { setLinked(r); onLoaded?.(r.length); } }).catch(() => { if (live) setLinked([]); });
+    listSupplierServicesApi(supplierId, true).then((all) => { const r = all.filter((x) => x.domain !== 'YARN'); if (live) { setLinked(r); onLoaded?.(r.length); } }).catch(() => { if (live) setLinked([]); });
     return () => { live = false; };
   }, [supplierId]); // eslint-disable-line react-hooks/exhaustive-deps
   const items = useMemo(() => [...new Map(rolls.filter((r) => r.item_id).map((r) => [r.item_id!, r.item_name ?? r.item_id!])).entries()], [rolls]);

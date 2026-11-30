@@ -46,7 +46,7 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
   useEffect(() => {
     const sid = (response?.data.job as unknown as { supplier_id?: string } | undefined)?.supplier_id;
     if (!sid) return;
-    listSupplierServicesApi(sid, true).then(setSupplierSvcs).catch(() => setSupplierSvcs([]));
+    listSupplierServicesApi(sid, true).then((r) => setSupplierSvcs(r.filter((x) => x.domain !== 'YARN'))).catch(() => setSupplierSvcs([]));
   }, [response?.data.job]);
   const [receiveStep, setReceiveStep] = useState<1 | 2>(1);
   const [tab, setTab] = useState<'overview'|'receive'|'quality'|'settlements'|'pricing'>(initialTab || (['overview','receive','quality','settlements','pricing'].includes(query.get('tab') ?? '') ? (query.get('tab') as 'overview'|'receive'|'quality'|'settlements'|'pricing') : (query.get('quality')==='1'?'quality':'overview')));

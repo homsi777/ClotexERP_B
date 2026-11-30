@@ -3,6 +3,7 @@ import { getPool } from '../db/pool.js';
 import { authenticateRequest } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { externalManufacturingRoutes } from './externalManufacturingRoutes.js';
+import { canManageCatalog } from '../services/externalMfgAccess.js';
 import {
   createExternalJob,
   listExternalJobs,
@@ -67,6 +68,7 @@ export const externalJobRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.post('/preparation-types', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!canManageCatalog(req.user)) return sendError(reply, 403, 'إدارة دليل الخدمات بصلاحية مستقلة', 'FORBIDDEN');
     const { companyId } = req.user!;
     const pool = getPool();
     try {
@@ -78,6 +80,7 @@ export const externalJobRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.patch('/preparation-types/:id', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!canManageCatalog(req.user)) return sendError(reply, 403, 'إدارة دليل الخدمات بصلاحية مستقلة', 'FORBIDDEN');
     const { companyId } = req.user!;
     const { id } = req.params as { id: string };
     const pool = getPool();

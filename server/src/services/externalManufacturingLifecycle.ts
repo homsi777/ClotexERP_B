@@ -7,6 +7,7 @@ import { generateBarcode, calcWeight } from '../utils/rollHelpers.js';
 import { findOrCreateColor } from './purchaseInvoiceService.js';
 import { getExchangeRateToUsdTx } from './exchangeRateService.js';
 import { assertNoQualityHold } from './externalJobQualityHold.js';
+import { createReturnedRoll } from './externalReturnRoll.js';
 import { assertNoServiceBilling, insertJobServices, jobServiceInput, listSupplierServices, normalizeJobServices } from './externalMfgService.js';
 
 export { assertNoQualityHold };
@@ -291,34 +292,22 @@ export async function receiveManufacturingBatch(db: Db, companyId: string, userI
   for (const l of input.lines) {
     const slices = allocate(l);
     const source = slices[0].line;
-    if (l.defective && (!l.defectReason || !l.responsibleParty)) fail('سبب العيب والجهة المسؤولة مطلوبان');
-    if (l.colorId && !(await db.query('SELECT 1 FROM fabric_colors WHERE company_id=$1 AND id=$2', [companyId, l.colorId])).rows.length) fail('اللون غير صالح');
-    if (l.resultItemId && !(await db.query('SELECT 1 FROM fabric_items WHERE company_id=$1 AND id=$2', [companyId, l.resultItemId])).rows.length) fail('الخامة غير صالحة');
-    if (l.resultVariantId && !(await db.query('SELECT 1 FROM fabric_item_variants WHERE company_id=$1 AND id=$2 AND item_id=$3', [companyId, l.resultVariantId, l.resultItemId ?? null])).rows.length) fail('فاريانت الخامة غير صالح');
-    const barcode = l.barcode || await generateBarcode(db as PoolClient, companyId);
-    if ((await db.query('SELECT 1 FROM fabric_rolls WHERE company_id=$1 AND barcode=$2', [companyId, barcode])).rows.length) fail('الباركود مستخدم؛ اختر باركوداً جديداً مع الاحتفاظ بارتباطه بالأصلي', 'DUPLICATE');
-    const status = l.defective ? 'RESERVED' : 'AVAILABLE';
-    const colorId = l.colorName || l.colorCode ? await findOrCreateColor(db as PoolClient, companyId, l.colorName || '', l.colorCode || '') : l.colorId ?? source.sent_color_id;
     const width = l.widthCm ?? job.finished_width_cm ?? source.sent_width_cm ?? source.width_cm;
     const gsm = l.gsm ?? job.finished_gsm ?? source.sent_gsm ?? source.gsm;
-    const calculatedWeight = calcWeight(l.lengthM, width == null ? null : Number(width), gsm == null ? null : Number(gsm));
     // رول يغطي أكثر من بند: تكلفة الوحدة متوسط مرجّح بالأمتار إن اتحدت العملة وتوفرت التكلفة، وإلا تكلفة البند الأساسي.
     const lineCost = (sl: Slice) => sl.line.sent_unit_cost ?? sl.line.unit_cost;
     const lineCcy = (sl: Slice) => String(sl.line.sent_currency_code ?? sl.line.currency_code);
     const unitCost = slices.length > 1 && slices.every(sl => lineCost(sl) != null && lineCcy(sl) === lineCcy(slices[0]))
       ? Math.round(slices.reduce((n, sl) => n + Number(lineCost(sl)) * sl.milli, 0) / slices.reduce((n, sl) => n + sl.milli, 0) * 10000) / 10000
       : lineCost(slices[0]);
-    const roll = (await db.query(`INSERT INTO fabric_rolls(company_id,item_id,color_id,supplier_id,warehouse_id,location_id,barcode,
-      length_m,actual_weight_kg,width_cm,gsm,unit_cost,currency_code,status,notes,created_by_user_id,calculated_weight_kg,variant_id)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`, [companyId, l.resultItemId ?? source.sent_item_id ?? source.item_id,
-      colorId, job.supplier_id, input.destinationWarehouseId, input.destinationLocationId || null, barcode,
-      l.lengthM, l.weightKg ?? null, width, gsm,
-      unitCost, source.sent_currency_code ?? source.currency_code, status, l.notes || null, userId, calculatedWeight, l.resultVariantId ?? null])).rows[0];
+    // التعريف الفعلي للتوب (باركود/جودة/لون/خامة/مستودع/حركة) بدالة واحدة مشتركة مع الاستلام المرحّل.
+    const made = await createReturnedRoll(db, { companyId, userId, jobId, jobNo: job.job_no, supplierId: job.supplier_id, batchId: batch.id, warehouseId: input.destinationWarehouseId, locationId: input.destinationLocationId || null,
+      itemId: l.resultItemId ?? source.sent_item_id ?? source.item_id, variantId: l.resultVariantId ?? null, colorId: l.colorId ?? null, colorName: l.colorName, colorCode: l.colorCode, fallbackColorId: source.sent_color_id,
+      barcode: l.barcode, lengthM: l.lengthM, weightKg: l.weightKg ?? null, widthCm: width, gsm, unitCost, currency: source.sent_currency_code ?? source.currency_code,
+      defective: l.defective, defectReason: l.defectReason, responsibleParty: l.responsibleParty, notes: l.notes, source: { lineId: source.id, rollId: source.roll_id, barcode: source.sent_barcode } });
+    const roll = { id: made.rollId };
     newRollIds.push(roll.id);
-    await db.query(`INSERT INTO inventory_movements(company_id,roll_id,movement_type,to_warehouse_id,to_location_id,new_status,length_delta_m,weight_delta_kg,reference_type,reference_id,reference_no,created_by_user_id)
-      VALUES($1,$2,'EXTERNAL_JOB_RETURNED',$3,$4,$5,$6,$7,'EXTERNAL_JOB_RETURN',$8,$9,$10)`, [companyId, roll.id, input.destinationWarehouseId, input.destinationLocationId || null, status, l.lengthM, l.weightKg ?? null, batch.id, job.job_no, userId]);
-    const returnLine = (await db.query(`INSERT INTO external_job_return_lines(company_id,job_id,batch_id,source_line_id,source_roll_id,original_barcode,result_roll_id,
-      length_m,weight_kg,defective,defect_reason,responsible_party,notes) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`, [companyId, jobId, batch.id, source.id, source.roll_id, source.sent_barcode, roll.id, l.lengthM, l.weightKg ?? null, l.defective, l.defectReason || null, l.responsibleParty || null, l.notes || null])).rows[0];
+    const returnLine = { id: made.returnLineId };
     // استبدال التوزيع الافتراضي 1:1 (يضيفه مشغّل القاعدة) بالتوزيع الفعلي على بنود الإرسال.
     await db.query('DELETE FROM external_job_return_allocations WHERE company_id=$1 AND return_line_id=$2', [companyId, returnLine.id]);
     for (const sl of slices) await db.query(`INSERT INTO external_job_return_allocations(company_id,job_id,return_line_id,source_line_id,length_m) VALUES($1,$2,$3,$4,$5)`,

@@ -3,8 +3,9 @@ import { z } from 'zod';
 import { getPool } from '../db/pool.js';
 import { authenticateRequest } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
+import { canManageCatalog, canPrices, canSeeFinancial } from '../services/externalMfgAccess.js';
 import {
-  addSupplierPrice, createLegacyReceipt, createServiceInvoices, externalMfgIndicators, getLegacyReceiptEnabled, listBillingLines, listServiceInvoices, listSupplierCategories, listSupplierPrices,
+  addSupplierPrice, bulkLinkSupplierServices, createDirectServiceInvoice, createLegacyReceipt, listSuppliersWithoutServices, supplierOpeningBalance, createServiceInvoices, externalMfgIndicators, getLegacyReceiptEnabled, listBillingLines, listServiceInvoices, listSupplierCategories, listSupplierPrices,
   listSupplierServices, priceBillingLines, saveSupplierCategory, setBillingExcluded, setLegacyReceiptEnabled, setSupplierCategories, setSupplierServices, supplierExternalSummary, voidServiceInvoice,
 } from '../services/externalMfgService.js';
 
@@ -16,8 +17,8 @@ function handle(reply: FastifyReply, e: unknown) {
   throw e;
 }
 /** الأسعار والتكاليف والفوترة: المحاسب أو المدير فقط (نفس قاعدة تسعير المصنعية الحالية) — يفرضها الخادم لا الواجهة. */
-const isFinancial = (req: FastifyRequest) => req.user?.role === 'admin' || req.user?.role === 'accountant';
-const canManage = isFinancial;
+const isFinancial = (req: FastifyRequest) => canSeeFinancial(req.user);
+const canManage = (req: FastifyRequest) => canManageCatalog(req.user);
 const canReceive = (req: FastifyRequest) => req.user?.role === 'admin' || !!req.user?.permissions.includes('inventory.manage');
 const deny = (reply: FastifyReply) => sendError(reply, 403, 'ليست لديك صلاحية هذا الإجراء', 'FORBIDDEN');
 async function tx<T>(fn: (c: import('pg').PoolClient) => Promise<T>): Promise<T> {
@@ -68,13 +69,25 @@ export const supplierExternalRoutes: FastifyPluginAsync = async (app) => {
     try { await tx((c) => setSupplierServices(c, req.user!.companyId, req.user!.sub, idParam(req), p.data.items)); return reply.send({ ok: true }); } catch (e) { return handle(reply, e); }
   });
   app.get('/suppliers/:id/prices', auth, async (req, reply) => {
-    if (!isFinancial(req)) return deny(reply);
+    if (!canPrices(req.user, 'view')) return deny(reply);
     reply.header('Cache-Control', 'no-store');
     return reply.send({ ok: true, data: await listSupplierPrices(getPool(), req.user!.companyId, idParam(req)) });
   });
   app.post('/suppliers/:id/prices', auth, async (req, reply) => {
-    if (!isFinancial(req)) return deny(reply);
+    if (!canPrices(req.user, 'create')) return deny(reply);
     try { return reply.send({ ok: true, data: await tx((c) => addSupplierPrice(c, req.user!.companyId, req.user!.sub, idParam(req), req.body)) }); } catch (e) { return handle(reply, e); }
+  });
+  // تنبيه الموردين الحاليين الذين لم تُربط بهم خدمات + الربط الجماعي بقوائم يختارها المحاسب/المدير (لا ربط تلقائي بالتخمين)
+  app.get('/unlinked-suppliers', auth, async (req, reply) => reply.send({ ok: true, data: await listSuppliersWithoutServices(getPool(), req.user!.companyId) }));
+  app.put('/bulk-services', auth, async (req, reply) => {
+    if (!canManage(req)) return deny(reply);
+    const p = z.object({ supplierIds: z.array(uuid).min(1).max(200), serviceIds: z.array(uuid).min(1).max(60) }).strict().safeParse(req.body);
+    if (!p.success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
+    try { return reply.send({ ok: true, data: await tx((c) => bulkLinkSupplierServices(c, req.user!.companyId, req.user!.sub, p.data.supplierIds, p.data.serviceIds)) }); } catch (e) { return handle(reply, e); }
+  });
+  app.get('/suppliers/:id/opening-balance', auth, async (req, reply) => {
+    if (!isFinancial(req)) return deny(reply);
+    return reply.send({ ok: true, data: await supplierOpeningBalance(getPool(), req.user!.companyId, idParam(req)) });
   });
   app.get('/suppliers/:id/summary', auth, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
@@ -117,6 +130,11 @@ export const externalBillingRoutes: FastifyPluginAsync = async (app) => {
   app.post('/invoices', auth, async (req, reply) => {
     if (!isFinancial(req)) return deny(reply);
     try { return reply.status(201).send({ ok: true, data: await tx((c) => createServiceInvoices(c, req.user!.companyId, req.user!.sub, req.body)) }); } catch (e) { return handle(reply, e); }
+  });
+  // فاتورة خدمات مصنعية مستقلة (بلا إرسالية أو استلام): لا حركة مخزنية ولا صنف وهمي
+  app.post('/direct-invoices', auth, async (req, reply) => {
+    if (!isFinancial(req)) return deny(reply);
+    try { return reply.status(201).send({ ok: true, data: await tx((c) => createDirectServiceInvoice(c, req.user!.companyId, req.user!.sub, req.body)) }); } catch (e) { return handle(reply, e); }
   });
   app.post('/invoices/:id/void', auth, async (req, reply) => {
     if (!isFinancial(req)) return deny(reply);

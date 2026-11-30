@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
-import { generateBarcode, calcWeight } from '../utils/rollHelpers.js';
-import { findOrCreateColor } from './purchaseInvoiceService.js';
+import { createReturnedRoll } from './externalReturnRoll.js';
+import { getExchangeRateToUsdTx } from './exchangeRateService.js';
 import { postExternalServiceInvoiceToGl, reverseExternalServiceInvoiceGl } from './glPostingService.js';
 
 type Db = Pick<PoolClient, 'query'>;
@@ -25,18 +25,18 @@ export type BillingBasis = (typeof BILLING_BASES)[number];
 
 // ───────────── تصنيفات الموردين ─────────────
 export async function listSupplierCategories(db: Db, companyId: string, includeInactive = false) {
-  return (await db.query(`SELECT id, name, is_active, sort_order FROM supplier_categories WHERE company_id=$1 ${includeInactive ? '' : 'AND is_active'} ORDER BY sort_order, name`, [companyId])).rows;
+  return (await db.query(`SELECT id, name, is_active, sort_order, domain FROM supplier_categories WHERE company_id=$1 ${includeInactive ? '' : 'AND is_active'} ORDER BY sort_order, name`, [companyId])).rows;
 }
 export async function saveSupplierCategory(db: Db, companyId: string, raw: unknown) {
-  const i = z.object({ id: uuid.optional(), name: z.string().trim().min(1).max(100), isActive: z.boolean().optional(), sortOrder: z.number().int().min(0).max(9999).optional() }).strict().parse(raw);
+  const i = z.object({ id: uuid.optional(), name: z.string().trim().min(1).max(100), isActive: z.boolean().optional(), sortOrder: z.number().int().min(0).max(9999).optional(), domain: z.enum(['FABRIC', 'YARN', 'BOTH']).optional() }).strict().parse(raw);
   const dup = await db.query('SELECT id FROM supplier_categories WHERE company_id=$1 AND lower(name)=lower($2) AND ($3::uuid IS NULL OR id<>$3)', [companyId, i.name, i.id ?? null]);
   if (dup.rows.length) fail('يوجد تصنيف بنفس الاسم', 'DUPLICATE');
   if (i.id) {
-    const r = await db.query('UPDATE supplier_categories SET name=$3, is_active=COALESCE($4,is_active), sort_order=COALESCE($5,sort_order) WHERE id=$1 AND company_id=$2 RETURNING id, name, is_active, sort_order', [i.id, companyId, i.name, i.isActive ?? null, i.sortOrder ?? null]);
+    const r = await db.query('UPDATE supplier_categories SET name=$3, is_active=COALESCE($4,is_active), sort_order=COALESCE($5,sort_order), domain=COALESCE($6,domain) WHERE id=$1 AND company_id=$2 RETURNING id, name, is_active, sort_order, domain', [i.id, companyId, i.name, i.isActive ?? null, i.sortOrder ?? null, i.domain ?? null]);
     if (!r.rows.length) fail('التصنيف غير موجود', 'NOT_FOUND');
     return r.rows[0];
   }
-  return (await db.query('INSERT INTO supplier_categories (company_id, name, sort_order) VALUES ($1,$2,$3) RETURNING id, name, is_active, sort_order', [companyId, i.name, i.sortOrder ?? 100])).rows[0];
+  return (await db.query('INSERT INTO supplier_categories (company_id, name, sort_order, domain) VALUES ($1,$2,$3,$4) RETURNING id, name, is_active, sort_order, domain', [companyId, i.name, i.sortOrder ?? 100, i.domain ?? 'FABRIC'])).rows[0];
 }
 
 async function assertSupplier(db: Db, companyId: string, supplierId: string) {
@@ -61,7 +61,7 @@ export async function setSupplierCategories(db: Db, companyId: string, supplierI
 // ───────────── خدمات المورد (دليل الخدمات = أنواع التجهيز) ─────────────
 export async function listSupplierServices(db: Db, companyId: string, supplierId: string, activeOnly = false) {
   return (await db.query(
-    `SELECT l.service_id, p.name, p.code, p.is_active AS catalog_active, l.is_active AS linked_active, l.added_at
+    `SELECT l.service_id, p.name, p.code, p.domain, p.is_active AS catalog_active, l.is_active AS linked_active, l.added_at
        FROM supplier_external_services l JOIN external_job_preparation_types p ON p.id=l.service_id AND p.company_id=l.company_id
       WHERE l.company_id=$1 AND l.supplier_id=$2 ${activeOnly ? 'AND l.is_active AND p.is_active' : ''} ORDER BY p.sort_order, p.name`, [companyId, supplierId])).rows;
 }
@@ -131,6 +131,7 @@ export async function normalizeJobServices(db: Db, companyId: string, supplierId
     if (s.serviceId) {
       const l = linked.find((x) => x.service_id === s.serviceId);
       if (!l) fail('الخدمة غير مرتبطة بالمورد أو موقوفة؛ اختر من خدمات المورد', 'VALIDATION');
+      if (l!.domain === 'YARN') fail('هذه الخدمة خاصة بالخيوط ولا تُستخدم في مصنعية الأقمشة (مخزون الأقمشة منفصل عن الخيوط)', 'VALIDATION');
       out.push({ ...s, serviceId: s.serviceId, name: String(l!.name) });
     } else {
       if (linked.length) fail('اختر الخدمة من خدمات المورد المرتبطة به', 'VALIDATION');
@@ -225,27 +226,14 @@ export async function createLegacyReceipt(db: PoolClient, companyId: string, use
     [companyId, job.id, input.requestId, hash, input.supplierReceiptNo, input.notes || null, JSON.stringify(input.attachments), userId])).rows[0];
   const newRollIds: string[] = [];
   for (const l of input.lines) {
-    if (!(await db.query('SELECT 1 FROM fabric_items WHERE id=$1 AND company_id=$2', [l.itemId, companyId])).rows.length) fail('الخامة غير صالحة');
-    if (l.defective && (!l.defectReason || !l.responsibleParty)) fail('سبب العيب والجهة المسؤولة مطلوبان');
     const lineSvc = l.serviceIds ?? input.serviceIds;
     for (const sid of lineSvc) if (!byCatalog.has(sid)) fail('خدمة التوب ليست ضمن خدمات الاستلام');
-    const barcode = l.barcode || await generateBarcode(db, companyId);
-    if ((await db.query('SELECT 1 FROM fabric_rolls WHERE company_id=$1 AND barcode=$2', [companyId, barcode])).rows.length) fail('الباركود مستخدم؛ اختر باركوداً جديداً', 'DUPLICATE');
-    const status = l.defective ? 'RESERVED' : 'AVAILABLE';
-    const colorId = l.colorName || l.colorCode ? await findOrCreateColor(db, companyId, l.colorName || '', l.colorCode || '') : l.colorId ?? null;
-    const weight = calcWeight(l.lengthM, l.widthCm ?? null, l.gsm ?? null);
-    const roll = (await db.query(
-      `INSERT INTO fabric_rolls (company_id,item_id,color_id,supplier_id,warehouse_id,location_id,barcode,length_m,actual_weight_kg,width_cm,gsm,status,notes,created_by_user_id,calculated_weight_kg,variant_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
-      [companyId, l.itemId, colorId, input.supplierId, input.destinationWarehouseId, input.destinationLocationId || null, barcode, l.lengthM, l.weightKg ?? null, l.widthCm ?? null, l.gsm ?? null, status, l.notes || null, userId, weight, l.variantId ?? null])).rows[0];
-    newRollIds.push(roll.id);
-    await db.query(
-      `INSERT INTO inventory_movements (company_id,roll_id,movement_type,to_warehouse_id,to_location_id,new_status,length_delta_m,weight_delta_kg,reference_type,reference_id,reference_no,created_by_user_id)
-       VALUES ($1,$2,'EXTERNAL_JOB_RETURNED',$3,$4,$5,$6,$7,'EXTERNAL_JOB_RETURN',$8,$9,$10)`, [companyId, roll.id, input.destinationWarehouseId, input.destinationLocationId || null, status, l.lengthM, l.weightKg ?? null, batch.id, jobNo, userId]);
-    const rl = (await db.query(
-      `INSERT INTO external_job_return_lines (company_id,job_id,batch_id,source_line_id,source_roll_id,original_barcode,result_roll_id,length_m,weight_kg,defective,defect_reason,responsible_party,notes)
-       VALUES ($1,$2,$3,NULL,NULL,NULL,$4,$5,$6,$7,$8,$9,$10) RETURNING id`, [companyId, job.id, batch.id, roll.id, l.lengthM, l.weightKg ?? null, l.defective, l.defectReason || null, l.responsibleParty || null, l.notes || null])).rows[0];
-    for (const sid of new Set(lineSvc)) await db.query('INSERT INTO external_job_return_line_services (return_line_id, service_id) VALUES ($1,$2)', [rl.id, byCatalog.get(sid)]);
+    // نفس منطق الاستلام التفصيلي الحالي تماماً (باركود/جودة/لون/خامة/مستودع/حركة)، لكن بلا سطر إرسال أصل ولا خصم.
+    const made = await createReturnedRoll(db, { companyId, userId, jobId: job.id, jobNo, supplierId: input.supplierId, batchId: batch.id, warehouseId: input.destinationWarehouseId, locationId: input.destinationLocationId || null,
+      itemId: l.itemId, variantId: l.variantId ?? null, colorId: l.colorId ?? null, colorName: l.colorName, colorCode: l.colorCode, barcode: l.barcode, lengthM: l.lengthM, weightKg: l.weightKg ?? null,
+      widthCm: l.widthCm ?? null, gsm: l.gsm ?? null, unitCost: null, currency: null, defective: l.defective, defectReason: l.defectReason, responsibleParty: l.responsibleParty, notes: l.notes, source: null });
+    newRollIds.push(made.rollId);
+    for (const sid of new Set(lineSvc)) await db.query('INSERT INTO external_job_return_line_services (return_line_id, service_id) VALUES ($1,$2)', [made.returnLineId, byCatalog.get(sid)]);
   }
   for (const jsId of jobServiceIds) await db.query('INSERT INTO external_job_return_services (batch_id, service_id) VALUES ($1,$2)', [batch.id, jsId]);
   const slipNo = await generateSequentialDocumentNo(db, companyId, 'INTAKE_DISPATCH_SLIP');
@@ -279,6 +267,7 @@ export async function syncBillingLines(db: Db, companyId: string, scope: { jobId
             count(*) FILTER (WHERE NOT e.bad)::int AS acc_rolls, sum(e.sent_m) AS sent_m, count(*) FILTER (WHERE e.kg IS NULL)::int AS kg_missing
        FROM exec e JOIN external_jobs j ON j.id=e.job_id AND j.company_id=$1
       WHERE j.document_status='CONFIRMED' AND j.job_kind IN ('PROCESSING','LEGACY_RECEIPT') AND j.inventory_completed_at IS NOT NULL AND j.fee_posted_at IS NULL AND j.fee_amount IS NULL
+        AND NOT EXISTS (SELECT 1 FROM manufacturing_external_links ml WHERE ml.company_id=j.company_id AND ml.job_id=j.id) AND NOT EXISTS (SELECT 1 FROM manufacturing_external_cost_shares ms WHERE ms.company_id=j.company_id AND ms.job_id=j.id)
         AND ($3::uuid IS NULL OR j.supplier_id=$3)
       GROUP BY e.job_id, j.supplier_id, j.legacy_billing_status, e.svc_id, e.svc_catalog, e.svc_basis, 7, 8`, [companyId, scope.jobId ?? null, scope.supplierId ?? null])).rows;
   const existing = new Map<string, { id: string; status: string }>();
@@ -332,7 +321,7 @@ export async function listBillingLines(db: Db, companyId: string, f: BillingFilt
             b.suggested_price::float AS suggested_price, b.suggested_currency, b.unit_price::float AS unit_price, b.currency_code, b.total::float AS total, b.exclude_note, b.invoice_id, inv.invoice_no AS invoice_no, inv.supplier_invoice_no
        FROM external_service_billing_lines b JOIN external_jobs j ON j.id=b.job_id AND j.company_id=b.company_id JOIN suppliers s ON s.id=b.supplier_id
        JOIN external_job_services js ON js.id=b.job_service_id LEFT JOIN fabric_items i ON i.id=b.fabric_item_id LEFT JOIN external_job_return_batches bt ON bt.id=b.batch_id LEFT JOIN external_service_invoices inv ON inv.id=b.invoice_id
-      WHERE ${where.join(' AND ')} AND j.fee_amount IS NULL AND j.fee_posted_at IS NULL ORDER BY s.name, j.job_no, js.name, i.name LIMIT 2000`, params)).rows;
+      WHERE ${where.join(' AND ')} AND j.fee_amount IS NULL AND j.fee_posted_at IS NULL AND NOT EXISTS (SELECT 1 FROM manufacturing_external_links ml WHERE ml.company_id=j.company_id AND ml.job_id=j.id) AND NOT EXISTS (SELECT 1 FROM manufacturing_external_cost_shares ms WHERE ms.company_id=j.company_id AND ms.job_id=j.id) ORDER BY s.name, j.job_no, js.name, i.name LIMIT 2000`, params)).rows;
 }
 
 const priceLineInput = z.object({ lines: z.array(z.object({ id: uuid, unitPrice: z.coerce.number().min(0).max(1e9), currencyCode: z.string().trim().min(2).max(8), billableQty: z.coerce.number().min(0).max(999999999).optional(), overrideReason: z.string().trim().max(500).optional(), saveAsSupplierPrice: z.boolean().optional() }).strict()).min(1).max(500) }).strict();
@@ -375,17 +364,98 @@ export async function setBillingExcluded(db: Db, companyId: string, ids: string[
 
 const invoiceInput = z.object({
   supplierId: uuid, supplierInvoiceNo: z.string().trim().min(1).max(100), supplierInvoiceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), lineIds: z.array(uuid).min(1).max(1000),
-  attachments: z.array(attachmentS).max(10).default([]), notes: z.string().trim().max(1000).optional(), acknowledgeUnknownBilling: z.boolean().optional(),
+  attachments: z.array(attachmentS).max(10).default([]), notes: z.string().trim().max(1000).optional(), acknowledgeUnknownBilling: z.boolean().optional(), acknowledgeOpeningBalance: z.boolean().optional(),
 }).strict();
+// ───────────── تحميل تكلفة الخدمات المفوترة على الأتواب المستفيدة (التكلفة الرسمية) ─────────────
+const CAP_STATUSES = ['AVAILABLE', 'RESERVED', 'DAMAGED'];
+interface LoadPlan { lineId: string; rollId: string; share: number; capInv: number; expInv: number; reason: string | null; rollCcy: string | null; rate: number | null; remaining: number | null; before: number | null; after: number | null; delta: number }
+type BillingRow = { id: string; job_id: string; job_service_id: string; fabric_item_id: string | null; batch_id: string | null; pricing_unit: PricingUnit; total: string; currency_code: string };
+
+async function unitsPerUsd(db: PoolClient, companyId: string, ccy: string): Promise<number | null> {
+  if (ccy === 'USD') return 1;
+  const r = await getExchangeRateToUsdTx(db, companyId, ccy);
+  return r && r > 0 ? Number(r) : null;
+}
+/**
+ * يوزّع قيمة كل بند فوترة على الأتواب التي نُفّذت عليها الخدمة فعلاً (لكل توب خدماته؛ ليس كل الإرسالية)، بنسبة كمية التسعير (متر/كيلو/توب/متر للمبلغ الثابت).
+ * الجزء الخاص بالمتبقي من الأتواب في المخزون يُحمَّل على تكلفتها الرسمية (بتحويل معتمد من أسعار الصرف المحاسبية عند اختلاف العملة)؛
+ * وما بيع منه أو شُطب أو لا تكلفة أساس معلومة له أو لا سعر صرف له يُرحَّل لمصروف الأجرة (لا تعديل لتكاليف تاريخية ولا اختلاق).
+ */
+async function planCostLoads(db: PoolClient, companyId: string, invoiceCcy: string, lines: BillingRow[]): Promise<LoadPlan[]> {
+  const out: LoadPlan[] = [];
+  const rateCache = new Map<string, number | null>();
+  const rate = async (c: string) => { if (!rateCache.has(c)) rateCache.set(c, await unitsPerUsd(db, companyId, c)); return rateCache.get(c)!; };
+  for (const l of lines) {
+    const svc = (await db.query<{ id: string }>('SELECT id FROM external_job_services WHERE id=$1', [l.job_service_id])).rows[0];
+    const ben = (await db.query<{ roll_id: string; len: number; kg: number | null; status: string; cur_len: number; unit_cost: number | null; ccy: string | null }>(
+      `SELECT q.result_roll_id AS roll_id, q.length_m::float AS len, q.weight_kg::float AS kg, r.status, r.length_m::float AS cur_len, r.unit_cost::float AS unit_cost, r.currency_code AS ccy
+         FROM external_job_return_lines q JOIN fabric_rolls r ON r.id=q.result_roll_id AND r.company_id=q.company_id
+        WHERE q.company_id=$1 AND q.job_id=$2 AND ($3::uuid IS NULL OR q.batch_id=$3) AND ($4::uuid IS NULL OR r.item_id=$4)
+          AND (EXISTS (SELECT 1 FROM external_job_return_line_services x WHERE x.return_line_id=q.id AND x.service_id=$5)
+               OR (NOT EXISTS (SELECT 1 FROM external_job_return_line_services x2 WHERE x2.return_line_id=q.id)
+                   AND EXISTS (SELECT 1 FROM external_job_return_services bs WHERE bs.batch_id=q.batch_id AND bs.service_id=$5)))
+        ORDER BY q.id`, [companyId, l.job_id, l.batch_id, l.fabric_item_id, svc?.id ?? l.job_service_id])).rows;
+    if (!ben.length) continue;
+    const useKg = l.pricing_unit === 'KG' && ben.every((b) => b.kg != null && b.kg > 0);
+    const w = ben.map((b) => (l.pricing_unit === 'ROLL' ? 1 : useKg ? b.kg! : b.len));
+    const W = w.reduce((n, x) => n + x, 0) || 1;
+    const total = Number(l.total);
+    let left = round2(total);
+    ben.forEach((b, i) => {
+      const share = i === ben.length - 1 ? left : round2((total * w[i]) / W);
+      left = round2(left - share);
+      (b as unknown as { share: number }).share = share;
+    });
+    for (const b of ben as Array<(typeof ben)[number] & { share: number }>) {
+      let frac = CAP_STATUSES.includes(b.status) && b.len > 0 ? Math.min(1, b.cur_len / b.len) : 0;
+      let reason: string | null = frac === 0 ? (b.status === 'INACTIVE' ? 'WRITTEN_OFF' : 'SOLD') : frac < 1 ? 'PARTIAL_SOLD' : null;
+      let rr: number | null = null;
+      if (frac > 0 && (b.unit_cost == null || !b.ccy)) { frac = 0; reason = 'NO_BASE_COST'; }
+      if (frac > 0 && b.ccy !== invoiceCcy) {
+        const ri = await rate(invoiceCcy), rb = await rate(String(b.ccy));
+        if (!ri || !rb) { frac = 0; reason = 'NO_RATE'; } else rr = rb / ri;
+      }
+      const capInv = round2(b.share * frac), expInv = round2(b.share - capInv);
+      const capRoll = capInv * (rr ?? 1);
+      const delta = frac > 0 && b.cur_len > 0 ? capRoll / b.cur_len : 0;
+      out.push({ lineId: l.id, rollId: b.roll_id, share: b.share, capInv, expInv, reason, rollCcy: b.ccy, rate: rr, remaining: b.cur_len, before: b.unit_cost, after: frac > 0 && b.unit_cost != null ? Math.round((b.unit_cost + delta) * 10000) / 10000 : b.unit_cost, delta });
+    }
+  }
+  return out;
+}
+async function applyCostLoads(db: PoolClient, companyId: string, invoiceId: string, ccy: string, plans: LoadPlan[]) {
+  for (const p of plans) {
+    // أكثر من خدمة على التوب نفسه بفاتورة واحدة: تتراكم فوق التكلفة الحالية (لا تُستبدل)
+    let before = p.before, after = p.after;
+    if (p.capInv > 0 && p.delta > 0) {
+      const cur = (await db.query<{ c: string | null }>('SELECT unit_cost::text AS c FROM fabric_rolls WHERE id=$1 AND company_id=$2 FOR UPDATE', [p.rollId, companyId])).rows[0];
+      before = cur?.c == null ? null : Number(cur.c);
+      after = before == null ? null : Math.round((before + p.delta) * 10000) / 10000;
+      if (after != null) await db.query('UPDATE fabric_rolls SET unit_cost=$3, updated_at=now() WHERE id=$1 AND company_id=$2', [p.rollId, companyId, after]);
+    }
+    await db.query(
+      `INSERT INTO external_service_cost_loads (company_id,invoice_id,billing_line_id,roll_id,share_amount,invoice_currency,capitalized_amount,expensed_amount,expense_reason,roll_currency,rate_used,remaining_len_m,unit_cost_before,unit_cost_after,delta_per_m)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`, [companyId, invoiceId, p.lineId, p.rollId, p.share, ccy, p.capInv, p.expInv, p.reason, p.rollCcy, p.rate, p.remaining, before, after, p.delta]);
+  }
+}
+
+/** الأرصدة الافتتاحية للمورد (قيود OPENING على ذمته) لمراجعتها قبل مديونية جديدة من استلام مرحّل. */
+export async function supplierOpeningBalance(db: Db, companyId: string, supplierId: string) {
+  return (await db.query(
+    `SELECT jl.currency_code AS currency, round(sum(jl.credit - jl.debit),2)::float AS balance FROM journal_lines jl JOIN journal_entries je ON je.id=jl.entry_id
+      WHERE je.company_id=$1 AND je.source_type='OPENING' AND je.status='POSTED' AND jl.party_type='SUPPLIER' AND jl.party_id=$2 GROUP BY 1 HAVING sum(jl.credit - jl.debit) <> 0 ORDER BY 1`, [companyId, supplierId])).rows;
+}
+
 /**
  * إنشاء فاتورة/فواتير خدمات للمورد: بنود مسعّرة من دفعة أو عدة دفعات أو عدة إرساليات، وجزء من الخدمات (الباقي مؤجل). فاتورة لكل عملة.
- * القيد عبر قيود GL الحالية (مصروف أجرة مصنعية / ذمة المورد). لا يُفوتر بندٌ مرتين، ولا تتكرر فاتورة المورد بالعملة نفسها.
+ * القيد: مدين مخزون (المحمَّل على أتواب موجودة) + مدين مصروف أجرة (الباقي) / دائن ذمة المورد — بعملة الفاتورة دون جمع عملات مختلفة.
+ * ويُحمَّل الجزء المخزني على التكلفة الرسمية للأتواب المستفيدة (مرة واحدة لكل بند×توب). لا يُفوتر بندٌ مرتين.
  */
 export async function createServiceInvoices(db: PoolClient, companyId: string, userId: string, raw: unknown) {
   const input = invoiceInput.parse(raw);
   await assertSupplier(db, companyId, input.supplierId);
   const lines = (await db.query(
-    `SELECT b.*, j.legacy_billing_status, j.job_no FROM external_service_billing_lines b JOIN external_jobs j ON j.id=b.job_id WHERE b.company_id=$1 AND b.id = ANY($2::uuid[]) ORDER BY b.id FOR UPDATE OF b`, [companyId, input.lineIds])).rows;
+    `SELECT b.*, j.legacy_billing_status, j.job_no, j.job_kind FROM external_service_billing_lines b JOIN external_jobs j ON j.id=b.job_id WHERE b.company_id=$1 AND b.id = ANY($2::uuid[]) ORDER BY b.id FOR UPDATE OF b`, [companyId, input.lineIds])).rows;
   if (lines.length !== new Set(input.lineIds).size) fail('بند غير موجود');
   for (const l of lines) {
     if (l.supplier_id !== input.supplierId) fail('كل البنود يجب أن تتبع المورد نفسه');
@@ -393,9 +463,13 @@ export async function createServiceInvoices(db: PoolClient, companyId: string, u
     if (l.status !== 'PRICED') fail('سعّر البنود أولاً قبل الفوترة', 'INVALID_STATE');
     if (l.legacy_billing_status === 'UNKNOWN' && !input.acknowledgeUnknownBilling) fail(`حالة الفوترة السابقة غير معروفة للاستلام المرحّل ${l.job_no}؛ أكّد بعد المراجعة أو استبعد البند`, 'INVALID_STATE');
   }
+  if (lines.some((l) => l.job_kind === 'LEGACY_RECEIPT') && !input.acknowledgeOpeningBalance) {
+    const ob = await supplierOpeningBalance(db, companyId, input.supplierId);
+    if (ob.length) fail(`للمورد رصيد افتتاحي (${ob.map((x) => `${x.balance} ${x.currency}`).join('، ')}) — راجع أنه لا يتضمن مستحقات هذا الاستلام المرحّل ثم أكّد`, 'INVALID_STATE');
+  }
   const byCur = new Map<string, typeof lines>();
   for (const l of lines) (byCur.get(l.currency_code) ?? byCur.set(l.currency_code, []).get(l.currency_code)!).push(l);
-  const out: Array<{ id: string; invoiceNo: string; currency: string; total: number; lines: number }> = [];
+  const out: Array<{ id: string; invoiceNo: string; currency: string; total: number; lines: number; capitalized: number; expensed: number }> = [];
   for (const [cur, ls] of byCur) {
     const total = round2(ls.reduce((n, l) => n + Number(l.total), 0));
     const invoiceNo = await generateSequentialDocumentNo(db, companyId, 'EXTERNAL_SERVICE_INVOICE');
@@ -408,24 +482,87 @@ export async function createServiceInvoices(db: PoolClient, companyId: string, u
       if ((e as { code?: string }).code === '23505') fail('فاتورة المورد بهذا الرقم والعملة مسجّلة مسبقاً؛ لا تُكرَّر المديونية', 'DUPLICATE');
       throw e;
     }
-    await postExternalServiceInvoiceToGl(db, { companyId, invoiceId: inv.id, invoiceNo, supplierInvoiceNo: input.supplierInvoiceNo, entryDate: input.supplierInvoiceDate, supplierId: input.supplierId, amount: total, currencyCode: cur, userId });
+    const plans = await planCostLoads(db, companyId, cur, ls as unknown as BillingRow[]);
+    const capitalized = round2(plans.reduce((n, p) => n + p.capInv, 0));
+    await postExternalServiceInvoiceToGl(db, { companyId, invoiceId: inv.id, invoiceNo, supplierInvoiceNo: input.supplierInvoiceNo, entryDate: input.supplierInvoiceDate, supplierId: input.supplierId, amount: total, currencyCode: cur, userId, inventoryAmount: capitalized });
+    await applyCostLoads(db, companyId, inv.id, cur, plans);
     await db.query(`UPDATE external_service_billing_lines SET status='INVOICED', invoice_id=$2 WHERE company_id=$1 AND id = ANY($3::uuid[])`, [companyId, inv.id, ls.map((l) => l.id)]);
-    out.push({ id: inv.id, invoiceNo, currency: cur, total, lines: ls.length });
+    out.push({ id: inv.id, invoiceNo, currency: cur, total, lines: ls.length, capitalized, expensed: round2(total - capitalized) });
   }
   return out;
 }
-/** إلغاء فاتورة خدمات: عكس القيد وإعادة بنودها «مسعّرة» لإعادة الفوترة. */
+
+const directInput = z.object({
+  supplierId: uuid, supplierInvoiceNo: z.string().trim().min(1).max(100), supplierInvoiceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), currencyCode: z.string().trim().min(2).max(8),
+  unlinkedReason: z.string().trim().min(3).max(500), attachments: z.array(attachmentS).max(10).default([]), notes: z.string().trim().max(1000).optional(),
+  lines: z.array(z.object({ serviceId: uuid, description: z.string().trim().max(300).optional(), quantity: z.coerce.number().positive().max(1e9), pricingUnit: z.enum(PRICING_UNITS), unitPrice: z.coerce.number().min(0).max(1e9) }).strict()).min(1).max(100),
+}).strict();
+/** فاتورة خدمات مصنعية مباشرة من المحاسب بلا إرسالية أو استلام مخزني (مع سبب عدم الربط). لا حركة مخزون ولا صنف وهمي ولا تحميل على أتواب. */
+export async function createDirectServiceInvoice(db: PoolClient, companyId: string, userId: string, raw: unknown) {
+  const i = directInput.parse(raw);
+  const sup = await assertSupplier(db, companyId, i.supplierId);
+  if (!sup.is_active) fail('المورد غير نشط');
+  const cur = i.currencyCode.toUpperCase();
+  if (!(await db.query('SELECT 1 FROM currencies WHERE code=$1', [cur])).rows.length) fail('العملة غير موجودة');
+  const linked = await listSupplierServices(db, companyId, i.supplierId, true);
+  for (const l of i.lines) if (!linked.some((x) => x.service_id === l.serviceId)) fail('الخدمة غير مرتبطة بالمورد أو موقوفة');
+  const total = round2(i.lines.reduce((n, l) => n + round2(l.quantity * l.unitPrice), 0));
+  if (!(total > 0)) fail('إجمالي الفاتورة يجب أن يكون أكبر من صفر');
+  const invoiceNo = await generateSequentialDocumentNo(db, companyId, 'EXTERNAL_SERVICE_INVOICE');
+  let inv: { id: string };
+  try {
+    inv = (await db.query(
+      `INSERT INTO external_service_invoices (company_id,invoice_no,supplier_id,supplier_invoice_no,supplier_invoice_date,currency_code,total,attachments,notes,created_by,source,unlinked_reason)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'DIRECT',$11) RETURNING id`, [companyId, invoiceNo, i.supplierId, i.supplierInvoiceNo, i.supplierInvoiceDate, cur, total, JSON.stringify(i.attachments), i.notes || null, userId, i.unlinkedReason])).rows[0];
+  } catch (e) {
+    if ((e as { code?: string }).code === '23505') fail('فاتورة المورد بهذا الرقم والعملة مسجّلة مسبقاً؛ لا تُكرَّر المديونية', 'DUPLICATE');
+    throw e;
+  }
+  for (const l of i.lines) await db.query(
+    `INSERT INTO external_service_direct_lines (company_id,invoice_id,service_id,description,quantity,pricing_unit,unit_price,total) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+    [companyId, inv.id, l.serviceId, l.description || null, l.quantity, l.pricingUnit, l.unitPrice, round2(l.quantity * l.unitPrice)]);
+  await postExternalServiceInvoiceToGl(db, { companyId, invoiceId: inv.id, invoiceNo, supplierInvoiceNo: i.supplierInvoiceNo, entryDate: i.supplierInvoiceDate, supplierId: i.supplierId, amount: total, currencyCode: cur, userId, inventoryAmount: 0 });
+  return { id: inv.id as string, invoiceNo, currency: cur, total };
+}
+
+/**
+ * إلغاء فاتورة خدمات: يُعكس القيد وتعود بنودها «مسعّرة»، ويُعكس تحميل التكلفة على الأتواب.
+ * يُرفض إن استُهلك جزء من البضاعة المحمَّل عليها بعد التحميل (بيع/نقل): لا تعديل تلقائي لتكاليف مستهلكة؛ يلزم تسوية يدوية.
+ */
 export async function voidServiceInvoice(db: PoolClient, companyId: string, userId: string, invoiceId: string) {
   const inv = (await db.query('SELECT * FROM external_service_invoices WHERE id=$1 AND company_id=$2 FOR UPDATE', [invoiceId, companyId])).rows[0];
   if (!inv) fail('الفاتورة غير موجودة', 'NOT_FOUND');
   if (inv.status === 'VOIDED') fail('الفاتورة ملغاة مسبقاً', 'INVALID_STATE');
+  const loads = (await db.query(
+    `SELECT l.id, l.roll_id, l.delta_per_m::float AS delta, l.remaining_len_m::float AS rem, l.capitalized_amount::float AS cap, r.status, r.length_m::float AS cur_len
+       FROM external_service_cost_loads l JOIN fabric_rolls r ON r.id=l.roll_id WHERE l.company_id=$1 AND l.invoice_id=$2 AND l.reversed_at IS NULL FOR UPDATE OF r`, [companyId, invoiceId])).rows;
+  for (const l of loads) if (l.cap > 0 && (!CAP_STATUSES.includes(l.status) || Math.abs(l.cur_len - l.rem) > 0.0005)) fail('بيع أو تغيّر جزء من البضاعة المحمَّل عليها بعد تحميل التكلفة؛ لا يمكن إلغاء الفاتورة تلقائياً (استخدم تسوية يدوية)', 'INVALID_STATE');
   await reverseExternalServiceInvoiceGl(db, { companyId, invoiceId, invoiceNo: inv.invoice_no, userId });
+  for (const l of loads) {
+    if (l.cap > 0 && l.delta > 0) await db.query('UPDATE fabric_rolls SET unit_cost=GREATEST(0, unit_cost-$3), updated_at=now() WHERE id=$1 AND company_id=$2', [l.roll_id, companyId, l.delta]);
+    await db.query('UPDATE external_service_cost_loads SET reversed_at=now() WHERE id=$1', [l.id]);
+  }
   await db.query(`UPDATE external_service_invoices SET status='VOIDED', voided_by=$3, voided_at=now() WHERE id=$1 AND company_id=$2`, [invoiceId, companyId, userId]);
   await db.query(`UPDATE external_service_billing_lines SET status='PRICED', invoice_id=NULL WHERE company_id=$1 AND invoice_id=$2`, [companyId, invoiceId]);
 }
+
+// ───────────── الموردون الحاليون: تنبيه وربط جماعي (بلا ربط تلقائي بالتخمين) ─────────────
+export async function listSuppliersWithoutServices(db: Db, companyId: string) {
+  return (await db.query(
+    `SELECT s.id, s.name, s.code, (SELECT count(*)::int FROM external_jobs j WHERE j.supplier_id=s.id AND j.company_id=s.company_id AND j.lifecycle_closed_at IS NULL AND j.document_status='CONFIRMED') AS open_jobs
+       FROM suppliers s WHERE s.company_id=$1 AND s.is_active AND s.is_processing_party
+        AND NOT EXISTS (SELECT 1 FROM supplier_external_services l WHERE l.supplier_id=s.id AND l.is_active) ORDER BY s.name`, [companyId])).rows;
+}
+/** ربط خدمات محددة صراحةً بعدة موردين دفعة واحدة (قوائم يختارها المحاسب/المدير؛ لا تخمين). */
+export async function bulkLinkSupplierServices(db: Db, companyId: string, userId: string, supplierIds: string[], serviceIds: string[]) {
+  if (!supplierIds.length || !serviceIds.length) fail('اختر موردين وخدمات');
+  for (const sid of new Set(supplierIds)) await setSupplierServices(db, companyId, userId, sid, [...new Set(serviceIds)].map((serviceId) => ({ serviceId, isActive: true })));
+  return { suppliers: new Set(supplierIds).size, services: new Set(serviceIds).size };
+}
+
 export async function listServiceInvoices(db: Db, companyId: string, supplierId?: string | null) {
   return (await db.query(
-    `SELECT i.id, i.invoice_no, i.supplier_id, s.name AS supplier_name, i.supplier_invoice_no, i.supplier_invoice_date::text AS supplier_invoice_date, i.currency_code, i.total::float AS total, i.status, i.attachments, i.notes, i.created_at::text AS created_at,
+    `SELECT i.id, i.invoice_no, i.source, i.unlinked_reason, i.supplier_id, s.name AS supplier_name, i.supplier_invoice_no, i.supplier_invoice_date::text AS supplier_invoice_date, i.currency_code, i.total::float AS total, i.status, i.attachments, i.notes, i.created_at::text AS created_at,
             (SELECT count(*)::int FROM external_service_billing_lines b WHERE b.invoice_id=i.id) AS lines
        FROM external_service_invoices i JOIN suppliers s ON s.id=i.supplier_id WHERE i.company_id=$1 AND ($2::uuid IS NULL OR i.supplier_id=$2) ORDER BY i.created_at DESC LIMIT 300`, [companyId, supplierId ?? null])).rows;
 }

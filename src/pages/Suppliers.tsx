@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { listUnlinkedSuppliers } from '../lib/api/externalMfgApi';
 import React, { useCallback, useEffect, useState } from 'react';
 /** يبقى آخر نص بحث حياً عبر الملاحة (عند الرجوع من كشف حساب مورد) بدون إعادة كتابته. */
 let lastSuppliersSearchTerm = '';
@@ -24,6 +25,8 @@ export const Suppliers = () => {
   const { t } = useTranslation('suppliers');
   const [suppliers, setSuppliers] = useState<ApiSupplier[]>([]);
   const [total, setTotal] = useState(0);
+  const [unlinked, setUnlinked] = useState<Set<string>>(new Set());
+  useEffect(() => { void listUnlinkedSuppliers().then((r) => setUnlinked(new Set(r.map((x) => x.id)))).catch(() => undefined); }, []);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState(new URLSearchParams(window.location.search).get('search') ?? lastSuppliersSearchTerm);
@@ -173,6 +176,7 @@ export const Suppliers = () => {
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-1">
                       {s.is_processing_party && <Link to={`/suppliers/${s.id}/external`} className="rounded-lg bg-indigo-50 px-2 py-1 text-xs font-bold text-indigo-700 hover:bg-indigo-100">المصنعية</Link>}
+                      {s.is_processing_party && unlinked.has(s.id) && <span className="rounded-lg bg-amber-100 px-2 py-1 text-[10px] font-bold text-amber-800" title="لم تُربط به خدمات مصنعية بعد">بلا خدمات</span>}
                       <button onClick={() => openEdit(s)} title={t('table.editActionTitle')} className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition">
                         <Pencil className="w-4 h-4" />
                       </button>

@@ -25,6 +25,7 @@ export const SupplierExternalFile = () => {
     <Link to="/suppliers" className="inline-flex items-center gap-1 text-sm font-bold text-indigo-700"><ArrowRight className="h-4 w-4" /> الموردون</Link>
     <h1 className="text-2xl font-black text-slate-900">{file.supplier.name} <span className="text-base font-bold text-slate-500">— المصنعية الخارجية</span></h1>
     <div className="flex flex-wrap gap-1 border-b">{tabs.map(([k, l]) => <button key={k} type="button" onClick={() => setTab(k)} className={`rounded-t-lg px-4 py-2 text-sm font-black ${tab === k ? 'bg-indigo-600 text-white' : 'hover:bg-slate-100'}`}>{l}</button>)}</div>
+    {file.supplier.is_processing_party && !file.services.some((s) => s.linked_active) && <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm font-bold text-amber-900">تنبيه: لم تُربط بهذا المورد أي خدمة مصنعية. تبقى إرسالياته القديمة قابلة للاستكمال، ولكن لا تخضع الإرساليات الجديدة للخدمات المعتمدة حتى تحدّد له خدماته من «التصنيفات وخدمات المصنعية».</div>}
     {err && <div role="alert" className="rounded-lg bg-rose-50 p-2 text-sm font-bold text-rose-700">{err}</div>}
     {ok && <div role="status" className="rounded-lg bg-emerald-50 p-2 text-sm font-bold text-emerald-700">{ok}</div>}
 

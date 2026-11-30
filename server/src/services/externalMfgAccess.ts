@@ -1,0 +1,13 @@
+import { permissionCode, type ActionKey } from './permissionCatalog.js';
+
+type U = { role?: string; customPerms?: boolean; matrix?: string[] } | undefined;
+const roleFin = (u: U) => u?.role === 'admin' || u?.role === 'accountant';
+/** وضع «مخصّص»: تُقرأ الصلاحية من مصفوفة المستخدم (يفرضها الحارس المركزي أيضاً)؛ وضع الدور: المحاسب والمدير فقط. */
+const can = (u: U, module: string, action: ActionKey) => (u?.customPerms ? !!u.matrix?.includes(permissionCode(module, action)) : roleFin(u));
+
+/** إدارة دليل الخدمات والتصنيفات وربط خدمات الموردين: صلاحية مستقلة عن استخدام الخدمات (اختيارها وتسجيل المنفَّذ). */
+export const canManageCatalog = (u: U) => can(u, 'external.service_catalog', 'edit');
+/** الاطلاع على التكاليف والمبالغ والفوترة. */
+export const canSeeFinancial = (u: U) => can(u, 'external.billing', 'view');
+/** أسعار خدمات المورد: صلاحية مالية مستقلة. */
+export const canPrices = (u: U, action: 'view' | 'create') => can(u, 'external.prices', action);

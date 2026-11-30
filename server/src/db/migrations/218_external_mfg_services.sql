@@ -179,3 +179,57 @@ CREATE TABLE IF NOT EXISTS external_mfg_settings (
   updated_by uuid REFERENCES users(id) ON DELETE SET NULL,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- 11) نطاق المادة للخدمات والتصنيفات (قابلية التوسع للغزل والخيوط دون منظومة موازية): FABRIC افتراضي للبيانات الحالية.
+ALTER TABLE external_job_preparation_types ADD COLUMN IF NOT EXISTS domain text NOT NULL DEFAULT 'FABRIC';
+ALTER TABLE external_job_preparation_types DROP CONSTRAINT IF EXISTS external_job_prep_types_domain_chk;
+ALTER TABLE external_job_preparation_types ADD CONSTRAINT external_job_prep_types_domain_chk CHECK (domain IN ('FABRIC','YARN','BOTH'));
+ALTER TABLE supplier_categories ADD COLUMN IF NOT EXISTS domain text NOT NULL DEFAULT 'FABRIC';
+ALTER TABLE supplier_categories DROP CONSTRAINT IF EXISTS supplier_categories_domain_chk;
+ALTER TABLE supplier_categories ADD CONSTRAINT supplier_categories_domain_chk CHECK (domain IN ('FABRIC','YARN','BOTH'));
+INSERT INTO supplier_categories (company_id, name, sort_order, domain)
+SELECT c.id, v.name, v.ord, 'YARN' FROM companies c CROSS JOIN (VALUES ('مغزل',20),('مصبغة خيوط',21),('مصنع فتل',22)) AS v(name, ord) ON CONFLICT DO NOTHING;
+INSERT INTO external_job_preparation_types (company_id, name, sort_order, domain)
+SELECT c.id, v.name, v.ord, 'YARN' FROM companies c CROSS JOIN (VALUES ('الغزل',30),('الفتل',31),('صباغة الخيوط',32)) AS v(name, ord)
+WHERE NOT EXISTS (SELECT 1 FROM external_job_preparation_types p WHERE p.company_id = c.id AND lower(p.name) = lower(v.name));
+
+-- 12) فاتورة خدمات مصنعية مستقلة من المحاسب (بلا إرسالية أو استلام): لا حركة مخزنية ولا صنف وهمي.
+ALTER TABLE external_service_invoices ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'BILLING';
+ALTER TABLE external_service_invoices DROP CONSTRAINT IF EXISTS external_service_invoices_source_chk;
+ALTER TABLE external_service_invoices ADD CONSTRAINT external_service_invoices_source_chk CHECK (source IN ('BILLING','DIRECT'));
+ALTER TABLE external_service_invoices ADD COLUMN IF NOT EXISTS unlinked_reason text;
+CREATE TABLE IF NOT EXISTS external_service_direct_lines (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  invoice_id uuid NOT NULL REFERENCES external_service_invoices(id),
+  service_id uuid NOT NULL REFERENCES external_job_preparation_types(id),
+  description text,
+  quantity numeric(14,3) NOT NULL CHECK (quantity > 0),
+  pricing_unit text NOT NULL CHECK (pricing_unit IN ('METER','KG','ROLL','FIXED')),
+  unit_price numeric(14,4) NOT NULL CHECK (unit_price >= 0),
+  total numeric(18,2) NOT NULL
+);
+
+-- 13) تحميل تكلفة الخدمات المفوترة على الأتواب المستفيدة (التكلفة الرسمية). سجل لا يتكرر: بند فوترة × توب مرة واحدة ما لم يُعكس.
+CREATE TABLE IF NOT EXISTS external_service_cost_loads (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  invoice_id uuid NOT NULL REFERENCES external_service_invoices(id),
+  billing_line_id uuid NOT NULL REFERENCES external_service_billing_lines(id),
+  roll_id uuid NOT NULL REFERENCES fabric_rolls(id),
+  share_amount numeric(18,4) NOT NULL,
+  invoice_currency text NOT NULL,
+  capitalized_amount numeric(18,4) NOT NULL DEFAULT 0,
+  expensed_amount numeric(18,4) NOT NULL DEFAULT 0,
+  expense_reason text CHECK (expense_reason IS NULL OR expense_reason IN ('SOLD','NO_BASE_COST','NO_RATE','WRITTEN_OFF','NO_BENEFICIARY','PARTIAL_SOLD')),
+  roll_currency text,
+  rate_used numeric(18,8),
+  remaining_len_m numeric(14,3),
+  unit_cost_before numeric(14,4),
+  unit_cost_after numeric(14,4),
+  delta_per_m numeric(18,6) NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  reversed_at timestamptz
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_ext_cost_load ON external_service_cost_loads(billing_line_id, roll_id) WHERE reversed_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_ext_cost_load_invoice ON external_service_cost_loads(invoice_id);

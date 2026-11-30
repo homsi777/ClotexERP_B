@@ -1223,7 +1223,7 @@ export async function postExternalJobFeeToGl(
 /** فاتورة خدمات مصنعية للمورد (قد تجمع عدة دفعات استلام أو إرساليات): مصروف أجرة / ذمة المورد بعملة الفاتورة. idempotent بمعرّف الفاتورة. */
 export async function postExternalServiceInvoiceToGl(
   client: PoolClient,
-  input: { companyId: string; invoiceId: string; invoiceNo: string; supplierInvoiceNo: string; entryDate: string; supplierId: string; amount: number; currencyCode: string; userId: string | null },
+  input: { companyId: string; invoiceId: string; invoiceNo: string; supplierInvoiceNo: string; entryDate: string; supplierId: string; amount: number; currencyCode: string; userId: string | null; /** الجزء المحمَّل على مخزون أتواب موجودة (يُرحَّل لحساب المخزون)؛ الباقي لمصروف الأجرة. */ inventoryAmount?: number },
 ): Promise<void> {
   await ensureCompanyExternalJobCoa(client, input.companyId);
   const dup = await client.query(`SELECT id FROM journal_entries WHERE company_id=$1 AND source_type='EXTERNAL_JOB_FEE' AND source_id=$2`, [input.companyId, input.invoiceId]);
@@ -1233,6 +1233,9 @@ export async function postExternalServiceInvoiceToGl(
   const feeExpenseId = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.EXTERNAL_JOB_FEE_EXPENSE);
   const apId = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.AP);
   const ccy = input.currencyCode;
+  const inv = Math.min(amount, Math.max(0, round2(input.inventoryAmount ?? 0)));
+  const exp = round2(amount - inv);
+  const invId = inv > 0 ? await getGlAccountIdByKey(client, input.companyId, GL_KEYS.INVENTORY) : null;
   await insertBalancedJournal(client, {
     companyId: input.companyId,
     entryDate: input.entryDate.slice(0, 10),
@@ -1241,7 +1244,8 @@ export async function postExternalServiceInvoiceToGl(
     sourceId: input.invoiceId,
     userId: input.userId,
     lines: [
-      { glAccountId: feeExpenseId, debit: amount, credit: 0, currencyCode: ccy, description: `أجرة خدمات مصنعية — ${input.invoiceNo}` },
+      ...(inv > 0 ? [{ glAccountId: invId!, debit: inv, credit: 0, currencyCode: ccy, description: `تكلفة خدمات مصنعية محمّلة على مخزون — ${input.invoiceNo}` }] : []),
+      ...(exp > 0 ? [{ glAccountId: feeExpenseId, debit: exp, credit: 0, currencyCode: ccy, description: `أجرة خدمات مصنعية (غير محمّلة على مخزون) — ${input.invoiceNo}` }] : []),
       { glAccountId: apId, debit: 0, credit: amount, currencyCode: ccy, description: `ذمة مورد — فاتورة خدمات مصنعية ${input.invoiceNo}`, partyType: 'SUPPLIER', partyId: input.supplierId },
     ],
   });

@@ -26,7 +26,7 @@ export const LegacyExternalReceipt = () => {
     void listWarehouses({ status: 'active' }).then(setWhs).catch(() => setWhs([]));
     void listFabricItems({ pageSize: 300 } as never).then((r) => setItems(r.data)).catch(() => setItems([]));
   }, []);
-  useEffect(() => { setSvcSel([]); setSvcs([]); if (supplierId) void listSupplierServicesApi(supplierId, true).then(setSvcs).catch(() => setSvcs([])); }, [supplierId]);
+  useEffect(() => { setSvcSel([]); setSvcs([]); if (supplierId) void listSupplierServicesApi(supplierId, true).then((r) => setSvcs(r.filter((x) => x.domain !== 'YARN'))).catch(() => setSvcs([])); }, [supplierId]);
   const patch = (i: number, p: Partial<Row>) => setRows((a) => a.map((r, j) => (j === i ? { ...r, ...p } : r)));
   const valid = supplierId && svcSel.length && f.receiptNo.trim() && f.wh && rows.every((r) => r.itemId && Number(r.lengthM) > 0 && (!r.defective || r.responsible.trim()));
   const save = async () => {

@@ -656,12 +656,15 @@ const prepTypeCreateSchema = z.object({
   code: z.string().trim().max(50).optional().nullable(),
   description: z.string().trim().max(500).optional().nullable(),
   sortOrder: z.coerce.number().int().min(0).max(9999).optional(),
+  /** نطاق الخدمة: أقمشة/خيوط/كلاهما (توسعة للغزل والخيوط بنفس المنظومة). */
+  domain: z.enum(['FABRIC', 'YARN', 'BOTH']).optional(),
 });
 
 const prepTypeUpdateSchema = z.object({
   name: z.string().min(1).optional(),
   defaultWastePct: z.coerce.number().min(0).max(100).optional().nullable(),
   isActive: z.boolean().optional(),
+  domain: z.enum(['FABRIC', 'YARN', 'BOTH']).optional(),
   code: z.string().trim().max(50).optional().nullable(),
   description: z.string().trim().max(500).optional().nullable(),
   sortOrder: z.coerce.number().int().min(0).max(9999).optional(),
@@ -674,7 +677,7 @@ export async function listPreparationTypes(
 ): Promise<Record<string, unknown>[]> {
   const where = includeInactive ? 'company_id=$1' : 'company_id=$1 AND is_active=true';
   const rows = await db.query(
-    `SELECT id, name, default_waste_pct, is_active, code, description, sort_order, created_at, updated_at
+    `SELECT id, name, default_waste_pct, is_active, code, description, sort_order, domain, created_at, updated_at
      FROM external_job_preparation_types WHERE ${where} ORDER BY sort_order ASC, name ASC`,
     [companyId],
   );
@@ -696,10 +699,10 @@ export async function createPreparationType(
     throw Object.assign(new Error('يوجد نوع تجهيز بنفس الاسم مسبقاً'), { code: 'DUPLICATE' });
   }
   const row = await db.query(
-    `INSERT INTO external_job_preparation_types (company_id, name, default_waste_pct, code, description, sort_order)
-     VALUES ($1,$2,$3,$4,$5,$6)
-     RETURNING id, name, default_waste_pct, is_active, code, description, sort_order, created_at, updated_at`,
-    [companyId, name, input.defaultWastePct ?? null, input.code || null, input.description || null, input.sortOrder ?? 100],
+    `INSERT INTO external_job_preparation_types (company_id, name, default_waste_pct, code, description, sort_order, domain)
+     VALUES ($1,$2,$3,$4,$5,$6,$7)
+     RETURNING id, name, default_waste_pct, is_active, code, description, sort_order, domain, created_at, updated_at`,
+    [companyId, name, input.defaultWastePct ?? null, input.code || null, input.description || null, input.sortOrder ?? 100, input.domain ?? 'FABRIC'],
   );
   return row.rows[0];
 }
@@ -733,10 +736,10 @@ export async function updatePreparationType(
 
   const row = await db.query(
     `UPDATE external_job_preparation_types
-     SET name=$3, default_waste_pct=$4, is_active=$5, code=CASE WHEN $6::boolean THEN $7 ELSE code END, description=CASE WHEN $8::boolean THEN $9 ELSE description END, sort_order=COALESCE($10, sort_order), updated_at=now()
+     SET name=$3, default_waste_pct=$4, is_active=$5, code=CASE WHEN $6::boolean THEN $7 ELSE code END, description=CASE WHEN $8::boolean THEN $9 ELSE description END, sort_order=COALESCE($10, sort_order), domain=COALESCE($11, domain), updated_at=now()
      WHERE id=$1 AND company_id=$2
-     RETURNING id, name, default_waste_pct, is_active, code, description, sort_order, created_at, updated_at`,
-    [id, companyId, nextName, nextWaste, nextActive, input.code !== undefined, input.code || null, input.description !== undefined, input.description || null, input.sortOrder ?? null],
+     RETURNING id, name, default_waste_pct, is_active, code, description, sort_order, domain, created_at, updated_at`,
+    [id, companyId, nextName, nextWaste, nextActive, input.code !== undefined, input.code || null, input.description !== undefined, input.description || null, input.sortOrder ?? null, input.domain ?? null],
   );
   return row.rows[0];
 }
