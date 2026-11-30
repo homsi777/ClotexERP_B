@@ -30,6 +30,24 @@ export interface PayrollEmployeeDto {
   shift_type_id: string | null;
   created_at: string;
   updated_at: string;
+  /** الهوية والتأمين والجنسية والعمر المحسوب تلقائياً. */
+  national_id?: string | null;
+  insurance_no?: string | null;
+  nationality?: string | null;
+  age?: number | null;
+  /** طريقة القبض: نقداً / تحويل بنكي / تقسيم، والبنك من الحسابات البنكية المعرّفة بالخزينة. */
+  pay_mode?: 'CASH' | 'BANK' | 'SPLIT';
+  bank_cashbox_id?: string | null;
+  bank_name?: string | null;
+  bank_account_no?: string | null;
+  split_bank_amount?: string | null;
+  /** بنية الأجر: base_salary = الأجر الشامل. */
+  wage_mode?: 'COMPREHENSIVE' | 'COMPONENTS';
+  basic_wage?: string | null;
+  transport_allowance?: string | null;
+  other_allowances?: string | null;
+  regularity_incentive?: string | null;
+  quality_incentive?: string | null;
   total_salary_paid?: string;
   total_advances?: string;
   payment_count?: number;
@@ -43,6 +61,9 @@ export interface EmployeeWageHistoryDto {
   notes: string | null;
   created_at: string;
   created_by: string | null;
+  change_type?: 'INITIAL' | 'ANNUAL_INCREASE' | 'ADJUSTMENT' | 'IMPORT' | 'OTHER';
+  previous_wage?: string | null;
+  applied_at?: string | null;
 }
 
 export interface PayrollRunDto {
@@ -97,6 +118,19 @@ export interface PayrollEmployeeUpsertPayload {
   status?: 'ACTIVE' | 'TERMINATED' | 'SUSPENDED';
   wageChangeNotes?: string | null;
   shiftTypeId?: string | null;
+  nationalId?: string | null;
+  insuranceNo?: string | null;
+  nationality?: string | null;
+  payMode?: 'CASH' | 'BANK' | 'SPLIT';
+  bankCashboxId?: string | null;
+  bankAccountNo?: string | null;
+  splitBankAmount?: number | null;
+  wageMode?: 'COMPREHENSIVE' | 'COMPONENTS';
+  basicWage?: number | null;
+  transportAllowance?: number | null;
+  otherAllowances?: number | null;
+  regularityIncentive?: number | null;
+  qualityIncentive?: number | null;
 }
 
 export async function createPayrollEmployee(payload: PayrollEmployeeUpsertPayload) {
@@ -326,7 +360,7 @@ export async function listPayrollSalaryLog(params: {
 
 export async function markPayrollRunPaid(
   runId: string,
-  payload: { cashboxId: string; paymentDate?: string | null; exchangeRateToUsd?: number },
+  payload: { cashboxId?: string | null; bankCashboxId?: string | null; paymentDate?: string | null; exchangeRateToUsd?: number },
 ) {
   return apiFetch<{
     ok: boolean;
@@ -335,7 +369,8 @@ export async function markPayrollRunPaid(
   }>(`/api/payroll/runs/${encodeURIComponent(runId)}/mark-paid`, {
     method: 'PATCH',
     body: JSON.stringify({
-      cashboxId: payload.cashboxId,
+      cashboxId: payload.cashboxId ?? undefined,
+      bankCashboxId: payload.bankCashboxId ?? undefined,
       paymentDate: payload.paymentDate ?? undefined,
       exchangeRateToUsd: payload.exchangeRateToUsd,
     }),
@@ -459,4 +494,84 @@ export async function importAdvancesExcel(payload: {
     method: 'POST',
     body: JSON.stringify(payload),
   });
+}
+
+// ───── تطوير الموارد البشرية: تغيير الأجر المؤرخ، المراجعة، كشف الصرف، الأقساط، تسوية الإجازات ─────
+export async function recordWageChange(
+  employeeId: string,
+  payload: {
+    changeType: 'ANNUAL_INCREASE' | 'ADJUSTMENT';
+    effectiveFrom: string;
+    newWage?: number;
+    basicWage?: number;
+    transportAllowance?: number;
+    otherAllowances?: number;
+    regularityIncentive?: number;
+    qualityIncentive?: number;
+    reason?: string | null;
+  },
+) {
+  return apiFetch<{ ok: boolean; data: { id: string; previousWage: number; newWage: number; effectiveFrom: string; appliedNow: boolean } }>(
+    `/api/payroll/employees/${employeeId}/wage-changes`,
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+}
+
+export async function reviewPayrollRun(runId: string) {
+  return apiFetch<{ ok: boolean }>(`/api/payroll/runs/${encodeURIComponent(runId)}/review`, { method: 'POST', body: JSON.stringify({}) });
+}
+
+export async function getHrSettings() {
+  return apiFetch<{ ok: boolean; data: { requireReview: boolean } }>('/api/payroll/hr-settings');
+}
+
+export async function setHrSettings(requireReview: boolean) {
+  return apiFetch<{ ok: boolean; data: { requireReview: boolean } }>('/api/payroll/hr-settings', { method: 'PUT', body: JSON.stringify({ requireReview }) });
+}
+
+export interface DisbursementLineDto {
+  employeeCode: string;
+  fullName: string;
+  nationalId: string | null;
+  net: number;
+  cash: number;
+  bank: number;
+  bankId: string | null;
+  bankName: string | null;
+  bankAccountNo: string | null;
+  missingBankInfo: boolean;
+}
+
+export interface DisbursementDto {
+  run: { id: string; payroll_no: string; period_month: number; period_year: number; status: string; currency_code: string; department: string | null; total_net: string };
+  lines: DisbursementLineDto[];
+  totals: { net: number; cash: number; bank: number };
+  byBank: Array<{ bankId: string; bankName: string; total: number; count: number }>;
+  warnings: string[];
+}
+
+export async function getRunDisbursement(runId: string) {
+  return apiFetch<{ ok: boolean; data: DisbursementDto }>(`/api/payroll/runs/${encodeURIComponent(runId)}/disbursement`);
+}
+
+export interface DueInstallmentDto {
+  id: string;
+  installment_no: number;
+  due_month: number;
+  due_year: number;
+  amount: string;
+  advance_no: string;
+  installment_count: number;
+}
+
+export async function listDueInstallments(runId: string, lineId: string) {
+  return apiFetch<{ ok: boolean; data: DueInstallmentDto[] }>(`/api/payroll/runs/${encodeURIComponent(runId)}/lines/${encodeURIComponent(lineId)}/due-installments`);
+}
+
+export async function adjustLeaveBalance(payload: { employeeId: string; year: number; days: number; reason?: string | null }) {
+  return apiFetch<{ ok: boolean }>('/api/payroll/leave-adjustments', { method: 'POST', body: JSON.stringify(payload) });
+}
+
+export async function changeAdvanceSchedule(advanceId: string, installments: Array<{ month: number; year: number; amount: number }>, reason?: string | null) {
+  return apiFetch<{ ok: boolean }>(`/api/payroll/advances/${encodeURIComponent(advanceId)}/installments`, { method: 'PUT', body: JSON.stringify({ installments, reason }) });
 }

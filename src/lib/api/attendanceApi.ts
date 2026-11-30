@@ -112,7 +112,7 @@ export async function updateAttendanceRecord(
     otNightHours?: number;
     otHoliday1Hours?: number;
     otHoliday2Hours?: number;
-    reason: string;
+    reason?: string | null;
   },
 ) {
   return apiFetch<{ ok: boolean; data: AttendanceRecordDto }>(`/api/attendance/${id}`, {
@@ -164,7 +164,9 @@ export async function setAttendanceStatus(payload: {
   employeeId: string;
   date: string;
   statusCode: string | null;
-  reason: string;
+  reason?: string | null;
+  approvedBy?: string | null;
+  approvedOn?: string | null;
 }) {
   return apiFetch<{ ok: boolean; data: AttendanceRecordDto }>('/api/attendance/status', {
     method: 'PUT',
@@ -185,4 +187,46 @@ export async function createEmployeesFromFingerprints(employees: Array<{ fingerp
     method: 'POST',
     body: JSON.stringify({ employees }),
   });
+}
+
+// ───── ملخص موظف لفترة + تفصيل شهر + المراجعة ─────
+export interface EmployeePeriodSummaryDto {
+  employee: { id: string; code: string; name: string; department: string | null; age: number | null; nationalId: string | null; hireDate: string | null; terminationDate: string | null };
+  from: string;
+  to: string;
+  cards: {
+    daysPresent: number; totalHours: number; overtimeHours: number; overtimeAmount: number; lateMinutes: number; permissionMinutes: number;
+    leaveUsed: number; leaveRemaining: number | null; unauthorizedAbsenceDays: number; absenceWageDeduction: number; penaltyDeduction: number; halfPayDeduction: number;
+  };
+  months: Array<{ year: number; month: number; daysPresent: number; unauthorizedDays: number; absenceWage: number; penalty: number; overtimeAmount: number }>;
+  daily: Array<{ date: string; checkIn: string | null; checkOut: string | null; hours: number; late: number; permission: number; dayType: string; status: string | null; overtimeHours: number; note: string | null }>;
+}
+
+export async function getEmployeePeriodSummary(employeeId: string, from: string, to: string) {
+  const q = new URLSearchParams({ employeeId, from, to });
+  return apiFetch<{ ok: boolean; data: EmployeePeriodSummaryDto }>(`/api/attendance/employee-summary?${q}`);
+}
+
+export interface MonthDetailDto {
+  employeeId: string; employeeCode: string; fullName: string; year: number; month: number; currency: string; salaryPeriod: string; moneyComputed: boolean;
+  service: { from: string; to: string; serviceDays: number; daysInMonth: number; fullMonth: boolean; hireDate: string | null; terminationDate: string | null };
+  wage: { effectiveComprehensive: number; proratedComprehensive: number; basic: number; transport: number; other: number; regularity: number; quality: number; incentives: number };
+  attendance: { daysPresent: number; totalHours: number; lateMinutes: number; permissionMinutes: number; outsideServiceRecords: number };
+  overtime: { hours: { day: number; night: number; holiday1: number; holiday2: number }; hourlyRate: number; workdayHours: number; amountByCategory: Record<string, number>; totalAmount: number };
+  leaves: Array<{ date: string; code: string; reason: string | null; approvedBy: string | null; approvedOn: string | null }>;
+  absence: { unauthorizedDays: number; dates: string[]; rule: string; wageDeduction: number; penaltyDeduction: number; totalDeduction: number };
+  halfPay: { days: number; deduction: number };
+  leaveBalance: { annualEntitlement: number | null; usedBefore: number; usedThisMonth: number; remainingBefore: number | null; remainingAfter: number | null };
+  totals: { totalDeductions: number; additions: number; remainingComprehensive: number; netEntitlement: number };
+}
+
+export async function getMonthDetail(employeeId: string, year: number, month: number) {
+  const q = new URLSearchParams({ employeeId, year: String(year), month: String(month) });
+  return apiFetch<{ ok: boolean; data: { detail: MonthDetailDto; frozen: boolean; approvedAt: string | null; approvedBy: string | null; reviewedAt: string | null; reviewedBy: string | null } }>(
+    `/api/attendance/monthly-detail?${q}`,
+  );
+}
+
+export async function reviewMonthlyAttendance(payload: { employeeId: string; periodMonth: number; periodYear: number }) {
+  return apiFetch<{ ok: boolean }>('/api/attendance/monthly-review/review', { method: 'POST', body: JSON.stringify(payload) });
 }
