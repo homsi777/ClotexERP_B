@@ -81,6 +81,9 @@ export interface PayrollRunDto {
   notes: string | null;
   paid_cashbox_id?: string | null;
   paid_at?: string | null;
+  reviewed_at?: string | null;
+  paid_cash_amount?: string | null;
+  paid_bank_amount?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -243,19 +246,22 @@ export type PayrollLineItemKind =
   | 'PURCHASE_DEDUCTION'
   | 'SETTLEMENT_DEDUCT'
   | 'ATTENDANCE_ABSENCE_DEDUCTION'
-  | 'ATTENDANCE_HALF_PAY_DEDUCTION';
+  | 'ATTENDANCE_HALF_PAY_DEDUCTION'
+  | 'ADVANCE_INSTALLMENT'
+  | 'SERVICE_PRORATION_DEDUCTION';
 
 export interface PayrollLineItemDto {
   id?: string;
   kind: PayrollLineItemKind;
   amount: string | number;
   note: string | null;
+  installment_id?: string | null;
 }
 
 export async function savePayrollLineItems(
   runId: string,
   lineId: string,
-  items: Array<{ kind: PayrollLineItemKind; amount: number; note?: string | null }>,
+  items: Array<{ kind: PayrollLineItemKind; amount: number; note?: string | null; installmentId?: string | null }>,
 ) {
   return apiFetch<{ ok: boolean; data: { lineId: string; allowances: number; deductions: number; net: number } }>(
     `/api/payroll/runs/${runId}/lines/${lineId}/items`,

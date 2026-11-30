@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { CheckCircle2, Loader2 } from 'lucide-react';
+import { CheckCircle2, Eye, Loader2, ShieldCheck } from 'lucide-react';
 import {
   listMonthlyAttendanceSummaries,
   approveMonthlyAttendanceReview,
+  reviewMonthlyAttendance,
   type MonthlyAttendanceSummaryDto,
 } from '../../lib/api/attendanceApi';
+import { MonthDetailModal } from '../../components/hr/MonthDetailModal';
 import { usePermissions } from '../../hooks/usePermissions';
 
 function currentMonth(): number {
@@ -19,6 +21,9 @@ export function MonthlyAttendanceReview() {
   const { t } = useTranslation('hrAttendance');
   const { has: hasPermission } = usePermissions();
   const canApprove = hasPermission('attendance.approve');
+  const canReview = hasPermission('attendance.review');
+  const [detailFor, setDetailFor] = useState<string | null>(null);
+  const [reviewingId, setReviewingId] = useState<string | null>(null);
   const [periodMonth, setPeriodMonth] = useState(currentMonth());
   const [periodYear, setPeriodYear] = useState(currentYear());
   const [rows, setRows] = useState<MonthlyAttendanceSummaryDto[]>([]);
@@ -53,6 +58,19 @@ export function MonthlyAttendanceReview() {
       setError(err instanceof Error ? err.message : t('errors.saveFailed'));
     } finally {
       setApprovingId(null);
+    }
+  }
+
+  async function handleReview(row: MonthlyAttendanceSummaryDto) {
+    setReviewingId(row.employeeId);
+    setError(null);
+    try {
+      await reviewMonthlyAttendance({ employeeId: row.employeeId, periodMonth, periodYear });
+      void load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('errors.saveFailed'));
+    } finally {
+      setReviewingId(null);
     }
   }
 
@@ -123,7 +141,17 @@ export function MonthlyAttendanceReview() {
                       {t(`monthlyReview.status${r.status}`)}
                     </span>
                   </td>
-                  <td className="p-3">
+                  <td className="flex flex-wrap gap-1 p-3">
+                    <button type="button" onClick={() => setDetailFor(r.employeeId)} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">
+                      <Eye className="h-3.5 w-3.5" />تفصيل الكشف
+                    </button>
+                    {r.status === 'DRAFT' && canReview && (
+                      <button type="button" onClick={() => void handleReview(r)} disabled={reviewingId === r.employeeId}
+                        className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-100 disabled:opacity-60">
+                        {reviewingId === r.employeeId ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldCheck className="h-3.5 w-3.5" />}
+                        مراجعة
+                      </button>
+                    )}
                     {r.status === 'DRAFT' && canApprove && (
                       <button
                         type="button"
@@ -142,6 +170,7 @@ export function MonthlyAttendanceReview() {
           </table>
         )}
       </div>
+      {detailFor && <MonthDetailModal employeeId={detailFor} year={periodYear} month={periodMonth} onClose={() => setDetailFor(null)} />}
     </div>
   );
 }

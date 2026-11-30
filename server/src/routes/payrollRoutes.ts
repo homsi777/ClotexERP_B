@@ -1200,7 +1200,8 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     const pool = getPool();
     const rows = await pool.query(
       `SELECT id, payroll_no, period_month, period_year, status, total_base, total_allowances, total_deductions,
-              total_net, currency_code, department, notes, paid_cashbox_id, paid_at, created_at, updated_at
+              total_net, currency_code, exchange_rate_to_usd, department, notes, paid_cashbox_id, paid_at, reviewed_at,
+              paid_cash_amount, paid_bank_amount, created_at, updated_at
        FROM payroll_runs WHERE company_id=$1 ORDER BY period_year DESC, period_month DESC, created_at DESC`,
       [companyId],
     );

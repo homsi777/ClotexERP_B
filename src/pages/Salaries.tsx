@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { PayrollLineItemsModal } from '../components/hr/PayrollLineItemsModal';
+import { RunDisbursementModal } from '../components/hr/RunDisbursementModal';
 import { LeaveBalancesModal } from '../components/hr/LeaveBalancesModal';
 import {
   Briefcase,
@@ -28,6 +29,7 @@ import {
   listPayrollRuns,
   markPayrollRunPaid,
   confirmPayrollRun,
+  reviewPayrollRun,
   payEmployeeSalary,
   listAdvanceInstallments,
   markAdvanceInstallmentPaid,
@@ -101,6 +103,8 @@ export const Salaries = () => {
   const [search, setSearch] = useState('');
 
   const [payRun, setPayRun] = useState<PayrollRunDto | null>(null);
+  const [disbRun, setDisbRun] = useState<PayrollRunDto | null>(null);
+  const [reviewingRunId, setReviewingRunId] = useState<string | null>(null);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [advancesImportOpen, setAdvancesImportOpen] = useState(false);
   const [confirmingRunId, setConfirmingRunId] = useState<string | null>(null);
@@ -402,6 +406,19 @@ export const Salaries = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load]);
 
+  const handleReviewRun = useCallback(async (run: PayrollRunDto) => {
+    setReviewingRunId(run.id);
+    try {
+      await reviewPayrollRun(run.id);
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'تعذّرت المراجعة');
+    } finally {
+      setReviewingRunId(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [load]);
+
   const openRunPayModal = useCallback(async (run: PayrollRunDto) => {
     setAdvanceEmployee(null);
     setPayEmployee(null);
@@ -675,6 +692,20 @@ export const Salaries = () => {
                   <span className={`px-2 py-1 rounded text-xs font-bold ${run.status === 'PAID' ? 'bg-emerald-100 text-emerald-800' : run.status === 'CONFIRMED' ? 'bg-indigo-100 text-indigo-800' : run.status === 'DRAFT' ? 'bg-amber-100 text-amber-900' : 'bg-slate-100 text-slate-600'}`}>
                     {run.status}
                   </span>
+                  {run.status === 'DRAFT' && run.reviewed_at && (
+                    <span className="rounded bg-sky-100 px-2 py-1 text-xs font-bold text-sky-800">تمت المراجعة</span>
+                  )}
+                  {run.status === 'DRAFT' && !run.reviewed_at && hasPermission('payroll.review') && (
+                    <button
+                      type="button"
+                      onClick={() => void handleReviewRun(run)}
+                      disabled={reviewingRunId === run.id}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-800 hover:bg-sky-100 disabled:opacity-60"
+                    >
+                      {reviewingRunId === run.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
+                      مراجعة المسير
+                    </button>
+                  )}
                   {run.status === 'DRAFT' && hasPermission('payroll.approve') && (
                     <button
                       type="button"
@@ -686,10 +717,9 @@ export const Salaries = () => {
                       {t('runs.confirm')}
                     </button>
                   )}
-                  {run.status === 'CONFIRMED' && hasPermission('payroll.disburse') && (
-                    <button type="button" onClick={() => void openRunPayModal(run)} className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700">
-                      <Wallet className="w-3.5 h-3.5" />
-                      {t('runs.payFromCashbox')}
+                  {(run.status === 'CONFIRMED' || run.status === 'PAID') && (
+                    <button type="button" onClick={() => setDisbRun(run)} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                      كشف الصرف
                     </button>
                   )}
                   <button type="button" onClick={() => void openPrintRunModal(run)} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
@@ -1115,6 +1145,15 @@ export const Salaries = () => {
       )}
 
       {leaveBalancesOpen && <LeaveBalancesModal onClose={() => setLeaveBalancesOpen(false)} />}
+
+      {disbRun && (
+        <RunDisbursementModal
+          run={disbRun}
+          canDisburse={hasPermission('payroll.disburse')}
+          onClose={() => setDisbRun(null)}
+          onPaid={() => { setDisbRun(null); void load(); }}
+        />
+      )}
 
       {printRun && itemsEditLine && (
         <PayrollLineItemsModal
