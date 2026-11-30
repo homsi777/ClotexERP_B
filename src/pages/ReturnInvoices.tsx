@@ -155,6 +155,7 @@ export const ReturnInvoices = () => {
 
   const [formReturnType, setFormReturnType] = useState<ReturnType>('SALES_RETURN');
   const [linkMode, setLinkMode] = useState<'linked' | 'unlinked'>('linked');
+  const [externalInvoiceNo, setExternalInvoiceNo] = useState('');
   const [formCustomerId, setFormCustomerId] = useState('');
   const [formSupplierId, setFormSupplierId] = useState('');
   const [originalSalesInvoiceId, setOriginalSalesInvoiceId] = useState('');
@@ -212,6 +213,7 @@ export const ReturnInvoices = () => {
     setEditId(opts?.keepEditId ?? null);
     setFormReturnType('SALES_RETURN');
     setLinkMode('linked');
+    setExternalInvoiceNo('');
     setFormCustomerId('');
     setFormSupplierId('');
     setOriginalSalesInvoiceId('');
@@ -385,6 +387,7 @@ export const ReturnInvoices = () => {
       originalSalesInvoiceId: linkMode === 'linked' && formReturnType === 'SALES_RETURN' ? originalSalesInvoiceId : null,
       originalPurchaseInvoiceId:
         linkMode === 'linked' && formReturnType === 'PURCHASE_RETURN' ? originalPurchaseInvoiceId : null,
+      originalInvoiceNo: linkMode === 'unlinked' ? externalInvoiceNo.trim() || null : null,
       currencyCode: formCurrencyCode,
       exchangeRateToUsd: rate,
       // مرتجع غير مرتبط بفاتورة: يبقى بعملته بلا معادل دولار؛ المرتبط يرث قاعدة فاتورته من الخادم.
@@ -424,6 +427,7 @@ export const ReturnInvoices = () => {
       setOriginalSalesInvoiceId(r.original_sales_invoice_id ?? '');
       setOriginalPurchaseInvoiceId(r.original_purchase_invoice_id ?? '');
       setLinkMode(r.original_sales_invoice_id || r.original_purchase_invoice_id ? 'linked' : 'unlinked');
+      setExternalInvoiceNo(r.original_sales_invoice_id || r.original_purchase_invoice_id ? '' : r.original_invoice_no ?? '');
       setFormCurrencyCode((r.currency_code as SupportedCurrencyCode) || 'USD');
       setFormExchangeRateToUsd(String(r.exchange_rate_to_usd ?? 1));
       setFormDiscount(String(r.discount_total ?? 0));
@@ -1018,6 +1022,9 @@ export const ReturnInvoices = () => {
                   <option value="linked">{t('formModal.linkModeLinked')}</option>
                   <option value="unlinked">{t('formModal.linkModeUnlinked')}</option>
                 </select>
+                {linkMode === 'linked' && !editId && (
+                  <p className="text-xs text-slate-500">{t('formModal.linkModeExternalTip')}</p>
+                )}
               </div>
             </div>
 
@@ -1185,6 +1192,16 @@ export const ReturnInvoices = () => {
 
             {linkMode === 'unlinked' && (
               <div className="space-y-2">
+                <div className="space-y-1 rounded-lg border border-amber-200 bg-amber-50 p-3">
+                  <label className="text-sm font-medium text-slate-700">{t('formModal.externalInvoiceNoLabel')}</label>
+                  <input
+                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
+                    value={externalInvoiceNo}
+                    onChange={(e) => setExternalInvoiceNo(e.target.value)}
+                    placeholder={t('formModal.externalInvoiceNoPlaceholder')}
+                  />
+                  <p className="text-xs text-amber-800">{t('formModal.externalInvoiceHint')}</p>
+                </div>
                 {unlinkedLines.map((row, idx) => (
                   <div key={row.id} className="grid grid-cols-12 gap-2 items-end border-b pb-2">
                     <div className="col-span-4">
