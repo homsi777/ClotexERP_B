@@ -634,7 +634,7 @@ export function Employees() {
                       </div>
                       <div className="mt-1 text-xs font-bold text-indigo-700">
                         {({ INITIAL: 'أجر البداية', ANNUAL_INCREASE: 'زيادة سنوية', ADJUSTMENT: 'تعديل راتب', IMPORT: 'استيراد', OTHER: 'تعديل' } as Record<string, string>)[h.change_type ?? 'OTHER']}
-                        {h.applied_at == null && <span className="ms-2 rounded bg-amber-100 px-1.5 text-amber-800">لم يحن تاريخ سريانه بعد</span>}
+                        {h.applied_at == null && (h.change_type === 'ANNUAL_INCREASE' || h.change_type === 'ADJUSTMENT') && <span className="ms-2 rounded bg-amber-100 px-1.5 text-amber-800">لم يحن تاريخ سريانه بعد</span>}
                       </div>
                       {h.notes && <div className="mt-1 text-xs text-slate-500">{h.notes}</div>}
                       {h.created_by && <div className="mt-1 text-xs text-slate-400">{t('modal.wageHistoryBy')}: {h.created_by}</div>}

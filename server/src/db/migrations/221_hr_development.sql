@@ -31,9 +31,8 @@ EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 ALTER TABLE employee_wage_rule_history ADD COLUMN IF NOT EXISTS change_type text NOT NULL DEFAULT 'OTHER';
 ALTER TABLE employee_wage_rule_history ADD COLUMN IF NOT EXISTS previous_wage numeric(14,2);
 ALTER TABLE employee_wage_rule_history ADD COLUMN IF NOT EXISTS components jsonb;
--- NULL = لم يُطبَّق على الحقل الحالي بعد (تغيير مؤرخ بتاريخ مستقبلي). القديم يُعدّ مطبَّقاً.
+-- NULL على صف من نوع زيادة سنوية/تعديل راتب = لم يُطبَّق على الحقل الحالي بعد (تاريخ مستقبلي). الصفوف القديمة نوعها OTHER فلا تُعدّ معلّقة أبداً (لا تعديل على بيانات قائمة).
 ALTER TABLE employee_wage_rule_history ADD COLUMN IF NOT EXISTS applied_at timestamptz;
-UPDATE employee_wage_rule_history SET applied_at = created_at WHERE applied_at IS NULL;
 DO $$ BEGIN
   ALTER TABLE employee_wage_rule_history ADD CONSTRAINT employee_wage_rule_history_type_chk
     CHECK (change_type IN ('INITIAL', 'ANNUAL_INCREASE', 'ADJUSTMENT', 'IMPORT', 'OTHER'));

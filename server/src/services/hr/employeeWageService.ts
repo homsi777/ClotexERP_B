@@ -13,7 +13,7 @@ export async function applyDueWageChanges(db: Db, companyId: string, today: stri
   const due = await db.query<{ id: string; employee_id: string; base_salary: string; components: Record<string, number> | null }>(
     `SELECT DISTINCT ON (h.employee_id) h.id, h.employee_id, h.base_salary::text AS base_salary, h.components
        FROM employee_wage_rule_history h
-      WHERE h.company_id = $1 AND h.applied_at IS NULL AND h.effective_from <= $2::date
+      WHERE h.company_id = $1 AND h.applied_at IS NULL AND h.change_type IN ('ANNUAL_INCREASE', 'ADJUSTMENT') AND h.effective_from <= $2::date
       ORDER BY h.employee_id, h.effective_from DESC, h.created_at DESC`,
     [companyId, today],
   );
@@ -34,7 +34,7 @@ export async function applyDueWageChanges(db: Db, companyId: string, today: stri
   if (due.rows.length) {
     await db.query(
       `UPDATE employee_wage_rule_history SET applied_at = now()
-        WHERE company_id = $1 AND applied_at IS NULL AND effective_from <= $2::date`,
+        WHERE company_id = $1 AND applied_at IS NULL AND change_type IN ('ANNUAL_INCREASE', 'ADJUSTMENT') AND effective_from <= $2::date`,
       [companyId, today],
     );
   }

@@ -5,6 +5,8 @@ import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { PayrollLineItemsModal } from '../components/hr/PayrollLineItemsModal';
 import { RunDisbursementModal } from '../components/hr/RunDisbursementModal';
+import { AdvanceScheduleModal } from '../components/hr/AdvanceScheduleModal';
+import { HrReviewSetting } from '../components/hr/HrReviewSetting';
 import { LeaveBalancesModal } from '../components/hr/LeaveBalancesModal';
 import {
   Briefcase,
@@ -104,6 +106,7 @@ export const Salaries = () => {
 
   const [payRun, setPayRun] = useState<PayrollRunDto | null>(null);
   const [disbRun, setDisbRun] = useState<PayrollRunDto | null>(null);
+  const [scheduleFor, setScheduleFor] = useState<{ advanceId: string; advanceNo: string } | null>(null);
   const [reviewingRunId, setReviewingRunId] = useState<string | null>(null);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [advancesImportOpen, setAdvancesImportOpen] = useState(false);
@@ -600,6 +603,7 @@ export const Salaries = () => {
         <div>
           <h2 className="text-2xl font-bold text-slate-900">{t('pageTitle')}</h2>
           <p className="text-slate-500 mt-1">{t('pageSubtitle')}</p>
+          <HrReviewSetting canEdit={hasPermission('payroll.approve')} />
         </div>
         <div className="flex flex-wrap gap-2">
           <Link
@@ -765,6 +769,15 @@ export const Salaries = () => {
                         {inst.status === 'PAID' ? ` — ${t('installments.paidLabel')}` : ''}
                       </span>
                     </div>
+                    {inst.status === 'PENDING' && hasPermission('advances.manage') && (
+                      <button
+                        type="button"
+                        onClick={() => setScheduleFor({ advanceId: inst.advance_id, advanceNo: inst.advance_no })}
+                        className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                      >
+                        تعديل الجدول
+                      </button>
+                    )}
                     {inst.status === 'PENDING' && hasPermission('advances.approve') && (
                       <button
                         type="button"
@@ -1114,6 +1127,20 @@ export const Salaries = () => {
                       <span>
                         <span className="font-mono text-xs text-slate-500">{line.employee_code}</span>{' '}
                         <span className="font-bold text-slate-800">{line.employee_name}</span>
+                        {line.bank_amount_effective != null && Number(line.bank_amount_effective) > 0 && (
+                          <span className="ms-2 rounded bg-indigo-50 px-1.5 text-[10px] font-bold text-indigo-700">
+                            نقد {Number(line.cash_amount_effective).toLocaleString()} / تحويل {Number(line.bank_amount_effective).toLocaleString()}
+                          </span>
+                        )}
+                        <span className="mt-0.5 block text-[10px] font-normal text-slate-500">
+                          شامل {Number(line.employee_comprehensive ?? 0).toLocaleString()}
+                          {line.basic_wage != null ? ` | أساسي ${Number(line.basic_wage).toLocaleString()}` : ''}
+                          {Number(line.transport_allowance ?? 0) > 0 ? ` | انتقال ${Number(line.transport_allowance).toLocaleString()}` : ''}
+                          {Number(line.other_allowances ?? 0) > 0 ? ` | بدلات ${Number(line.other_allowances).toLocaleString()}` : ''}
+                          {line.regularity_incentive != null ? ` | انتظام ${Number(line.regularity_incentive).toLocaleString()}` : ''}
+                          {line.quality_incentive != null ? ` | جودة ${Number(line.quality_incentive).toLocaleString()}` : ''}
+                          {` | استحقاقات ${Number(line.allowances).toLocaleString()} | خصومات ${Number(line.deductions).toLocaleString()} | صافي ${Number(line.net_salary).toLocaleString()}`}
+                        </span>
                       </span>
                       {printRun.status === 'DRAFT' && hasPermission('payroll.manage') && (
                         <button
@@ -1145,6 +1172,16 @@ export const Salaries = () => {
       )}
 
       {leaveBalancesOpen && <LeaveBalancesModal onClose={() => setLeaveBalancesOpen(false)} />}
+
+      {scheduleFor && (
+        <AdvanceScheduleModal
+          advanceId={scheduleFor.advanceId}
+          advanceNo={scheduleFor.advanceNo}
+          pending={pendingInstallments.filter((i) => i.advance_id === scheduleFor.advanceId && i.status === 'PENDING').map((i) => ({ due_month: i.due_month, due_year: i.due_year, amount: i.amount }))}
+          onClose={() => setScheduleFor(null)}
+          onSaved={() => { setScheduleFor(null); void loadPendingInstallments(); }}
+        />
+      )}
 
       {disbRun && (
         <RunDisbursementModal

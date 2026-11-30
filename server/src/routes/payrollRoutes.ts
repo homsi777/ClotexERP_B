@@ -994,10 +994,11 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     const row = await pool.query(
       `UPDATE advance_installments SET status='PAID', paid_amount=amount, paid_at=now(), paid_by_user_id=$3
        WHERE id=$1 AND company_id=$2 AND status='PENDING'
+         AND NOT EXISTS (SELECT 1 FROM payroll_run_line_items i WHERE i.installment_id = advance_installments.id)
        RETURNING *`,
       [id, companyId, userId],
     );
-    if (!row.rows.length) return sendError(reply, 400, 'لا يمكن تحديث هذا القسط', 'INVALID_STATE');
+    if (!row.rows.length) return sendError(reply, 400, 'لا يمكن تحديث هذا القسط (مدفوع أو مُدرَج في سطر مسير؛ يُعلَّم مدفوعاً تلقائياً عند صرف المسير)', 'INVALID_STATE');
     await insertAuditLog(pool, {
       companyId,
       userId,

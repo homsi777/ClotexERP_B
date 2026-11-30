@@ -233,6 +233,18 @@ export interface PayrollRunLineDto {
   notes: string | null;
   /** TASK 011: بنود تفصيل الراتب (مكافأة، مشتريات، تسويات…). */
   items?: PayrollLineItemDto[];
+  national_id?: string | null;
+  pay_mode?: 'CASH' | 'BANK' | 'SPLIT' | null;
+  bank_name?: string | null;
+  bank_account_no?: string | null;
+  cash_amount_effective?: number;
+  bank_amount_effective?: number;
+  employee_comprehensive?: string;
+  basic_wage?: string | null;
+  transport_allowance?: string | null;
+  other_allowances?: string | null;
+  regularity_incentive?: string | null;
+  quality_incentive?: string | null;
 }
 
 export type PayrollLineItemKind =
@@ -440,6 +452,7 @@ export interface LeaveBalanceRow {
   usedDays: number;
   remainingDays: number | null;
   rawDays: number | null;
+  adjustmentDays?: number;
   usableFrom: string | null;
   missingHireDate: boolean;
   seniorTierUnverified: boolean;
