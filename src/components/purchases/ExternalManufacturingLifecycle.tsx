@@ -11,9 +11,10 @@ import { listLocations } from '../../lib/api/warehousesApi';
 import { postExternalJobFee } from '../../lib/api/externalJobsApi';
 import { renderExternalManufacturingBatch } from '../../lib/printing/renderExternalManufacturingBatch';
 import { openDocumentPrintWindow } from '../../lib/printing/documentPrint';
+import { listSupplierServicesApi, type SupplierServiceLink } from '../../lib/api/externalMfgApi';
 
-type Row = { itemId: string; targetKey: string; lengthM: string; weightKg: string; barcode: string; colorName: string; colorCode: string; widthCm: string; gsm: string; defective: boolean; defectReason: 'DYE_HOUSE' | 'INTERNAL_KNITTING' | 'OTHER'; responsibleParty: string; notes: string };
-const blank = (defaults: { widthCm?: string | null; gsm?: string | null } = {}): Row => ({ itemId: '', targetKey: '', lengthM: '', weightKg: '', barcode: '', colorName: '', colorCode: '', widthCm: defaults.widthCm ?? '', gsm: defaults.gsm ?? '', defective: false, defectReason: 'DYE_HOUSE', responsibleParty: '', notes: '' });
+type Row = { serviceIds: string[] | null; extraServiceIds: string[]; itemId: string; targetKey: string; lengthM: string; weightKg: string; barcode: string; colorName: string; colorCode: string; widthCm: string; gsm: string; defective: boolean; defectReason: 'DYE_HOUSE' | 'INTERNAL_KNITTING' | 'OTHER'; responsibleParty: string; notes: string };
+const blank = (defaults: { widthCm?: string | null; gsm?: string | null } = {}): Row => ({ serviceIds: null, extraServiceIds: [], itemId: '', targetKey: '', lengthM: '', weightKg: '', barcode: '', colorName: '', colorCode: '', widthCm: defaults.widthCm ?? '', gsm: defaults.gsm ?? '', defective: false, defectReason: 'DYE_HOUSE', responsibleParty: '', notes: '' });
 const inputClass = 'border rounded p-2 w-full text-sm';
 const remaining = (l: { sent_length_m: string; returned_m: string; shortage_m: string; excess_m: string }) => Math.max(0, Math.round((Number(l.sent_length_m) + Number(l.excess_m) - Number(l.returned_m) - Number(l.shortage_m)) * 1000) / 1000);
 
@@ -39,6 +40,14 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
   const [notes, setNotes] = useState('');
   const [attachments, setAttachments] = useState('');
   const [completed, setCompleted] = useState<string[]>([]);
+  /** خدمات إضافية نُفّذت فعلاً ومعتمدة ضمن خدمات المورد (تُوثَّق كاختلاف عن الإرسالية). */
+  const [extraSel, setExtraSel] = useState<Array<{ serviceId: string; reason: string }>>([]);
+  const [supplierSvcs, setSupplierSvcs] = useState<SupplierServiceLink[]>([]);
+  useEffect(() => {
+    const sid = (response?.data.job as unknown as { supplier_id?: string } | undefined)?.supplier_id;
+    if (!sid) return;
+    listSupplierServicesApi(sid, true).then(setSupplierSvcs).catch(() => setSupplierSvcs([]));
+  }, [response?.data.job]);
   const [receiveStep, setReceiveStep] = useState<1 | 2>(1);
   const [tab, setTab] = useState<'overview'|'receive'|'quality'|'settlements'|'pricing'>(initialTab || (['overview','receive','quality','settlements','pricing'].includes(query.get('tab') ?? '') ? (query.get('tab') as 'overview'|'receive'|'quality'|'settlements'|'pricing') : (query.get('quality')==='1'?'quality':'overview')));
   const [error, setError] = useState('');
@@ -71,13 +80,14 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
   const receive = () => run(async () => {
     const payload = { destinationWarehouseId: warehouseId, destinationLocationId: locationId || null, dyePaperNo: paper.trim(), notes: notes.trim() || undefined,
       attachments: attachments.split('\n').map(v => v.trim()).filter(Boolean), completedServiceIds: completed,
-      lines: rows.map(r => ({ itemId: r.itemId || undefined, targetRef: targetRefOf(r.targetKey), lengthM: Number(r.lengthM), weightKg: r.weightKg === '' ? null : Number(r.weightKg),
+      extraServices: extraSel.map(e => ({ serviceId: e.serviceId, reason: e.reason.trim() })),
+      lines: rows.map(r => ({ serviceIds: r.serviceIds ?? undefined, extraServiceIds: r.extraServiceIds.length ? r.extraServiceIds : undefined, itemId: r.itemId || undefined, targetRef: targetRefOf(r.targetKey), lengthM: Number(r.lengthM), weightKg: r.weightKg === '' ? null : Number(r.weightKg),
         barcode: r.barcode.trim() || undefined, colorName: r.colorName.trim() || undefined, colorCode: r.colorCode.trim() || undefined, widthCm: r.widthCm === '' ? null : Number(r.widthCm), gsm: r.gsm === '' ? null : Number(r.gsm),
         defective: r.defective, defectReason: r.defective ? r.defectReason : undefined, responsibleParty: r.defective ? r.responsibleParty.trim() : undefined, notes: r.notes.trim() || undefined })) };
     const signature = JSON.stringify(payload);
     if (!retry.current || retry.current.payload !== signature) retry.current = { payload: signature, id: crypto.randomUUID() };
     await manufacturingAction(jobId, 'returns', { ...payload, requestId: retry.current.id });
-    retry.current = null; setRows([blank()]); setPaper(''); setNotes(''); setAttachments(''); setCompleted([]); setReceiveStep(1); setTab('quality');
+    retry.current = null; setRows([blank()]); setPaper(''); setNotes(''); setAttachments(''); setCompleted([]); setExtraSel([]); setReceiveStep(1); setTab('quality');
   }, lifecycleT('lifecycle.returnSaved'));
   if (!response) return <section className="p-4 border rounded">{error || lifecycleT('lifecycle.loading')}</section>;
   const { data, canPrice, canManage, canReceive } = response;
@@ -210,6 +220,14 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
                       <td className="p-2"><input aria-label={lifecycleT('lifecycle.lineNotes')} placeholder={lifecycleT('lifecycle.lineNotes')} className={inputClass} value={r.notes} onChange={e=>patch(i,{notes:e.target.value})}/></td>
                       <td className="p-2"><button type="button" onClick={()=>setRows(a=>a.length > 1 ? a.filter((_,j)=>j!==i) : [blank(jobDefaults)])}>{lifecycleT('lifecycle.deleteLine')}</button></td>
                     </tr>
+                    {(data.services.length > 1 || extraSel.length > 0) && <tr className="bg-slate-50 border-t">
+                      <td className="p-2 text-[11px]" colSpan={11}>
+                        <b>الخدمات المنفذة على هذا التوب:</b>{' '}
+                        {data.services.map(s => <label key={s.id} className="me-3 inline-flex items-center gap-1"><input type="checkbox" checked={(r.serviceIds ?? completed).includes(s.id)} onChange={e => { const base = r.serviceIds ?? completed; patch(i, { serviceIds: e.target.checked ? [...new Set([...base, s.id])] : base.filter(x => x !== s.id) }); }} />{s.name}</label>)}
+                        {extraSel.map(e => <label key={e.serviceId} className="me-3 inline-flex items-center gap-1 text-amber-800"><input type="checkbox" checked={r.extraServiceIds.includes(e.serviceId)} onChange={ev => patch(i, { extraServiceIds: ev.target.checked ? [...r.extraServiceIds, e.serviceId] : r.extraServiceIds.filter(x => x !== e.serviceId) })} />{supplierSvcs.find(x => x.service_id === e.serviceId)?.name} (إضافية)</label>)}
+                        {r.serviceIds === null && <span className="text-slate-500">(يرث خدمات الدفعة المحددة أدناه)</span>}
+                      </td>
+                    </tr>}
                     {r.defective && (
                       <tr className="bg-amber-50 border-t">
                         <td className="p-2 text-amber-800 text-[11px]" colSpan={itemChoices.length > 1 || targetChoices.length > 1 ? 2 : 1}>{lifecycleT('lifecycle.defectiveCheck')}</td>
@@ -240,6 +258,18 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
           </div>
           <button type="button" onClick={()=>setRows(a=>[...a,blank(jobDefaults)])} className="text-indigo-700 font-bold">+ {lifecycleT('lifecycle.addRoll')}</button>
 
+          {(() => {
+            const jobSvcIds = new Set(data.services.map(s => (s as unknown as { service_id?: string | null }).service_id));
+            const candidates = supplierSvcs.filter(x => !jobSvcIds.has(x.service_id));
+            if (!candidates.length) return null;
+            return <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
+              <p className="font-bold mb-1">خدمة إضافية منفذة (من خدمات المورد المعتمدة) — تُوثَّق كاختلاف عن الإرسالية الأصلية</p>
+              {candidates.map(c => { const sel = extraSel.find(e => e.serviceId === c.service_id); return <div key={c.service_id} className="flex flex-wrap items-center gap-2 py-0.5">
+                <label className="inline-flex items-center gap-1"><input type="checkbox" checked={!!sel} onChange={e => setExtraSel(a => e.target.checked ? [...a, { serviceId: c.service_id, reason: '' }] : a.filter(x => x.serviceId !== c.service_id))} />{c.name}</label>
+                {sel && <input placeholder="سبب الخدمة الإضافية (مطلوب)" className="border rounded p-1 text-xs flex-1 min-w-[200px]" value={sel.reason} onChange={e => setExtraSel(a => a.map(x => x.serviceId === c.service_id ? { ...x, reason: e.target.value } : x))} />}
+              </div>; })}
+            </div>;
+          })()}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t">
             <div>
               <p className="text-sm font-bold mb-1">{lifecycleT('lifecycle.completedServices')}</p>

@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import React, { useCallback, useEffect, useState } from 'react';
 /** يبقى آخر نص بحث حياً عبر الملاحة (عند الرجوع من كشف حساب مورد) بدون إعادة كتابته. */
 let lastSuppliersSearchTerm = '';
@@ -171,6 +172,7 @@ export const Suppliers = () => {
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-1">
+                      {s.is_processing_party && <Link to={`/suppliers/${s.id}/external`} className="rounded-lg bg-indigo-50 px-2 py-1 text-xs font-bold text-indigo-700 hover:bg-indigo-100">المصنعية</Link>}
                       <button onClick={() => openEdit(s)} title={t('table.editActionTitle')} className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition">
                         <Pencil className="w-4 h-4" />
                       </button>

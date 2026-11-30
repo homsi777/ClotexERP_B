@@ -463,7 +463,7 @@ export async function supplierExternalSummary(db: Db, companyId: string, supplie
       goodsAtSupplierM: round3(open.reduce((n, j) => n + Number(j.remaining_m ?? 0), 0)), lateJobs: open.filter((j) => j.late).length,
       expectedWasteM: round3(jobs.reduce((n, j) => n + Number(j.expected_waste_m), 0)), actualShortageM: round3(jobs.reduce((n, j) => n + Number(j.shortage_m), 0)),
     },
-    quality: defects, billingCounts: Object.fromEntries(billing.map((b) => [b.status, b.n])), statementPath: `/suppliers/${supplierId}/statement`,
+    quality: defects, billingCounts: Object.fromEntries(billing.map((b) => [b.status, b.n])), statementPath: `/suppliers/statement?supplierId=${supplierId}`,
   };
   if (opts.financial) {
     const money = (sql: string) => db.query(sql, [companyId, supplierId, from, to]).then((r) => r.rows);

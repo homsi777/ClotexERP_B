@@ -56,10 +56,13 @@ export interface PreparationType {
 
 export interface CreateProcessingJobPayload {
   previousJobId?: string | null;
-  services?: { name: string; quantity: number; basis: 'METER' | 'KG' | 'FIXED' }[];
+  services?: Array<{ name?: string; serviceId?: string; quantity: number; basis: 'METER' | 'KG' | 'FIXED' | 'ROLL'; scopeType?: 'JOB' | 'ITEM' | 'ROLLS'; scopeItemId?: string | null; scopeRollIds?: string[] }>;
+  /** موعد الاستلام المتوقع (لحساب التأخير). */
+  dueDate?: string | null;
   supplierId: string;
   fabricStage: FabricStage;
-  preparationTypeId: string;
+  /** اختياري عند اختيار خدمات من خدمات المورد (يُشتق من أول خدمة). */
+  preparationTypeId?: string;
   sourceWarehouseId: string;
   processDescription?: string | null;
   notes?: string | null;
