@@ -208,3 +208,55 @@ export async function getGlJournalLines(
     source_type: r.source_type ? String(r.source_type) : null,
   }));
 }
+
+export type GlTrialBalanceRow = {
+  account_id: string; code: string; name: string; account_type: string; currency_code: string;
+  opening_debit: number; opening_credit: number; period_debit: number; period_credit: number;
+  closing_debit: number; closing_credit: number;
+};
+
+/**
+ * ميزان المراجعة من دفتر اليومية: لكل حساب وعملة — افتتاحي (قيود OPENING + ما قبل fromDate)،
+ * حركة الفترة، والختامي. العملات لا تُجمع؛ التحقق من التوازن لكل عملة على حدة.
+ */
+export async function getGlTrialBalance(
+  companyId: string,
+  q: { fromDate?: string; toDate?: string } = {},
+): Promise<{ rows: GlTrialBalanceRow[]; totals: Array<{ currency_code: string; debit: number; credit: number; balanced: boolean }> }> {
+  const pool = getPool();
+  const params: unknown[] = [companyId];
+  let from = `NULL::date`;
+  let to = `NULL::date`;
+  if (q.fromDate) { params.push(q.fromDate); from = `$${params.length}::date`; }
+  if (q.toDate) { params.push(q.toDate); to = `$${params.length}::date`; }
+  const r = await pool.query<{ id: string; code: string; name: string; account_type: string; ccy: string; od: string; oc: string; pd: string; pc: string }>(
+    `SELECT a.id, a.code, a.name, a.account_type, COALESCE(NULLIF(jl.currency_code,''),'USD') AS ccy,
+            COALESCE(SUM(jl.debit) FILTER (WHERE je.source_type='OPENING' OR (${from} IS NOT NULL AND je.entry_date < ${from})),0)::text AS od,
+            COALESCE(SUM(jl.credit) FILTER (WHERE je.source_type='OPENING' OR (${from} IS NOT NULL AND je.entry_date < ${from})),0)::text AS oc,
+            COALESCE(SUM(jl.debit) FILTER (WHERE je.source_type<>'OPENING' AND (${from} IS NULL OR je.entry_date >= ${from}) AND (${to} IS NULL OR je.entry_date <= ${to})),0)::text AS pd,
+            COALESCE(SUM(jl.credit) FILTER (WHERE je.source_type<>'OPENING' AND (${from} IS NULL OR je.entry_date >= ${from}) AND (${to} IS NULL OR je.entry_date <= ${to})),0)::text AS pc
+       FROM journal_lines jl
+       JOIN journal_entries je ON je.id = jl.entry_id AND je.company_id = jl.company_id AND je.status='POSTED'
+       JOIN gl_accounts a ON a.id = jl.gl_account_id AND a.company_id = jl.company_id
+      WHERE jl.company_id=$1 AND (${to} IS NULL OR je.entry_date <= ${to})
+      GROUP BY a.id, a.code, a.name, a.account_type, COALESCE(NULLIF(jl.currency_code,''),'USD')
+      ORDER BY a.code, 5`, params);
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const rows: GlTrialBalanceRow[] = r.rows.map((x) => {
+    const od = Number(x.od), oc = Number(x.oc), pd = Number(x.pd), pc = Number(x.pc);
+    const net = od - oc + pd - pc;
+    return {
+      account_id: x.id, code: x.code, name: x.name, account_type: x.account_type, currency_code: x.ccy,
+      opening_debit: r2(od), opening_credit: r2(oc), period_debit: r2(pd), period_credit: r2(pc),
+      closing_debit: r2(net > 0 ? net : 0), closing_credit: r2(net < 0 ? -net : 0),
+    };
+  });
+  const t = new Map<string, { debit: number; credit: number }>();
+  for (const x of rows) {
+    const c = t.get(x.currency_code) ?? { debit: 0, credit: 0 };
+    c.debit += x.closing_debit; c.credit += x.closing_credit;
+    t.set(x.currency_code, c);
+  }
+  const totals = [...t.entries()].map(([currency_code, v]) => ({ currency_code, debit: r2(v.debit), credit: r2(v.credit), balanced: r2(v.debit) === r2(v.credit) }));
+  return { rows, totals };
+}
