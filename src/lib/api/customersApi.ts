@@ -14,6 +14,9 @@ export interface ApiCustomer {
   is_active: boolean;
   created_at: string;
   updated_at: string;
+  /** مندوب المبيعات (موظف من الموارد البشرية) — اختياري. */
+  sales_rep_employee_id?: string | null;
+  sales_rep_name?: string | null;
 }
 
 export interface CustomerPayload {
@@ -26,6 +29,8 @@ export interface CustomerPayload {
   telegramChatId?: string;
   telegramEnabled?: boolean;
   telegramLabel?: string;
+  /** undefined = بلا تغيير، null = إزالة المندوب. */
+  salesRepEmployeeId?: string | null;
 }
 
 function normalizeCustomerPayload(payload: CustomerPayload): CustomerPayload {
@@ -42,12 +47,15 @@ function normalizeCustomerPayload(payload: CustomerPayload): CustomerPayload {
     telegramChatId: text(payload.telegramChatId),
     telegramEnabled: Boolean(payload.telegramEnabled),
     telegramLabel: text(payload.telegramLabel),
+    ...(payload.salesRepEmployeeId !== undefined ? { salesRepEmployeeId: payload.salesRepEmployeeId } : {}),
   };
 }
 
 export interface CustomersListParams {
   search?: string;
   status?: 'active' | 'inactive';
+  /** معرّف المندوب أو none لمن بلا مندوب. */
+  salesRepId?: string;
   page?: number;
   pageSize?: number;
 }
@@ -63,6 +71,7 @@ export async function listCustomers(params: CustomersListParams = {}): Promise<C
   const q = new URLSearchParams();
   if (params.search) q.set('search', params.search);
   if (params.status) q.set('status', params.status);
+  if (params.salesRepId) q.set('salesRepId', params.salesRepId);
   if (params.page) q.set('page', String(params.page));
   if (params.pageSize) q.set('pageSize', String(params.pageSize));
   const qs = q.toString() ? `?${q}` : '';
@@ -196,5 +205,13 @@ export async function deleteCustomerAccount(id: string): Promise<CustomerPurgeSu
     `/api/customers/${encodeURIComponent(id)}`,
     { method: 'DELETE' },
   );
+  return res.data;
+}
+
+export interface SalesRepCandidate { id: string; employee_code: string; full_name: string; department: string | null }
+
+/** موظفون نشطون يصلحون مندوبين (بلا أي بيانات أجور). */
+export async function listSalesReps(): Promise<SalesRepCandidate[]> {
+  const res = await apiFetch<{ ok: boolean; data: SalesRepCandidate[] }>('/api/customers/sales-reps');
   return res.data;
 }

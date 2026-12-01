@@ -42,6 +42,7 @@ export const partyBalanceRoutes: FastifyPluginAsync = async (app) => {
         data: await getPartyBalances(getPool(), req.user!.companyId, kind, {
           search: q.search, currency: q.currency?.toUpperCase() || undefined,
           onlyWithBalance: q.onlyWithBalance === 'true', onlyAlerts: q.onlyAlerts === 'true',
+          salesRepId: q.salesRepId === 'none' || /^[0-9a-f-]{36}$/i.test(q.salesRepId ?? '') ? q.salesRepId : undefined,
           sort, dir: q.dir === 'asc' ? 'asc' : 'desc',
         }),
       };

@@ -298,17 +298,24 @@ export async function reportSalesByItem(
     filters.push(`si.document_status = $${p++}`);
     params.push(statusFilter);
   }
-  if (q.fromDate) {
+  if (q.fromDate ?? q.dateFrom) {
     filters.push(`si.invoice_date >= $${p++}::date`);
-    params.push(q.fromDate);
+    params.push(q.fromDate ?? q.dateFrom);
   }
-  if (q.toDate) {
+  if (q.toDate ?? q.dateTo) {
     filters.push(`si.invoice_date <= $${p++}::date`);
-    params.push(q.toDate);
+    params.push(q.toDate ?? q.dateTo);
   }
   if (isUuidLike(q.customerId)) {
     filters.push(`si.customer_id = $${p++}::uuid`);
     params.push(q.customerId);
+  }
+  // فلتر المندوب بلقطة الفاتورة: مبيعات المندوب كما نُسبت وقت البيع (حتى لو تغيّر مندوب الزبون لاحقاً)
+  if (q.salesRepId === 'none') {
+    filters.push(`si.sales_rep_employee_id IS NULL`);
+  } else if (isUuidLike(q.salesRepId)) {
+    filters.push(`si.sales_rep_employee_id = $${p++}::uuid`);
+    params.push(q.salesRepId);
   }
   if (isUuidLike(q.fabricItemId) || isUuidLike(q.itemId)) {
     filters.push(`COALESCE(sil.fabric_item_id, fr.item_id) = $${p++}::uuid`);
@@ -629,13 +636,93 @@ export async function reportSalesByCustomer(
   });
 }
 
-export async function reportSalesByAgent(): Promise<UnifiedReportPayload> {
-  return emptyReport({
+/**
+ * المبيعات حسب المندوب: لكل مندوب وعملة — إجمالي المبيعات والمرتجعات والصافي بالعملة الأصلية (بلا خلط عملات)،
+ * وكميات الأمتار والياردات والكيلوغرامات منفصلة. النسبة بلقطة المندوب على الفاتورة، والمرتجع المرتبط بفاتورة يتبع مندوبها.
+ * فلاتر: fromDate / toDate / customerId / salesRepId (معرّف أو none لمن بلا مندوب).
+ */
+export async function reportSalesByAgent(
+  companyId: string,
+  q: Record<string, string | undefined> = {},
+): Promise<UnifiedReportPayload> {
+  const pool = getPool();
+  const params: unknown[] = [companyId];
+  const sFilters = [`si.company_id = $1`, `si.document_status = 'CONFIRMED'`];
+  const rFilters = [`ri.company_id = $1`, `ri.return_type = 'SALES_RETURN'`, `ri.status = 'CONFIRMED'`];
+  const push = (v: unknown) => { params.push(v); return params.length; };
+  const fromD = q.fromDate ?? q.dateFrom;
+  const toD = q.toDate ?? q.dateTo;
+  if (fromD) { const n = push(fromD); sFilters.push(`si.invoice_date >= $${n}::date`); rFilters.push(`ri.return_date >= $${n}::date`); }
+  if (toD) { const n = push(toD); sFilters.push(`si.invoice_date <= $${n}::date`); rFilters.push(`ri.return_date <= $${n}::date`); }
+  if (isUuidLike(q.customerId)) { const n = push(q.customerId); sFilters.push(`si.customer_id = $${n}::uuid`); rFilters.push(`ri.customer_id = $${n}::uuid`); }
+  const repExprS = `si.sales_rep_employee_id`;
+  const repExprR = `CASE WHEN ri.original_sales_invoice_id IS NOT NULL THEN osi.sales_rep_employee_id ELSE ri.sales_rep_employee_id END`;
+  if (q.salesRepId === 'none') { sFilters.push(`${repExprS} IS NULL`); rFilters.push(`(${repExprR}) IS NULL`); }
+  else if (isUuidLike(q.salesRepId)) { const n = push(q.salesRepId); sFilters.push(`${repExprS} = $${n}::uuid`); rFilters.push(`(${repExprR}) = $${n}::uuid`); }
+  const sWhere = sFilters.join(' AND ');
+  const rWhere = rFilters.join(' AND ');
+
+  const [sales, salesQty, rets, retQty] = await Promise.all([
+    pool.query<{ rep: string | null; cur: string; n: string; amount: string }>(
+      `SELECT ${repExprS} AS rep, si.currency_code AS cur, COUNT(*)::text AS n, COALESCE(SUM(si.total_amount),0)::text AS amount
+         FROM sales_invoices si WHERE ${sWhere} GROUP BY 1, 2`, params),
+    pool.query<{ rep: string | null; cur: string; unit: string; qty: string }>(
+      `SELECT ${repExprS} AS rep, si.currency_code AS cur, sil.unit, COALESCE(SUM(sil.quantity),0)::text AS qty
+         FROM sales_invoice_lines sil JOIN sales_invoices si ON si.id = sil.invoice_id AND si.company_id = sil.company_id
+        WHERE ${sWhere} GROUP BY 1, 2, 3`, params),
+    pool.query<{ rep: string | null; cur: string; n: string; amount: string }>(
+      `SELECT ${repExprR} AS rep, ri.currency_code AS cur, COUNT(*)::text AS n,
+              COALESCE(SUM(CASE WHEN COALESCE(ri.settlement_type,'CREDIT_BALANCE') = 'NO_FINANCIAL_EFFECT' THEN 0 ELSE ri.total_amount END),0)::text AS amount
+         FROM return_invoices ri LEFT JOIN sales_invoices osi ON osi.id = ri.original_sales_invoice_id AND osi.company_id = ri.company_id
+        WHERE ${rWhere} GROUP BY 1, 2`, params),
+    pool.query<{ rep: string | null; cur: string; unit: string; qty: string }>(
+      `SELECT ${repExprR} AS rep, ri.currency_code AS cur, ril.unit, COALESCE(SUM(ril.quantity),0)::text AS qty
+         FROM return_invoice_lines ril JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id
+         LEFT JOIN sales_invoices osi ON osi.id = ri.original_sales_invoice_id AND osi.company_id = ri.company_id
+        WHERE ${rWhere} GROUP BY 1, 2, 3`, params),
+  ]);
+
+  const names = new Map((await pool.query<{ id: string; full_name: string }>(`SELECT id, full_name FROM payroll_employees WHERE company_id=$1`, [companyId])).rows.map((r) => [r.id, r.full_name]));
+  type Acc = Record<string, number>;
+  const acc = new Map<string, { rep: string | null; cur: string; v: Acc }>();
+  const cell = (rep: string | null, cur: string) => {
+    const k = `${rep ?? 'none'}|${cur}`;
+    if (!acc.has(k)) acc.set(k, { rep, cur, v: { invoices: 0, returns: 0, gross: 0, retAmt: 0, m_s: 0, y_s: 0, k_s: 0, m_r: 0, y_r: 0, k_r: 0 } });
+    return acc.get(k)!.v;
+  };
+  const key = (u: string) => (u === 'yard' ? 'y' : u === 'kg' ? 'k' : 'm');
+  for (const r of sales.rows) { const c = cell(r.rep, r.cur); c.invoices += Number(r.n); c.gross += Number(r.amount); }
+  for (const r of salesQty.rows) { cell(r.rep, r.cur)[`${key(r.unit)}_s`] += Number(r.qty); }
+  for (const r of rets.rows) { const c = cell(r.rep, r.cur); c.returns += Number(r.n); c.retAmt += Number(r.amount); }
+  for (const r of retQty.rows) { cell(r.rep, r.cur)[`${key(r.unit)}_r`] += Number(r.qty); }
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const rows = [...acc.values()]
+    .map(({ rep, cur, v }) => ({
+      agent_name: rep ? names.get(rep) ?? 'مندوب محذوف' : 'بلا مندوب',
+      currency_code: cur,
+      invoices: v.invoices, returns_count: v.returns,
+      gross_amount: r2(v.gross), returns_amount: r2(v.retAmt), net_amount: r2(v.gross - v.retAmt),
+      meters_sold: r2(v.m_s), meters_returned: r2(v.m_r), net_meters: r2(v.m_s - v.m_r),
+      yards_sold: r2(v.y_s), yards_returned: r2(v.y_r), net_yards: r2(v.y_s - v.y_r),
+      kg_sold: r2(v.k_s), kg_returned: r2(v.k_r), net_kg: r2(v.k_s - v.k_r),
+    }))
+    .sort((a, b) => a.agent_name.localeCompare(b.agent_name, 'ar') || a.currency_code.localeCompare(b.currency_code));
+  return buildReportPayload({
     key: 'sa_agent',
     title: 'المبيعات حسب المندوب',
-    columns: [textCol('agent_name', 'المندوب'), moneyCol('amount', 'مبلغ')],
-    metaNote: 'لا توجد بيانات مندوبين مرتبطة بعد في النظام.',
-    dataCompleteness: 'EMPTY_REASON',
+    subtitle: 'إجمالي وصافي المبيعات بعد المرتجعات لكل مندوب، بالعملة الأصلية وبوحدات القياس منفصلة (بلا جمع عملات أو وحدات)',
+    generatedAt: nowIso(),
+    filtersApplied: { fromDate: fromD ?? null, toDate: toD ?? null, customerId: q.customerId ?? null, salesRepId: q.salesRepId ?? null },
+    columns: [
+      textCol('agent_name', 'المندوب'), textCol('currency_code', 'العملة'),
+      numCol('invoices', 'فواتير'), numCol('returns_count', 'مرتجعات'),
+      moneyCol('gross_amount', 'إجمالي المبيعات'), moneyCol('returns_amount', 'المرتجعات'), moneyCol('net_amount', 'الصافي'),
+      numCol('meters_sold', 'أمتار مباعة'), numCol('meters_returned', 'أمتار مرتجعة'), numCol('net_meters', 'صافي الأمتار'),
+      numCol('yards_sold', 'ياردات مباعة'), numCol('yards_returned', 'ياردات مرتجعة'), numCol('net_yards', 'صافي الياردات'),
+      numCol('kg_sold', 'كيلوغرام مباع'), numCol('kg_returned', 'كيلوغرام مرتجع'), numCol('net_kg', 'صافي الكيلوغرام'),
+    ],
+    rows: rows as unknown as Record<string, unknown>[],
+    meta: { total: rows.length },
   });
 }
 

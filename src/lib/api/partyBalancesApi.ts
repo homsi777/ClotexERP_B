@@ -16,7 +16,7 @@ export interface PartyBalancesResult{
   agingBasis:'INVOICE_DATE';dueDatesAvailable:false;note:string;rows:PartyBalanceRow[];
   totals:Array<{currency:string;owedToUs:number;weOwe:number;pendingCheques:number;parties:number}>;
 }
-export interface BalanceQuery{search?:string;currency?:string;onlyWithBalance?:boolean;onlyAlerts?:boolean;sort?:'name'|'balance'|'lastPayment'|'lastOperation';dir?:'asc'|'desc'}
+export interface BalanceQuery{search?:string;currency?:string;onlyWithBalance?:boolean;onlyAlerts?:boolean;sort?:'name'|'balance'|'lastPayment'|'lastOperation';dir?:'asc'|'desc';salesRepId?:string}
 export interface ProfileInput{
   ownerUserId?:string|null;creditLimit?:number|null;creditLimitCurrency?:string|null;
   expectedCollectionDate?:string|null;promisedAmount?:number|null;promisedCurrency?:string|null;
@@ -28,6 +28,7 @@ export async function getPartyBalances(kind:BalanceKind,q:BalanceQuery={}){
   if(q.search)p.set('search',q.search);if(q.currency)p.set('currency',q.currency);
   if(q.onlyWithBalance)p.set('onlyWithBalance','true');if(q.onlyAlerts)p.set('onlyAlerts','true');
   if(q.sort)p.set('sort',q.sort);if(q.dir)p.set('dir',q.dir);
+  if(q.salesRepId)p.set('salesRepId',q.salesRepId);
   return (await apiFetch<{ok:boolean;data:PartyBalancesResult}>(`/api/party-balances/${kind}${p.toString()?`?${p}`:''}`)).data;
 }
 export async function savePartyProfile(kind:BalanceKind,id:string,input:ProfileInput){
