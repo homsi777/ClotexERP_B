@@ -89,7 +89,8 @@ export function renderSoldMaterialsReportA4Html(opts: {
     tfoot td { background: #eaf0f6; font-weight: 900; font-size: 9.5px; }
     ${documentFooterStyles(NAVY)}
     @media print { thead { display: table-header-group; } tfoot { display: table-footer-group; } tr { break-inside: avoid; page-break-inside: avoid; } }
-  </style>
+  /* A4 flow: header repeats, rows/blocks never split across pages */thead{display:table-header-group}tr,.signature,.signatures,.sign,.sig,.totals,.summary-box{break-inside:avoid;page-break-inside:avoid}h1,h2,h3,.section-title{break-after:avoid;page-break-after:avoid}
+</style>
 </head>
 <body>
   <div class="page" data-clotex-doc="sold-materials-report-a4">

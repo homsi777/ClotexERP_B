@@ -838,7 +838,8 @@ export function renderReservationOrderA4Document(
   <style>
     @page { size: A4 portrait; margin: 0; }
     ${reservationStyles()}
-  </style>
+  /* A4 flow: header repeats, rows/blocks never split across pages */thead{display:table-header-group}tr,.signature,.signatures,.sign,.sig,.totals,.summary-box{break-inside:avoid;page-break-inside:avoid}h1,h2,h3,.section-title{break-after:avoid;page-break-after:avoid}
+</style>
 </head>
 <body>
   ${renderReservationOrderBodyHtml(order, customer, statusLabelAr)}

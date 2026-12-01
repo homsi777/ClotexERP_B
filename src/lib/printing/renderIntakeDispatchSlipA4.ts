@@ -92,7 +92,8 @@ export function renderIntakeDispatchSlipA4Html(opts: {
     .signature { display: grid; grid-template-columns: 1fr 1fr; gap: 10mm; margin-top: 10mm; font-size: 10pt; }
     .signature .lbl { font-weight: 700; color: #555; margin-bottom: 3mm; }
     .signature .line { border-bottom: 0.3mm solid #999; height: 9mm; }
-  </style>
+  /* A4 flow: header repeats, rows/blocks never split across pages */thead{display:table-header-group}tr,.signature,.signatures,.sign,.sig,.totals,.summary-box{break-inside:avoid;page-break-inside:avoid}h1,h2,h3,.section-title{break-after:avoid;page-break-after:avoid}
+</style>
 </head>
 <body>
   <div class="page">

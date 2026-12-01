@@ -44,7 +44,7 @@ export function renderEmployeesListA4Html(rows: EmployeeListRow[], L: EmployeeLi
   @page { size: A4 portrait; margin: 0; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { width: 210mm; font-family: ${FONT}; color: #1f1f1f; background: #fff; direction: rtl; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  .page { width: 210mm; height: 297mm; display: flex; flex-direction: column; padding: 8mm 10mm 6mm; position: relative; overflow: hidden; page-break-after: always; break-after: page; }
+  .page { width: 210mm; min-height: 295mm; display: flex; flex-direction: column; padding: 8mm 10mm 6mm; position: relative; overflow: hidden; page-break-after: always; break-after: page; }
   .page:last-child { page-break-after: auto; break-after: auto; }
   .page-body { flex: 1 1 auto; min-height: 0; }
   .doc-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
@@ -62,6 +62,7 @@ export function renderEmployeesListA4Html(rows: EmployeeListRow[], L: EmployeeLi
   .page-no { position: absolute; bottom: 14mm; left: 0; right: 0; text-align: center; font-size: 9px; color: #333; direction: ltr; }
   ${documentFooterStyles(NAVY, GOLD)}
   .doc-footer-bar { margin-top: auto; }
+/* A4 flow: header repeats, rows/blocks never split across pages */thead{display:table-header-group}tr,.signature,.signatures,.sign,.sig,.totals,.summary-box{break-inside:avoid;page-break-inside:avoid}h1,h2,h3,.section-title{break-after:avoid;page-break-after:avoid}
 </style></head>
 <body>${body}</body></html>`;
 }

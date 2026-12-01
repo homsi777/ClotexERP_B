@@ -73,6 +73,7 @@ export function renderPayrollSignatureSheetA4Html(data: SignatureSheetData): str
   .sign { width:34%; }
   tfoot td { font-weight:900; background:#f8fafc; }
   tr { break-inside: avoid; }
+/* A4 flow: header repeats, rows/blocks never split across pages */thead{display:table-header-group}tr,.signature,.signatures,.sign,.sig,.totals,.summary-box{break-inside:avoid;page-break-inside:avoid}h1,h2,h3,.section-title{break-after:avoid;page-break-after:avoid}
 </style>
 </head>
 <body>

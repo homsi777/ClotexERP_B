@@ -68,6 +68,7 @@ tr:nth-child(even) td{background:#f7f4fc}
 .tot{margin-top:10px;border:1px solid ${color};background:#f1edfa;color:${color};font-weight:900;font-size:14px;padding:8px 12px;display:flex;justify-content:space-between}
 .sign{display:flex;gap:16px;margin-top:20px}.sign div{flex:1;border:1px solid #ddd5ee;padding:8px 10px 24px;font-size:11px;font-weight:900;color:${color}}
 ${documentFooterStyles(color, BRAND.accentColor ?? '#B89854')}
+/* A4 flow: header repeats, rows/blocks never split across pages */thead{display:table-header-group}tr,.signature,.signatures,.sign,.sig,.totals,.summary-box{break-inside:avoid;page-break-inside:avoid}h1,h2,h3,.section-title{break-after:avoid;page-break-after:avoid}
 </style></head><body><div class="page"><div class="body">
 <div class="head"><div><div class="title">إرسالية قص</div><div class="sub mono" style="text-align:right">${esc(d.dispatchNo)}</div></div><img class="logo" src="${BRAND.logoInline}" alt="${esc(BRAND.name)}"/></div>
 <div class="meta"><div><b>الزبون:</b> ${esc(d.customerName) || '—'}</div><div><b>التاريخ:</b> ${esc(when)}</div><div><b>المستودع:</b> ${esc(d.warehouseName) || '—'}</div><div><b>المُدخِل:</b> ${esc(d.createdBy) || '—'}</div><div><b>عدد القصات:</b> ${d.lines.length}</div><div><b>فاتورة البيع:</b> ${esc(d.salesInvoiceNo) || (priced ? '—' : 'بانتظار التسعير')}</div></div>

@@ -376,7 +376,8 @@ export function renderInventoryRollsAuditA4Html(opts: {
       tr { page-break-inside: avoid; }
       .page { min-height: auto; }
     }
-  </style>
+  /* A4 flow: header repeats, rows/blocks never split across pages */thead{display:table-header-group}tr,.signature,.signatures,.sign,.sig,.totals,.summary-box{break-inside:avoid;page-break-inside:avoid}h1,h2,h3,.section-title{break-after:avoid;page-break-after:avoid}
+</style>
 </head>
 <body>
   <div class="page" data-clotex-doc="inventory-rolls-audit-a4">
