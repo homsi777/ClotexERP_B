@@ -5,6 +5,8 @@ export interface LegacyImportResult {
   invoicesCreated: number;
   journalEntriesCreated: number;
   openingBalancePosted: boolean;
+  /** مصدر سعر الصرف المستخدم للمكافئ بالدولار فقط (الكشف والقيود بالعملة الأصلية). */
+  rateSource?: 'PROVIDED' | 'STORED' | 'UNKNOWN';
   skipped: string[];
 }
 
@@ -13,7 +15,8 @@ export async function importCustomerLegacyStatement(
   payload: {
     fileName: string;
     currencyCode: string;
-    exchangeRateToUsd: number;
+    /** اختياري: بلا قيمة يُستخدم سعر الفرع المخزَّن. */
+    exchangeRateToUsd?: number;
     openingBalanceDebit: number;
     openingBalanceCredit: number;
     rows: LegacyStatementParsedRow[];

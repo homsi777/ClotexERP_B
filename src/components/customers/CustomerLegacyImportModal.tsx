@@ -67,11 +67,8 @@ export function CustomerLegacyImportModal({ open, customerId, onClose, onImporte
 
   async function handleConfirm() {
     if (!parsed) return;
-    const rate = currencyCode === 'USD' ? 1 : Number(exchangeRateToUsd);
-    if (currencyCode !== 'USD' && !(rate > 0)) {
-      setError(t('modal.exchangeRateRequired'));
-      return;
-    }
+    // سعر الصرف اختياري: بلا قيمة يُستخدم سعر الفرع المخزَّن، والكشف يبقى بالعملة الأصلية
+    const rate = currencyCode === 'USD' ? 1 : Number(exchangeRateToUsd) > 0 ? Number(exchangeRateToUsd) : undefined;
     setImporting(true);
     setError(null);
     try {
@@ -137,6 +134,7 @@ export function CustomerLegacyImportModal({ open, customerId, onClose, onImporte
                 {t('modal.importSuccess', { invoices: result.invoicesCreated, journals: result.journalEntriesCreated })}
               </div>
               {result.openingBalancePosted && <div>{t('modal.openingBalancePosted')}</div>}
+              {result.rateSource === 'UNKNOWN' && <div className="text-amber-700">لم يتوفر سعر صرف لهذه العملة: الكشف والقيود بالعملة الأصلية، والمكافئ بالدولار غير دقيق حتى تُضبط أسعار الصرف.</div>}
               {result.skipped.length > 0 && (
                 <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs font-normal text-amber-800">
                   <div className="font-bold">{t('modal.skippedTitle', { count: result.skipped.length })}</div>

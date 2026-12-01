@@ -44,7 +44,7 @@ function testMissingRateShowsWarningNotNumbers() {
 
 function testEscapesCurrencyText() {
   const html = renderCurrencyStripsHtml(
-    buildCurrencyStrips([{ ...entries[0], currency: '<b>' }], null, {}),
+    buildCurrencyStrips([{ ...entries[0], currency: '<b>' }, entries[1]], null, {}),
     labels,
     'en',
   );
@@ -56,4 +56,7 @@ testConversionLineAppearsOnlyForForeignCurrency();
 testNoConversionTwoStripsNoConversionLine();
 testMissingRateShowsWarningNotNumbers();
 testEscapesCurrencyText();
+// عملة واحدة بلا تحويل: لا يُعرض الملخص المنفصل (ملف بعملة واحدة)، ويُعرض عند وجود معادلة أو تنبيه سعر
+assert.equal(renderCurrencyStripsHtml(buildCurrencyStrips([entries[0]], null, {}), labels, 'en'), '', 'عملة واحدة: لا ملخص');
+assert.ok(renderCurrencyStripsHtml(buildCurrencyStrips([entries[0]], 'USD', { [entries[0].currency]: 50 }), labels, 'en').includes('cs-strip'), 'مع تحويل يظهر');
 console.log('currencyStripsHtml tests passed');
