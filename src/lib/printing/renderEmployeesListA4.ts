@@ -15,8 +15,8 @@ const esc = (v: unknown) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g,
 /** قائمة الموظفين A4 بقالب الهوية الجديدة: ترويسة (عنوان + تاريخ + عدد) والشعار وخط ذهبي، جدول بنفسجي، 28 صفاً بالصفحة وتذييل الفرع. */
 export function renderEmployeesListA4Html(rows: EmployeeListRow[], L: EmployeeListLabels): string {
   const pages: EmployeeListRow[][] = [];
-  for (let i = 0; i < rows.length; i += ROWS_PER_PAGE) pages.push(rows.slice(i, i + ROWS_PER_PAGE));
-  if (!pages.length) pages.push([]);
+  // flow pagination: one continuous page; the browser breaks it by real height (header repeats, rows never split)
+  pages.push(rows);
   const slogan = i18n.t('documentFooter.hrSlogan', { ns: 'terminology', defaultValue: 'نجاحنا يبدأ بفريقنا.. وقوتنا في ناسنا' });
   const body = pages.map((pageRows, pi) => `
   <section class="page">
@@ -35,7 +35,6 @@ export function renderEmployeesListA4Html(rows: EmployeeListRow[], L: EmployeeLi
         <tbody>${pageRows.length ? pageRows.map((r, i) => `<tr><td class="num">${pi * ROWS_PER_PAGE + i + 1}</td><td class="num">${esc(r.code)}</td><td class="text">${esc(r.fullName)}</td><td class="text">${esc(r.address || '-')}</td><td class="num">${esc(r.phone || '-')}</td><td class="num">${esc(r.salary)}</td><td>${esc(r.period)}</td><td>${esc(r.status)}</td></tr>`).join('') : `<tr><td colspan="8">${esc(L.noData)}</td></tr>`}</tbody>
       </table>
     </div>
-    <div class="page-no">${pi + 1} / ${pages.length}</div>
     ${renderDocumentFooterHtml('invoice', false, { slogan })}
   </section>`).join('');
   return `<!DOCTYPE html>
@@ -44,7 +43,7 @@ export function renderEmployeesListA4Html(rows: EmployeeListRow[], L: EmployeeLi
   @page { size: A4 portrait; margin: 0; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { width: 210mm; font-family: ${FONT}; color: #1f1f1f; background: #fff; direction: rtl; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  .page { width: 210mm; height: 297mm; display: flex; flex-direction: column; padding: 8mm 10mm 6mm; position: relative; overflow: hidden; page-break-after: always; break-after: page; }
+  .page { width: 210mm; min-height: 295mm; display: flex; flex-direction: column; padding: 8mm 10mm 6mm; position: relative; overflow: hidden; page-break-after: always; break-after: page; }
   .page:last-child { page-break-after: auto; break-after: auto; }
   .page-body { flex: 1 1 auto; min-height: 0; }
   .doc-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
@@ -62,6 +61,8 @@ export function renderEmployeesListA4Html(rows: EmployeeListRow[], L: EmployeeLi
   .page-no { position: absolute; bottom: 14mm; left: 0; right: 0; text-align: center; font-size: 9px; color: #333; direction: ltr; }
   ${documentFooterStyles(NAVY, GOLD)}
   .doc-footer-bar { margin-top: auto; }
+/* A4 flow: header repeats, rows/blocks never split across pages */thead{display:table-header-group}tr,.signature,.signatures,.sign,.sig,.totals,.summary-box{break-inside:avoid;page-break-inside:avoid}h1,h2,h3,.section-title{break-after:avoid;page-break-after:avoid}
+/* A4 print margins: every page keeps the same margin (not only the first) */@page{margin:8mm 10mm}@media print{html,body{width:auto!important;max-width:none!important;min-height:0!important;height:auto!important}.page{width:auto!important;min-height:0!important;height:auto!important;padding:0!important;margin:0!important}}
 </style></head>
 <body>${body}</body></html>`;
 }

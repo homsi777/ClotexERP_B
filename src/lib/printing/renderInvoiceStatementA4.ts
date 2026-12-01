@@ -8,7 +8,6 @@ const t = (key: string, params?: Record<string, unknown>) => i18n.t(key, { ns: '
 import { resolveDisplayMaterialCode } from '../importDisplay';
 import { displayStoredInvoiceNo } from '../invoiceDbMappers';
 import { documentFooterStyles, renderDocumentFooterHtml } from './renderDocumentFooter';
-import { paginateInvoiceStatementRows } from './invoiceStatementPagination';
 
 const NAVY = '#4C3890';
 const GOLD = '#B89854';
@@ -580,6 +579,7 @@ export function renderInvoiceStatementA4Html(opts: {
         </table>
       </div>
 
+      <div class="end-block">
       <div class="bottom-row">
         <div class="notes-box">
           <div class="notes-title">${t('invoiceStatement.noteLabel')}</div>
@@ -592,11 +592,13 @@ export function renderInvoiceStatementA4Html(opts: {
       <div class="signatures">
         <div class="signature-box">${AR_INVOICE_STATEMENT.deliveredBy} ${t('invoiceStatement.sealSignature')}</div>
         <div class="signature-box">${AR_INVOICE_STATEMENT.receivedBy} ${t('invoiceStatement.sealSignature')}</div>
+      </div>
+      ${renderDocumentFooterHtml('invoice')}
       </div>`;
 
-  // المسودة أطول قليلًا بسبب شريط التنبيه، لذلك لها سعة أقل بسطرين.
-  const summaryCost = summaryRowsData.length + 9 + (hasAdvancePayment ? 2 : 0);
-  const pagePlan = paginateInvoiceStatementRows(detailRows, summaryCost, isDraft);
+  // تدفّق طبيعي: صفحة واحدة تمتد بحسب المحتوى، والمتصفح يقسّمها على A4 بالارتفاع الفعلي (سطر الجدول لا يُقسَم،
+  // رأس الجدول يتكرر، والملاحظات والتوقيعات والتذييل تبقى معاً عند نهاية المستند).
+  const pagePlan = [{ rows: detailRows, includeSummary: true, includeFooter: false }];
   const pageContents = pagePlan.map((page) => {
     const detailsHtml = page.rows.length
       ? renderMainTable(page.rows.map((row) => row.html).join(''))
@@ -604,13 +606,11 @@ export function renderInvoiceStatementA4Html(opts: {
     return `${detailsHtml}${page.includeSummary ? summaryAndTotalsHtml : ''}`;
   });
 
-  const totalPages = pageContents.length;
   const pagesHtml = pageContents
     .map(
       (content, pageIndex) => `
   <div class="page${pageIndex === 0 ? '' : ' page--continuation'}" data-clotex-doc="invoice-statement-a4">
     ${isDraft ? `<div class="draft-watermark">${escapeHtml(draftLabel)}</div>` : ''}
-    ${totalPages > 1 ? `<div class="page-no-box">${pageIndex + 1} / ${totalPages}</div>` : ''}
     <div class="page-body">
       ${pageIndex === 0 ? `
       <div class="doc-head">
@@ -628,7 +628,6 @@ export function renderInvoiceStatementA4Html(opts: {
       ${metaRowsHtml}` : ''}
       ${content}
     </div>
-    ${pagePlan[pageIndex]?.includeFooter ? renderDocumentFooterHtml('invoice') : ''}
   </div>`,
     )
     .join('');
@@ -641,7 +640,7 @@ export function renderInvoiceStatementA4Html(opts: {
   <meta name="format-detection" content="telephone=no,email=no,address=no" />
   <title>${escapeHtml(title)}</title>
   <style>
-    @page { size: A4 portrait; margin: 0; }
+    @page { size: A4 portrait; margin: 6mm 10mm 8mm; @bottom-left { content: counter(page) ' / ' counter(pages); font-size: 9px; font-weight: 700; } }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
       width: 210mm;
@@ -657,38 +656,27 @@ export function renderInvoiceStatementA4Html(opts: {
     }
     .page {
       width: 210mm;
-      min-height: 295mm;
-      height: 295mm;
-      display: flex;
-      flex-direction: column;
+      height: auto;
+      min-height: 0;
       padding: 7mm 10mm 5mm;
       position: relative;
-      overflow: hidden;
-      page-break-after: always;
-      break-after: page;
+      overflow: visible;
     }
-    .page:last-child { page-break-after: auto; break-after: auto; }
+    .main-table thead, .summary-table thead { display: table-header-group; }
+    .data-table tr { break-inside: avoid; page-break-inside: avoid; }
+    .section-title { break-after: avoid; page-break-after: avoid; }
+    .end-block { break-inside: avoid; page-break-inside: avoid; }
     .page-body { flex: 1 1 auto; min-height: 0; }
     .page--continuation .page-body { padding-top: 7mm; }
-    .page-no-box {
-      position: absolute;
-      bottom: 16mm;
-      left: 10mm;
-      font-size: 9px;
-      font-weight: 700;
-      color: #111;
-      direction: ltr;
-      unicode-bidi: embed;
-    }
-    .doc-head { display: flex; justify-content: space-between; align-items: center; margin: 0 0 8px; direction: rtl; }
+    .doc-head { display: flex; justify-content: space-between; align-items: center; margin: 0 0 4px; direction: rtl; }
     .doc-head-text { text-align: right; }
     .doc-head-brand { display: flex; align-items: center; gap: 10px; direction: ltr; }
-    .brand-logo { height: 92px; width: auto; object-fit: contain; }
+    .brand-logo { height: 58px; width: auto; object-fit: contain; }
     .brand-tag { font-size: 11px; color: ${NAVY}; font-weight: 500; }
-    .doc-title { text-align: right; font-size: 24px; font-weight: 900; color: ${NAVY}; margin: 0 0 6px; line-height: 1.2; }
+    .doc-title { text-align: right; font-size: 24px; font-weight: 900; color: ${NAVY}; margin: 0 0 3px; line-height: 1.2; }
     .doc-sub { display: flex; gap: 8px; justify-content: flex-start; font-size: 13px; color: #222; direction: ltr; font-weight: 500; }
     .doc-sub-sep { color: #555; }
-    .gold-rule { height: 2px; background: ${GOLD}; margin: 0 0 12px; }
+    .gold-rule { height: 2px; background: ${GOLD}; margin: 0 0 8px; }
     .draft-banner {
       text-align: center;
       font-size: 14px;
@@ -702,7 +690,7 @@ export function renderInvoiceStatementA4Html(opts: {
       letter-spacing: 0.3px;
     }
     .draft-watermark {
-      position: absolute;
+      position: fixed;
       top: 42%;
       left: 50%;
       transform: translate(-50%, -50%) rotate(-28deg);
@@ -724,13 +712,13 @@ export function renderInvoiceStatementA4Html(opts: {
     .meta-row {
       display: flex;
       gap: 12px;
-      margin-bottom: 10px;
+      margin-bottom: 6px;
       direction: rtl;
     }
     .meta-card { flex: 1; border: none; }
     .meta-card td {
       border-bottom: 1px solid ${CELL_LINE};
-      padding: 6px 4px;
+      padding: 4px 4px;
       font-size: 10.5px;
       line-height: 1.3;
       vertical-align: middle;
@@ -747,8 +735,8 @@ export function renderInvoiceStatementA4Html(opts: {
       margin-bottom: 4px;
     }
     .summary-section {
-      margin-top: 14px;
-      margin-bottom: 12px;
+      margin-top: 8px;
+      margin-bottom: 8px;
     }
     .data-table thead th {
       background: ${NAVY};
@@ -909,11 +897,11 @@ export function renderInvoiceStatementA4Html(opts: {
       display: flex;
       justify-content: space-between;
       gap: 24px;
-      margin: 20px 0 6px;
+      margin: 10px 0 4px;
     }
     .signature-box {
       flex: 0 0 40%;
-      min-height: 58px;
+      min-height: 46px;
       border: 1px solid ${CELL_LINE};
       display: flex;
       align-items: center;
@@ -957,16 +945,8 @@ export function renderInvoiceStatementA4Html(opts: {
         height: auto;
         overflow: visible;
       }
-      .page {
-        page-break-after: always;
-        break-after: page;
-        page-break-inside: avoid;
-        overflow: hidden;
-      }
-      .page:last-child {
-        page-break-after: auto;
-        break-after: auto;
-      }
+      html, body { width: auto; max-width: none; margin: 0; }
+      .page { width: auto; padding: 0; }
       .doc-footer-bar {
         page-break-inside: avoid;
       }
