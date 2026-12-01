@@ -15,7 +15,7 @@ export interface ApiCustomer {
   created_at: string;
   updated_at: string;
   /** مندوب المبيعات (موظف من الموارد البشرية) — اختياري. */
-  sales_rep_employee_id?: string | null;
+  sales_rep_id?: string | null;
   sales_rep_name?: string | null;
 }
 
@@ -30,7 +30,7 @@ export interface CustomerPayload {
   telegramEnabled?: boolean;
   telegramLabel?: string;
   /** undefined = بلا تغيير، null = إزالة المندوب. */
-  salesRepEmployeeId?: string | null;
+  salesRepId?: string | null;
 }
 
 function normalizeCustomerPayload(payload: CustomerPayload): CustomerPayload {
@@ -47,7 +47,7 @@ function normalizeCustomerPayload(payload: CustomerPayload): CustomerPayload {
     telegramChatId: text(payload.telegramChatId),
     telegramEnabled: Boolean(payload.telegramEnabled),
     telegramLabel: text(payload.telegramLabel),
-    ...(payload.salesRepEmployeeId !== undefined ? { salesRepEmployeeId: payload.salesRepEmployeeId } : {}),
+    ...(payload.salesRepId !== undefined ? { salesRepId: payload.salesRepId } : {}),
   };
 }
 
@@ -208,10 +208,16 @@ export async function deleteCustomerAccount(id: string): Promise<CustomerPurgeSu
   return res.data;
 }
 
-export interface SalesRepCandidate { id: string; employee_code: string; full_name: string; department: string | null }
+export interface SalesRepCandidate { id: string; full_name: string; phone?: string | null; notes?: string | null; is_active?: boolean }
 
-/** موظفون نشطون يصلحون مندوبين (بلا أي بيانات أجور). */
+/** مندوبو المبيعات النشطون (قائمة مستقلة). */
 export async function listSalesReps(): Promise<SalesRepCandidate[]> {
   const res = await apiFetch<{ ok: boolean; data: SalesRepCandidate[] }>('/api/customers/sales-reps');
+  return res.data;
+}
+
+/** إضافة مندوب مبيعات (قائمة مستقلة عن الموارد البشرية). */
+export async function createSalesRep(fullName: string, phone?: string): Promise<SalesRepCandidate> {
+  const res = await apiFetch<{ ok: boolean; data: SalesRepCandidate }>('/api/customers/sales-reps', { method: 'POST', body: JSON.stringify({ fullName, phone: phone || null }) });
   return res.data;
 }

@@ -39,7 +39,7 @@ test('customer sales rep: snapshot per sale, history preserved on change, net of
     await q("INSERT INTO users(id,company_id,username,password_hash,role,is_active) VALUES ($1,$2,'adm','x','admin',true)", [adm, co]);
     await q("INSERT INTO warehouses(id,company_id,code,name) VALUES ($1,$2,'W1','م')", [wh, co]);
     await q("INSERT INTO fabric_items(id,company_id,name,internal_code,is_active) VALUES ($1,$2,'خامة','A1',true)", [it, co]);
-    await q("INSERT INTO payroll_employees(id,company_id,employee_code,full_name,base_salary,currency_code,is_active,status) VALUES ($1,$4,'R1','مندوب أول',100,'USD',true,'ACTIVE'),($2,$4,'R2','مندوب ثانٍ',100,'USD',true,'ACTIVE'),($3,$4,'R3','مندوب موقوف',100,'USD',false,'TERMINATED')", [r1, r2, r3, co]);
+    await q("INSERT INTO sales_reps(id,company_id,full_name,is_active) VALUES ($1,$4,'مندوب أول',true),($2,$4,'مندوب ثانٍ',true),($3,$4,'مندوب موقوف',false)", [r1, r2, r3, co]);
     const roll = async (code: string) => (await q("INSERT INTO fabric_rolls(company_id,item_id,warehouse_id,barcode,length_m,width_cm,gsm,status,unit_cost,currency_code) VALUES ($1,$2,$3,$4,100,150,200,'AVAILABLE',5,'EGP') RETURNING id", [co, it, wh, code]))[0].id as string;
     const rolls = [await roll('0000001'), await roll('0000002'), await roll('0000003')];
     const { setCompanyActivationStatus } = await import('../services/activationService.js');
@@ -53,20 +53,26 @@ test('customer sales rep: snapshot per sale, history preserved on change, net of
 
     // ───── بطاقة الزبون ─────
     const reps = (await call('GET', '/api/customers/sales-reps')).json().data as Array<{ id: string }>;
-    assert.deepEqual(reps.map((r) => r.id).sort(), [r1, r2].sort(), 'الموظفون النشطون فقط وبلا أجور');
-    const c1 = await call('POST', '/api/customers', { ...cust, name: 'زبون 1', salesRepEmployeeId: r1 });
+    assert.deepEqual(reps.map((r) => r.id).sort(), [r1, r2].sort(), 'المندوبون النشطون فقط');
+    const newRep = await call('POST', '/api/customers/sales-reps', { fullName: 'مندوب جديد', phone: '0999' });
+    assert.equal(newRep.statusCode, 201, newRep.body);
+    assert.equal((await call('POST', '/api/customers/sales-reps', { fullName: 'مندوب جديد' })).statusCode, 400, 'اسم مكرر مرفوض');
+    const nrId = newRep.json().data.id as string;
+    assert.equal((await call('PUT', `/api/customers/sales-reps/${nrId}`, { isActive: false })).statusCode, 200);
+    assert.equal(((await call('GET', '/api/customers/sales-reps?all=1')).json().data as unknown[]).length, 4, 'all=1 يشمل غير النشطين');
+    const c1 = await call('POST', '/api/customers', { ...cust, name: 'زبون 1', salesRepId: r1 });
     assert.equal(c1.statusCode, 201, c1.body);
     const custA = c1.json().data.id as string;
-    assert.equal(c1.json().data.sales_rep_employee_id, r1);
-    assert.equal((await call('POST', '/api/customers', { ...cust, name: 'x', salesRepEmployeeId: r3 })).statusCode, 400, 'موظف موقوف مرفوض');
-    assert.equal((await call('POST', '/api/customers', { ...cust, name: 'x', salesRepEmployeeId: randomUUID() })).statusCode, 400, 'موظف غير موجود');
+    assert.equal(c1.json().data.sales_rep_id, r1);
+    assert.equal((await call('POST', '/api/customers', { ...cust, name: 'x', salesRepId: r3 })).statusCode, 400, 'مندوب موقوف مرفوض');
+    assert.equal((await call('POST', '/api/customers', { ...cust, name: 'x', salesRepId: randomUUID() })).statusCode, 400, 'موظف غير موجود');
     const c2 = await call('POST', '/api/customers', { ...cust, name: 'زبون 2' });
     assert.equal(c2.statusCode, 201, 'المندوب اختياري');
     const custB = c2.json().data.id as string;
-    assert.equal(c2.json().data.sales_rep_employee_id, null);
+    assert.equal(c2.json().data.sales_rep_id, null);
     // تعديل بلا ذكر المندوب لا يزيله
     assert.equal((await call('PUT', `/api/customers/${custA}`, { ...cust, name: 'زبون 1 (معدّل)' })).statusCode, 200);
-    assert.equal((await call('GET', `/api/customers/${custA}`)).json().data.sales_rep_employee_id, r1);
+    assert.equal((await call('GET', `/api/customers/${custA}`)).json().data.sales_rep_id, r1);
     const list = (await call('GET', `/api/customers?salesRepId=${r1}`)).json().data as Array<{ id: string; sales_rep_name: string }>;
     assert.deepEqual(list.map((x) => x.id), [custA]);
     assert.equal(list[0].sales_rep_name, 'مندوب أول');
@@ -80,17 +86,17 @@ test('customer sales rep: snapshot per sale, history preserved on change, net of
       lines: [{ fabricRollId: rollId, fabricItemId: it, description: 'قماش', quantity: qty, unit: 'meter', unitPrice: 100, lineDiscount: 0, lineTax: 0, lineTotal: qty * 100 }],
     });
     const s1 = await sale(custA, rolls[0], 10);
-    assert.equal((await q('SELECT sales_rep_employee_id FROM sales_invoices WHERE id=$1', [s1.id]))[0].sales_rep_employee_id, r1, 'لقطة عند الإنشاء');
+    assert.equal((await q('SELECT sales_rep_id FROM sales_invoices WHERE id=$1', [s1.id]))[0].sales_rep_id, r1, 'لقطة عند الإنشاء');
     await confirmSalesInvoice(fakeClient as never, co, adm, s1.id);
     // تغيير مندوب الزبون: المبيعات السابقة تبقى للمندوب السابق
-    assert.equal((await call('PUT', `/api/customers/${custA}`, { ...cust, name: 'زبون 1', salesRepEmployeeId: r2 })).statusCode, 200);
-    assert.equal((await q('SELECT sales_rep_employee_id FROM sales_invoices WHERE id=$1', [s1.id]))[0].sales_rep_employee_id, r1, 'مبيعات سابقة للمندوب السابق');
+    assert.equal((await call('PUT', `/api/customers/${custA}`, { ...cust, name: 'زبون 1', salesRepId: r2 })).statusCode, 200);
+    assert.equal((await q('SELECT sales_rep_id FROM sales_invoices WHERE id=$1', [s1.id]))[0].sales_rep_id, r1, 'مبيعات سابقة للمندوب السابق');
     const s2 = await sale(custA, rolls[1], 5);
     await confirmSalesInvoice(fakeClient as never, co, adm, s2.id);
-    assert.equal((await q('SELECT sales_rep_employee_id FROM sales_invoices WHERE id=$1', [s2.id]))[0].sales_rep_employee_id, r2, 'مبيعات جديدة للمندوب الجديد');
+    assert.equal((await q('SELECT sales_rep_id FROM sales_invoices WHERE id=$1', [s2.id]))[0].sales_rep_id, r2, 'مبيعات جديدة للمندوب الجديد');
     const s3 = await sale(custB, rolls[2], 2);
     await confirmSalesInvoice(fakeClient as never, co, adm, s3.id);
-    assert.equal((await q('SELECT sales_rep_employee_id FROM sales_invoices WHERE id=$1', [s3.id]))[0].sales_rep_employee_id, null, 'زبون بلا مندوب');
+    assert.equal((await q('SELECT sales_rep_id FROM sales_invoices WHERE id=$1', [s3.id]))[0].sales_rep_id, null, 'زبون بلا مندوب');
 
     // ───── المرتجعات: المرتبط بفاتورة يتبع مندوبها، وغير المرتبط يتبع مندوب الزبون الحالي ─────
     const ret = async (no: string, original: string | null, qty: number) => {
@@ -104,8 +110,8 @@ test('customer sales rep: snapshot per sale, history preserved on change, net of
     };
     const rLinked = await ret('R-1', s1.id, 2); // فاتورة المندوب الأول
     const rFree = await ret('R-2', null, 1); // زبون مندوبه الحالي الثاني
-    assert.equal((await q('SELECT sales_rep_employee_id FROM return_invoices WHERE id=$1', [rLinked]))[0].sales_rep_employee_id, r1);
-    assert.equal((await q('SELECT sales_rep_employee_id FROM return_invoices WHERE id=$1', [rFree]))[0].sales_rep_employee_id, r2);
+    assert.equal((await q('SELECT sales_rep_id FROM return_invoices WHERE id=$1', [rLinked]))[0].sales_rep_id, r1);
+    assert.equal((await q('SELECT sales_rep_id FROM return_invoices WHERE id=$1', [rFree]))[0].sales_rep_id, r2);
 
     // ───── التقرير: صافي بعد المرتجعات، عملات ووحدات منفصلة ─────
     const rep = (await call('GET', '/api/reports/sales/by-agent')).json().report.rows as Array<Record<string, unknown>>;

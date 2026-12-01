@@ -200,8 +200,8 @@ export async function getPartyBalances(
   if (kind === 'CUSTOMER' && opts.salesRepId) {
     const ids = new Set((await db.query<{ id: string }>(
       opts.salesRepId === 'none'
-        ? `SELECT id FROM customers WHERE company_id=$1 AND sales_rep_employee_id IS NULL`
-        : `SELECT id FROM customers WHERE company_id=$1 AND sales_rep_employee_id=$2::uuid`,
+        ? `SELECT id FROM customers WHERE company_id=$1 AND sales_rep_id IS NULL`
+        : `SELECT id FROM customers WHERE company_id=$1 AND sales_rep_id=$2::uuid`,
       opts.salesRepId === 'none' ? [companyId] : [companyId, opts.salesRepId])).rows.map((x) => x.id));
     rows = rows.filter((r) => ids.has(r.id));
   }

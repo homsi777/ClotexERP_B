@@ -312,9 +312,9 @@ export async function reportSalesByItem(
   }
   // فلتر المندوب بلقطة الفاتورة: مبيعات المندوب كما نُسبت وقت البيع (حتى لو تغيّر مندوب الزبون لاحقاً)
   if (q.salesRepId === 'none') {
-    filters.push(`si.sales_rep_employee_id IS NULL`);
+    filters.push(`si.sales_rep_id IS NULL`);
   } else if (isUuidLike(q.salesRepId)) {
-    filters.push(`si.sales_rep_employee_id = $${p++}::uuid`);
+    filters.push(`si.sales_rep_id = $${p++}::uuid`);
     params.push(q.salesRepId);
   }
   if (isUuidLike(q.fabricItemId) || isUuidLike(q.itemId)) {
@@ -655,8 +655,8 @@ export async function reportSalesByAgent(
   if (fromD) { const n = push(fromD); sFilters.push(`si.invoice_date >= $${n}::date`); rFilters.push(`ri.return_date >= $${n}::date`); }
   if (toD) { const n = push(toD); sFilters.push(`si.invoice_date <= $${n}::date`); rFilters.push(`ri.return_date <= $${n}::date`); }
   if (isUuidLike(q.customerId)) { const n = push(q.customerId); sFilters.push(`si.customer_id = $${n}::uuid`); rFilters.push(`ri.customer_id = $${n}::uuid`); }
-  const repExprS = `si.sales_rep_employee_id`;
-  const repExprR = `CASE WHEN ri.original_sales_invoice_id IS NOT NULL THEN osi.sales_rep_employee_id ELSE ri.sales_rep_employee_id END`;
+  const repExprS = `si.sales_rep_id`;
+  const repExprR = `CASE WHEN ri.original_sales_invoice_id IS NOT NULL THEN osi.sales_rep_id ELSE ri.sales_rep_id END`;
   if (q.salesRepId === 'none') { sFilters.push(`${repExprS} IS NULL`); rFilters.push(`(${repExprR}) IS NULL`); }
   else if (isUuidLike(q.salesRepId)) { const n = push(q.salesRepId); sFilters.push(`${repExprS} = $${n}::uuid`); rFilters.push(`(${repExprR}) = $${n}::uuid`); }
   const sWhere = sFilters.join(' AND ');
@@ -682,7 +682,7 @@ export async function reportSalesByAgent(
         WHERE ${rWhere} GROUP BY 1, 2, 3`, params),
   ]);
 
-  const names = new Map((await pool.query<{ id: string; full_name: string }>(`SELECT id, full_name FROM payroll_employees WHERE company_id=$1`, [companyId])).rows.map((r) => [r.id, r.full_name]));
+  const names = new Map((await pool.query<{ id: string; full_name: string }>(`SELECT id, full_name FROM sales_reps WHERE company_id=$1`, [companyId])).rows.map((r) => [r.id, r.full_name]));
   type Acc = Record<string, number>;
   const acc = new Map<string, { rep: string | null; cur: string; v: Acc }>();
   const cell = (rep: string | null, cur: string) => {
