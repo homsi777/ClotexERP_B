@@ -74,6 +74,19 @@ export async function toggleWarehouseStatus(id: string): Promise<{ id: string; i
   return res.data;
 }
 
+export interface WarehouseUsage { refs: Array<{ table: string; label: string; count: number }>; total: number; canDelete: boolean }
+
+/** ما يرجع إلى المستودع من أتواب وحركات وفواتير… (الفارغ فقط يُحذف، وإلا يُخفى). */
+export async function getWarehouseUsage(id: string): Promise<WarehouseUsage> {
+  const res = await apiFetch<{ ok: boolean; data: WarehouseUsage }>(`/api/warehouses/${id}/usage`);
+  return res.data;
+}
+
+/** حذف نهائي للمستودع الفارغ فقط؛ يرمي خطأ 409 إن كان له تاريخ. */
+export async function deleteWarehouse(id: string): Promise<void> {
+  await apiFetch(`/api/warehouses/${id}`, { method: 'DELETE' });
+}
+
 export async function listLocations(warehouseId: string): Promise<ApiWarehouseLocation[]> {
   const res = await apiFetch<{ ok: boolean; data: ApiWarehouseLocation[] }>(
     `/api/warehouses/${warehouseId}/locations`,

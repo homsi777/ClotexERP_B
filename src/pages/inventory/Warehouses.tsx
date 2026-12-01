@@ -8,6 +8,9 @@ import {
   createWarehouse,
   listWarehouses,
   toggleWarehouseStatus,
+  getWarehouseUsage,
+  deleteWarehouse,
+  type WarehouseUsage,
   updateWarehouse,
 } from '../../lib/api/warehousesApi';
 import { getPendingZoneAlerts } from '../../lib/api/warehouseZonesApi';
@@ -83,6 +86,36 @@ export const Warehouses = () => {
       const res = await toggleWarehouseStatus(id);
       setWarehouses(w => w.map(x => x.id === id ? { ...x, is_active: res.is_active } : x));
     } catch { /* no-op */ }
+  };
+
+  // حذف أو إخفاء: المستودع الفارغ يُحذف (أو يُخفى)، ومن له بضائع/حركات يُخفى فقط مع ملاحظة بذلك
+  const [removeTarget, setRemoveTarget] = useState<{ wh: ApiWarehouse; usage: WarehouseUsage } | null>(null);
+  const [removeBusy, setRemoveBusy] = useState(false);
+  const [removeMsg, setRemoveMsg] = useState<string | null>(null);
+  const openRemove = async (wh: ApiWarehouse) => {
+    setRemoveMsg(null);
+    try { setRemoveTarget({ wh, usage: await getWarehouseUsage(wh.id) }); }
+    catch (e) { setRemoveMsg(e instanceof Error ? e.message : 'تعذّر قراءة بيانات المستودع'); }
+  };
+  const doHide = async () => {
+    if (!removeTarget) return;
+    setRemoveBusy(true);
+    try {
+      if (removeTarget.wh.is_active) await toggleWarehouseStatus(removeTarget.wh.id);
+      setRemoveMsg(`أُخفي المستودع «${removeTarget.wh.name}» ولم تُحذف أي بيانات. يمكن إظهاره من زر الحالة.`);
+      setRemoveTarget(null); load();
+    } catch (e) { setRemoveMsg(e instanceof Error ? e.message : 'تعذّر الإخفاء'); }
+    finally { setRemoveBusy(false); }
+  };
+  const doDelete = async () => {
+    if (!removeTarget) return;
+    setRemoveBusy(true);
+    try {
+      await deleteWarehouse(removeTarget.wh.id);
+      setRemoveMsg(`حُذف المستودع الفارغ «${removeTarget.wh.name}».`);
+      setRemoveTarget(null); load();
+    } catch (e) { setRemoveMsg(e instanceof Error ? e.message : 'تعذّر الحذف'); }
+    finally { setRemoveBusy(false); }
   };
 
   const activeCount = warehouses.filter(w => w.is_active).length;
@@ -188,6 +221,10 @@ export const Warehouses = () => {
                       <button onClick={() => openEdit(wh)} className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition">
                         <Pencil className="w-4 h-4" />
                       </button>
+                      <button type="button" onClick={() => void openRemove(wh)} data-testid={`warehouse-remove-${wh.code}`}
+                        className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-bold text-rose-700 hover:bg-rose-50">
+                        حذف / إخفاء
+                      </button>
                       <Link to={`/inventory/zones?warehouseId=${wh.id}`} className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-white">
                         {t('zonesLink', { defaultValue: 'العنابر' })}
                       </Link>
@@ -261,6 +298,30 @@ export const Warehouses = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {removeMsg && <div className="fixed bottom-4 left-4 z-[60] max-w-md rounded-lg bg-slate-900 px-4 py-3 text-sm text-white shadow-lg" role="status" onClick={() => setRemoveMsg(null)}>{removeMsg}</div>}
+      {removeTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" data-testid="warehouse-remove-modal">
+          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl" dir="rtl">
+            <h3 className="mb-2 text-lg font-bold text-slate-900">حذف أو إخفاء «{removeTarget.wh.name}»</h3>
+            {removeTarget.usage.canDelete ? (
+              <p className="mb-4 text-sm text-slate-600">المستودع فارغ: لا بضائع ولا حركات ولا فواتير مرتبطة به. يمكنك حذفه نهائياً، أو إخفاؤه فقط.</p>
+            ) : (
+              <div className="mb-4 space-y-2 text-sm">
+                <p className="rounded-lg bg-amber-50 p-3 text-amber-900">لهذا المستودع بضائع أو حركات مخزنية، لذلك <b>لا يمكن حذفه</b>. يُخفى فقط وتبقى كل بياناته وتقاريره التاريخية كما هي.</p>
+                <ul className="list-disc pr-5 text-slate-600">
+                  {removeTarget.usage.refs.map((r) => <li key={r.table}>{r.label}: {r.count.toLocaleString()}</li>)}
+                </ul>
+              </div>
+            )}
+            <div className="flex flex-wrap justify-end gap-2">
+              <button type="button" onClick={() => setRemoveTarget(null)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50">إلغاء</button>
+              {removeTarget.wh.is_active && <button type="button" disabled={removeBusy} onClick={() => void doHide()} data-testid="warehouse-hide" className="rounded-lg bg-amber-600 px-4 py-2 text-sm font-bold text-white hover:bg-amber-700 disabled:opacity-50">إخفاء المستودع</button>}
+              {removeTarget.usage.canDelete && <button type="button" disabled={removeBusy} onClick={() => void doDelete()} data-testid="warehouse-delete" className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-bold text-white hover:bg-rose-700 disabled:opacity-50">حذف نهائي</button>}
+            </div>
           </div>
         </div>
       )}
