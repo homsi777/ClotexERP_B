@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CheckCircle2, Loader2, Plus, QrCode, Search, ArrowRight, X } from 'lucide-react';
-import type { FabricRollDto } from '../../lib/api/fabricRollsApi';
+import { bulkLookupRolls, type FabricRollDto } from '../../lib/api/fabricRollsApi';
 import { TransferFabricSelection } from '../../components/TransferFabricSelection';
 import { eligibleTransferRoll } from '../../lib/inventory/transferSelection';
 import { listLocations, listWarehouses, type ApiWarehouse, type ApiWarehouseLocation } from '../../lib/api/warehousesApi';
@@ -58,6 +58,11 @@ export const Transfers = () => {
   const [availableTotal, setAvailableTotal] = useState<number | null>(null);
   const [scanInput, setScanInput] = useState('');
   const [scanBusy, setScanBusy] = useState(false);
+  // إدخال باركودات بالجملة (لصق قائمة): كل باركود يُتحقَّق من أهليته للنقل من المستودع/الموقع المصدر
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkText, setBulkText] = useState('');
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkReport, setBulkReport] = useState<{ total: number; added: number; duplicates: number; rejected: Array<{ barcode: string; reason: string }> } | null>(null);
   const [rollSearch, setRollSearch] = useState('');
   const [rollSearchDebounced, setRollSearchDebounced] = useState('');
   const [searchResults, setSearchResults] = useState<FabricRollDto[]>([]);
@@ -275,6 +280,45 @@ export const Transfers = () => {
       setErr(e instanceof ApiRequestError ? e.message : t('errors.searchFailed'));
     } finally {
       setScanBusy(false);
+    }
+  };
+
+  /** معالجة قائمة باركودات ملصوقة: تُفصل بسطر/فاصلة/مسافة، وتُزال التكرارات، وتُعرض نتيجة كل باركود مرفوض. */
+  const handleBulkAdd = async () => {
+    if (bulkBusy || operationLock.current) return;
+    if (!fromWarehouseId) { setErr(t('errors.chooseSourceFirst')); return; }
+    const requestedScope = sourceScope.current;
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const raw of bulkText.split(/[\s,;،]+/)) {
+      const b = raw.trim();
+      if (b && !seen.has(b.toLowerCase())) { seen.add(b.toLowerCase()); list.push(b); }
+    }
+    if (!list.length) return;
+    setBulkBusy(true);
+    setErr(null);
+    try {
+      const found = await bulkLookupRolls(list);
+      if (requestedScope !== sourceScope.current) return;
+      const byBarcode = new Map(found.map((r) => [r.barcode.toLowerCase(), r]));
+      const toAdd: FabricRollDto[] = [];
+      const rejected: Array<{ barcode: string; reason: string }> = [];
+      let duplicates = 0;
+      for (const code of list) {
+        const roll = byBarcode.get(code.toLowerCase());
+        if (!roll) { rejected.push({ barcode: code, reason: 'غير موجود' }); continue; }
+        if (!eligibleTransferRoll(roll, fromWarehouseId, fromLocationId)) { rejected.push({ barcode: code, reason: 'ليس بالمستودع/الموقع المصدر أو غير متاح للنقل' }); continue; }
+        if (selectedIds.has(roll.id) || toAdd.some((r) => r.id === roll.id)) { duplicates += 1; continue; }
+        toAdd.push(roll);
+      }
+      if (toAdd.length) setSelectedRolls((prev) => [...prev, ...toAdd.filter((r) => !prev.some((p) => p.id === r.id))]);
+      setBulkReport({ total: list.length, added: toAdd.length, duplicates, rejected });
+      // نُبقي في الخانة المرفوضة فقط ليتمكن المستخدم من مراجعتها وتصحيحها
+      setBulkText(rejected.map((x) => x.barcode).join('\n'));
+    } catch (e) {
+      setErr(e instanceof ApiRequestError ? e.message : t('errors.searchFailed'));
+    } finally {
+      setBulkBusy(false);
     }
   };
 
@@ -512,6 +556,33 @@ export const Transfers = () => {
                   </button>
                 </div>
                 {scanHint ? <p className="text-xs text-emerald-700">{scanHint}</p> : null}
+                <button type="button" onClick={() => setBulkOpen((v) => !v)} disabled={!fromWarehouseId}
+                  className="text-xs font-bold text-indigo-700 hover:underline disabled:opacity-50" data-testid="transfer-bulk-toggle">
+                  {bulkOpen ? 'إخفاء الإدخال الجماعي' : 'إدخال باركودات بالجملة (لصق قائمة)'}
+                </button>
+                {bulkOpen && (
+                  <div className="space-y-2 rounded-lg border border-indigo-200 bg-indigo-50/40 p-3" data-testid="transfer-bulk-panel">
+                    <textarea value={bulkText} onChange={(e) => setBulkText(e.target.value)} rows={6} dir="ltr" data-testid="transfer-bulk-text"
+                      placeholder={'ألصق الباركودات هنا — واحد بكل سطر أو مفصولة بمسافة/فاصلة'}
+                      className="w-full rounded-lg border border-slate-300 p-2 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button type="button" onClick={() => void handleBulkAdd()} disabled={bulkBusy || !bulkText.trim()} data-testid="transfer-bulk-add"
+                        className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50">
+                        {bulkBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}إضافة الباركودات
+                      </button>
+                      {bulkReport && (
+                        <span className="text-xs text-slate-700" data-testid="transfer-bulk-report">
+                          المُدخل {bulkReport.total} · أُضيف {bulkReport.added} · مكرر {bulkReport.duplicates} · مرفوض {bulkReport.rejected.length}
+                        </span>
+                      )}
+                    </div>
+                    {bulkReport && bulkReport.rejected.length > 0 && (
+                      <ul className="max-h-32 space-y-0.5 overflow-auto text-xs text-rose-700">
+                        {bulkReport.rejected.map((x) => <li key={x.barcode}><span className="font-mono" dir="ltr">{x.barcode}</span> — {x.reason}</li>)}
+                      </ul>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="space-y-2">
