@@ -68,6 +68,9 @@ export const RollCut: React.FC = () => {
     cuts: RollLabelPreviewDto[]; remaining: RollLabelPreviewDto[];
   } | null>(null);
   const [batchPrinting, setBatchPrinting] = useState<'cuts' | 'remaining' | null>(null);
+  // عدد النسخ لكل قطعة/ثوب (طلب بشير: عدة نسخ لكل ثوب متبقٍّ)
+  const [batchCutCopies, setBatchCutCopies] = useState(1);
+  const [batchRemainingCopies, setBatchRemainingCopies] = useState(1);
 
   const [log, setLog] = useState<RollCutLogItem[]>([]);
   const [logSearch, setLogSearch] = useState('');
@@ -275,10 +278,12 @@ export const RollCut: React.FC = () => {
   const printBatch = async (which: 'cuts' | 'remaining') => {
     if (!batchDone) return;
     const list = which === 'cuts' ? batchDone.cuts : batchDone.remaining;
+    const copies = Math.max(0, Math.min(99, Math.floor(which === 'cuts' ? batchCutCopies : batchRemainingCopies) || 0));
     if (!list.length) return;
+    if (!copies) { showToast({ type: 'warning', message: t('chooseCopies') }); return; }
     setBatchPrinting(which);
     try {
-      const r = await printRollLabels(list.flatMap((l) => repeatRollLabel(l, 1)), { template: batchDone.template });
+      const r = await printRollLabels(list.flatMap((l) => repeatRollLabel(l, copies)), { template: batchDone.template });
       showToast({ type: r.ok ? 'success' : 'error', message: r.ok ? t('printSent') : r.error || t('printFailed') });
     } catch (e) {
       showToast({ type: 'error', message: e instanceof Error ? e.message : t('printFailed') });
@@ -476,6 +481,16 @@ export const RollCut: React.FC = () => {
         <section className="bg-white rounded-xl border border-emerald-200 shadow-sm p-5 space-y-3">
           <h2 className="font-bold text-slate-900">تم القص الجماعي — الإرسالية {batchDone.dispatchNo}</h2>
           <p className="text-sm text-slate-600">القطع المقصوصة: {batchDone.cuts.length}، الأثواب المتبقية: {batchDone.remaining.length}</p>
+          <div className="flex flex-wrap gap-4 text-xs font-bold text-slate-600">
+            <label>نسخ لكل قطعة مقصوصة
+              <input type="number" min={0} max={99} value={batchCutCopies} onChange={(e) => setBatchCutCopies(Number(e.target.value))}
+                className="mt-1 block w-24 rounded-lg border border-slate-300 px-2 py-1.5 text-sm" dir="ltr" />
+            </label>
+            <label>نسخ لكل ثوب متبقٍّ
+              <input type="number" min={0} max={99} value={batchRemainingCopies} onChange={(e) => setBatchRemainingCopies(Number(e.target.value))}
+                className="mt-1 block w-24 rounded-lg border border-slate-300 px-2 py-1.5 text-sm" dir="ltr" />
+            </label>
+          </div>
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={() => void printBatch('cuts')} disabled={batchPrinting !== null || !batchDone.cuts.length}
               className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-bold text-white hover:bg-black disabled:opacity-50">
