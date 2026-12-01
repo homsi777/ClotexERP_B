@@ -1,0 +1,248 @@
+import type { PoolClient } from 'pg';
+import { randomUUID } from 'node:crypto';
+import {
+  ensureCompanyOpeningBalanceGlAccount,
+  getGlAccountIdByKey,
+  GL_KEYS,
+  resolveCashboxGlAccountId,
+} from './glCoaService.js';
+
+/**
+ * الأرصدة الافتتاحية الموحّدة. كل رصيد = سجل في opening_balances + قيد يومية حقيقي
+ * (source_type='OPENING') مقابل حساب «فروقات أرصدة افتتاحية»، بالعملة الأصلية بلا تحويل.
+ * - عميل/مورد: سطر الذمة يحمل party_type/party_id فيظهر بكشف الحساب والأرصدة والميزان.
+ * - صندوق/بنك: قيد GL فقط (حركة الصندوق التشغيلية تُنشأ بمسار إنشاء الصندوق ولا تتكرر هنا).
+ * - حساب GL: مدين/دائن مباشر على الحساب المحدد.
+ * - مخزون: قيمة رولات المستودع (طول × تكلفة المتر) مرة واحدة؛ كل رول يُعلَّم فلا يُقيَّم ثانية.
+ * لا تكرار: فهرس فريد على (جهة، عملة) للفعّال؛ التصحيح = إلغاء بقيد عكسي ثم إدخال جديد.
+ */
+
+export type OpeningKind = 'CUSTOMER' | 'SUPPLIER' | 'CASHBOX' | 'GL_ACCOUNT' | 'INVENTORY';
+export type OpeningSide = 'DEBIT' | 'CREDIT';
+
+type Code = 'VALIDATION' | 'NOT_FOUND' | 'DUPLICATE';
+function fail(message: string, code: Code): never {
+  throw Object.assign(new Error(message), { code });
+}
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+export type PostOpeningInput = {
+  companyId: string;
+  userId: string | null;
+  kind: Exclude<OpeningKind, 'INVENTORY'>;
+  subjectId: string;
+  currencyCode?: string;
+  amount: number;
+  /** عميل: DEBIT = عليه لنا. مورد: CREDIT = له علينا. صندوق: DEBIT = رصيد موجود. حساب GL: الجانب الطبيعي. */
+  side: OpeningSide;
+  asOfDate: string;
+  notes?: string | null;
+};
+
+type Line = { gl: string; debit: number; credit: number; cashboxId?: string | null; partyType?: string | null; partyId?: string | null; description: string };
+
+async function insertEntry(
+  client: PoolClient,
+  p: { companyId: string; userId: string | null; date: string; description: string; sourceId: string; currency: string; lines: Line[] },
+): Promise<string> {
+  const d = round2(p.lines.reduce((s, l) => s + l.debit, 0));
+  const c = round2(p.lines.reduce((s, l) => s + l.credit, 0));
+  if (d !== c) throw Object.assign(new Error(`قيد غير متوازن: مدين ${d} دائن ${c}`), { code: 'GL_UNBALANCED' });
+  const entryNo = `OB-${Date.now().toString(36).toUpperCase()}-${randomUUID().slice(0, 4).toUpperCase()}`;
+  const ins = await client.query<{ id: string }>(
+    `INSERT INTO journal_entries (company_id, entry_no, entry_date, description, source_type, source_id, status, created_by_user_id)
+     VALUES ($1,$2,$3::date,$4,'OPENING',$5::uuid,'POSTED',$6) RETURNING id`,
+    [p.companyId, entryNo, p.date, p.description, p.sourceId, p.userId],
+  );
+  const entryId = ins.rows[0].id;
+  let n = 0;
+  for (const l of p.lines) {
+    n++;
+    await client.query(
+      `INSERT INTO journal_lines (company_id, entry_id, line_no, gl_account_id, cashbox_id, party_type, party_id, description, debit, credit, currency_code)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [p.companyId, entryId, n, l.gl, l.cashboxId ?? null, l.partyType ?? null, l.partyId ?? null, l.description, l.debit, l.credit, p.currency],
+    );
+  }
+  return entryId;
+}
+
+async function audit(client: PoolClient, companyId: string, userId: string | null, action: string, id: string, details: Record<string, unknown>) {
+  await client.query(
+    `INSERT INTO audit_logs(company_id,user_id,action,entity_type,entity_id,details) VALUES($1,$2,$3,'opening_balance',$4,$5::jsonb)`,
+    [companyId, userId, action, id, JSON.stringify(details)],
+  );
+}
+
+/** يسجّل السجل والقيد؛ فشل الفهرس الفريد = رصيد افتتاحي فعّال موجود مسبقاً. */
+async function register(
+  client: PoolClient,
+  i: { companyId: string; userId: string | null; kind: OpeningKind; subjectId: string; currency: string; amount: number; side: OpeningSide; asOfDate: string; notes?: string | null },
+): Promise<string> {
+  try {
+    const r = await client.query<{ id: string }>(
+      `INSERT INTO opening_balances (company_id, kind, subject_id, currency_code, amount, side, as_of_date, notes, created_by_user_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7::date,$8,$9) RETURNING id`,
+      [i.companyId, i.kind, i.subjectId, i.currency, i.amount, i.side, i.asOfDate, i.notes ?? null, i.userId],
+    );
+    return r.rows[0].id;
+  } catch (e) {
+    if ((e as { code?: string }).code === '23505') {
+      fail('يوجد رصيد افتتاحي فعّال لهذه الجهة بهذه العملة — ألغِه أولاً (تصحيح) ثم أدخل القيمة الجديدة', 'DUPLICATE');
+    }
+    throw e;
+  }
+}
+
+export async function postOpeningBalance(client: PoolClient, input: PostOpeningInput): Promise<{ id: string; journalEntryId: string }> {
+  const amount = round2(input.amount);
+  if (!(amount > 0)) fail('المبلغ يجب أن يكون أكبر من صفر', 'VALIDATION');
+  if (input.side !== 'DEBIT' && input.side !== 'CREDIT') fail('اتجاه غير صالح', 'VALIDATION');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.asOfDate)) fail('تاريخ غير صالح', 'VALIDATION');
+  const cur = (input.currencyCode?.trim() || 'USD').toUpperCase();
+  const { companyId, subjectId } = input;
+
+  await ensureCompanyOpeningBalanceGlAccount(client, companyId);
+  const equity = await getGlAccountIdByKey(client, companyId, GL_KEYS.OPENING_BALANCE_EQUITY);
+  let mainGl: string;
+  let name: string;
+  let partyType: string | null = null;
+  let cashboxId: string | null = null;
+
+  if (input.kind === 'CUSTOMER' || input.kind === 'SUPPLIER') {
+    const t = input.kind === 'CUSTOMER' ? 'customers' : 'suppliers';
+    const r = await client.query<{ name: string }>(`SELECT name FROM ${t} WHERE id=$1 AND company_id=$2`, [subjectId, companyId]);
+    if (!r.rows.length) fail(input.kind === 'CUSTOMER' ? 'العميل غير موجود' : 'المورد غير موجود', 'NOT_FOUND');
+    name = r.rows[0].name;
+    partyType = input.kind;
+    mainGl = await getGlAccountIdByKey(client, companyId, input.kind === 'CUSTOMER' ? GL_KEYS.AR : GL_KEYS.AP);
+  } else if (input.kind === 'CASHBOX') {
+    const r = await client.query<{ name: string; account_kind: string; currency_code: string }>(
+      `SELECT name, account_kind, currency_code FROM cashboxes WHERE id=$1 AND company_id=$2`, [subjectId, companyId]);
+    if (!r.rows.length) fail('الصندوق غير موجود', 'NOT_FOUND');
+    name = r.rows[0].name;
+    if (cur !== r.rows[0].currency_code) fail(`عملة الرصيد يجب أن تطابق عملة الصندوق (${r.rows[0].currency_code})`, 'VALIDATION');
+    mainGl = await resolveCashboxGlAccountId(client, companyId, r.rows[0].account_kind);
+    cashboxId = subjectId;
+  } else {
+    const r = await client.query<{ name: string; is_posting: boolean; system_key: string | null }>(
+      `SELECT name, is_posting, system_key FROM gl_accounts WHERE id=$1 AND company_id=$2`, [subjectId, companyId]);
+    if (!r.rows.length) fail('الحساب المحاسبي غير موجود', 'NOT_FOUND');
+    if (!r.rows[0].is_posting) fail('الحساب تجميعي ولا يقبل قيوداً', 'VALIDATION');
+    if (r.rows[0].system_key === GL_KEYS.OPENING_BALANCE_EQUITY) fail('لا يصح رصيد افتتاحي على حساب فروقات الافتتاح نفسه', 'VALIDATION');
+    name = r.rows[0].name;
+    mainGl = subjectId;
+  }
+
+  const id = await register(client, { ...input, currency: cur, amount });
+  const desc = `رصيد افتتاحي — ${name}${input.notes ? ` (${input.notes})` : ''}`;
+  const main: Line = {
+    gl: mainGl, debit: input.side === 'DEBIT' ? amount : 0, credit: input.side === 'CREDIT' ? amount : 0,
+    cashboxId, partyType, partyId: partyType ? subjectId : null, description: desc,
+  };
+  const counter: Line = { gl: equity, debit: main.credit, credit: main.debit, description: desc };
+  const entryId = await insertEntry(client, { companyId, userId: input.userId, date: input.asOfDate, description: desc, sourceId: id, currency: cur, lines: [main, counter] });
+  await client.query(`UPDATE opening_balances SET journal_entry_id=$2 WHERE id=$1`, [id, entryId]);
+  await audit(client, companyId, input.userId, 'OPENING_BALANCE_POSTED', id, { kind: input.kind, subjectId, currency: cur, amount, side: input.side, asOfDate: input.asOfDate });
+  return { id, journalEntryId: entryId };
+}
+
+/** قيمة المخزون الافتتاحي لمستودع: رولات متاحة/محجوزة بتكلفة وطول، غير مُقيَّمة سابقاً، مجمّعة بعملة التكلفة. */
+export async function postInventoryOpening(
+  client: PoolClient,
+  input: { companyId: string; userId: string | null; warehouseId: string; asOfDate: string; notes?: string | null },
+): Promise<{ entries: Array<{ id: string; currency: string; amount: number; rolls: number }>; skippedWithoutCost: number }> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.asOfDate)) fail('تاريخ غير صالح', 'VALIDATION');
+  const w = await client.query<{ name: string }>(`SELECT name FROM warehouses WHERE id=$1 AND company_id=$2`, [input.warehouseId, input.companyId]);
+  if (!w.rows.length) fail('المستودع غير موجود', 'NOT_FOUND');
+  await ensureCompanyOpeningBalanceGlAccount(client, input.companyId);
+  const equity = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.OPENING_BALANCE_EQUITY);
+  const inv = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.INVENTORY);
+
+  const groups = (await client.query<{ cur: string; amount: string; n: string }>(
+    `SELECT COALESCE(currency_code,'USD') AS cur, ROUND(SUM(length_m * unit_cost),2)::text AS amount, COUNT(*)::text AS n
+       FROM fabric_rolls
+      WHERE company_id=$1 AND warehouse_id=$2 AND status IN ('AVAILABLE','RESERVED')
+        AND opening_balance_id IS NULL AND unit_cost IS NOT NULL AND unit_cost > 0 AND length_m > 0
+      GROUP BY 1`, [input.companyId, input.warehouseId])).rows;
+  const skipped = Number((await client.query<{ n: string }>(
+    `SELECT COUNT(*)::text AS n FROM fabric_rolls
+      WHERE company_id=$1 AND warehouse_id=$2 AND status IN ('AVAILABLE','RESERVED') AND opening_balance_id IS NULL
+        AND (unit_cost IS NULL OR unit_cost <= 0 OR length_m <= 0)`, [input.companyId, input.warehouseId])).rows[0].n);
+
+  const entries: Array<{ id: string; currency: string; amount: number; rolls: number }> = [];
+  for (const g of groups) {
+    const amount = round2(Number(g.amount));
+    if (!(amount > 0)) continue;
+    const id = await register(client, { companyId: input.companyId, userId: input.userId, kind: 'INVENTORY', subjectId: input.warehouseId, currency: g.cur, amount, side: 'DEBIT', asOfDate: input.asOfDate, notes: input.notes });
+    const desc = `رصيد افتتاحي مخزون — ${w.rows[0].name}`;
+    const entryId = await insertEntry(client, {
+      companyId: input.companyId, userId: input.userId, date: input.asOfDate, description: desc, sourceId: id, currency: g.cur,
+      lines: [{ gl: inv, debit: amount, credit: 0, description: desc }, { gl: equity, debit: 0, credit: amount, description: desc }],
+    });
+    await client.query(`UPDATE opening_balances SET journal_entry_id=$2 WHERE id=$1`, [id, entryId]);
+    await client.query(
+      `UPDATE fabric_rolls SET opening_balance_id=$3
+        WHERE company_id=$1 AND warehouse_id=$2 AND status IN ('AVAILABLE','RESERVED') AND opening_balance_id IS NULL
+          AND COALESCE(currency_code,'USD')=$4 AND unit_cost IS NOT NULL AND unit_cost > 0 AND length_m > 0`,
+      [input.companyId, input.warehouseId, id, g.cur]);
+    await audit(client, input.companyId, input.userId, 'OPENING_BALANCE_POSTED', id, { kind: 'INVENTORY', warehouseId: input.warehouseId, currency: g.cur, amount, rolls: Number(g.n) });
+    entries.push({ id, currency: g.cur, amount, rolls: Number(g.n) });
+  }
+  return { entries, skippedWithoutCost: skipped };
+}
+
+/** إلغاء/تصحيح: قيد عكسي بنفس المصدر OPENING (فيُصفّر الأثر بكشف الحساب)، ويبقى السجل للتدقيق. */
+export async function voidOpeningBalance(
+  client: PoolClient,
+  input: { companyId: string; userId: string | null; id: string; reason: string },
+): Promise<{ voidEntryId: string }> {
+  const reason = input.reason?.trim();
+  if (!reason) fail('سبب الإلغاء/التصحيح مطلوب', 'VALIDATION');
+  const r = await client.query<{ id: string; status: string; journal_entry_id: string | null; as_of_date: string; currency_code: string; kind: string }>(
+    `SELECT id, status, journal_entry_id, as_of_date::text, currency_code, kind FROM opening_balances WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+    [input.id, input.companyId]);
+  if (!r.rows.length) fail('الرصيد الافتتاحي غير موجود', 'NOT_FOUND');
+  const ob = r.rows[0];
+  if (ob.status !== 'ACTIVE') fail('الرصيد ملغى مسبقاً', 'VALIDATION');
+  if (!ob.journal_entry_id) fail('لا قيد مرتبط بهذا الرصيد', 'VALIDATION');
+
+  const lines = (await client.query<{ gl_account_id: string; cashbox_id: string | null; party_type: string | null; party_id: string | null; debit: string; credit: string }>(
+    `SELECT gl_account_id, cashbox_id, party_type, party_id, debit, credit FROM journal_lines WHERE entry_id=$1 AND company_id=$2 ORDER BY line_no`,
+    [ob.journal_entry_id, input.companyId])).rows;
+  const desc = `إلغاء/تصحيح رصيد افتتاحي — ${reason}`;
+  const entryId = await insertEntry(client, {
+    companyId: input.companyId, userId: input.userId, date: ob.as_of_date, description: desc, sourceId: randomUUID(), currency: ob.currency_code,
+    lines: lines.map((l) => ({ gl: l.gl_account_id, debit: Number(l.credit), credit: Number(l.debit), cashboxId: l.cashbox_id, partyType: l.party_type, partyId: l.party_id, description: desc })),
+  });
+  await client.query(
+    `UPDATE opening_balances SET status='VOIDED', voided_at=now(), voided_by_user_id=$3, void_reason=$4, void_entry_id=$5 WHERE id=$1 AND company_id=$2`,
+    [input.id, input.companyId, input.userId, reason, entryId]);
+  if (ob.kind === 'INVENTORY') {
+    await client.query(`UPDATE fabric_rolls SET opening_balance_id=NULL WHERE company_id=$1 AND opening_balance_id=$2`, [input.companyId, input.id]);
+  }
+  await audit(client, input.companyId, input.userId, 'OPENING_BALANCE_VOIDED', input.id, { reason, voidEntryId: entryId });
+  return { voidEntryId: entryId };
+}
+
+export async function listOpeningBalances(
+  client: PoolClient | { query: PoolClient['query'] },
+  companyId: string,
+  q: { kind?: string; status?: string },
+) {
+  const params: unknown[] = [companyId];
+  let where = 'ob.company_id=$1';
+  if (q.kind) { params.push(q.kind); where += ` AND ob.kind=$${params.length}`; }
+  if (q.status) { params.push(q.status); where += ` AND ob.status=$${params.length}`; }
+  const r = await client.query(
+    `SELECT ob.id, ob.kind, ob.subject_id, ob.currency_code, ob.amount, ob.side, ob.as_of_date, ob.status, ob.notes, ob.created_at, ob.voided_at, ob.void_reason,
+            COALESCE(c.name, s.name, cb.name, g.name, w.name) AS subject_name
+       FROM opening_balances ob
+       LEFT JOIN customers c ON ob.kind='CUSTOMER' AND c.id=ob.subject_id
+       LEFT JOIN suppliers s ON ob.kind='SUPPLIER' AND s.id=ob.subject_id
+       LEFT JOIN cashboxes cb ON ob.kind='CASHBOX' AND cb.id=ob.subject_id
+       LEFT JOIN gl_accounts g ON ob.kind='GL_ACCOUNT' AND g.id=ob.subject_id
+       LEFT JOIN warehouses w ON ob.kind='INVENTORY' AND w.id=ob.subject_id
+      WHERE ${where} ORDER BY ob.created_at DESC LIMIT 500`, params);
+  return r.rows;
+}

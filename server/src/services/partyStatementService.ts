@@ -231,7 +231,7 @@ function customerRowsQuery(period: 'opening' | 'period', filters: PartyStatement
 function supplierRowsQuery(period: 'opening' | 'period', filters: PartyStatementFilters) {
   const params: unknown[] = [];
   const p = { value: 1 };
-  const dateCondition = (alias: string, col: string) => {
+  const dateCondition = (alias: string, col: string, currencyAlias: string = alias) => {
     const conditions: string[] = [];
     if (period === 'opening' && filters.fromDate) {
       conditions.push(`${alias}.${col} < $${p.value}::date`);
@@ -250,7 +250,7 @@ function supplierRowsQuery(period: 'opening' | 'period', filters: PartyStatement
       }
     }
     if (filters.currency) {
-      conditions.push(`${alias}.currency_code = $${p.value}`);
+      conditions.push(`${currencyAlias}.currency_code = $${p.value}`);
       params.push(filters.currency);
       p.value++;
     }
@@ -315,6 +315,18 @@ function supplierRowsQuery(period: 'opening' | 'period', filters: PartyStatement
     WHERE r.company_id=$1 AND r.supplier_id=$2 AND r.return_type='PURCHASE_RETURN' AND r.status='CONFIRMED'
       AND COALESCE(r.settlement_type, 'CREDIT_BALANCE') <> 'NO_FINANCIAL_EFFECT'
     ${dateCondition('r', 'return_date')}
+
+    UNION ALL
+    SELECT je.entry_date AS row_date, je.created_at, 'SUPPLIER_JOURNAL' AS type, 'قيد مالي' AS type_label,
+           je.entry_no AS document_no, COALESCE(jl.description, je.description, 'قيد مالي على ذمة المورد') AS description,
+           jl.debit AS debit, jl.credit AS credit, jl.currency_code,
+           jl.debit AS debit_usd, jl.credit AS credit_usd,
+           je.source_type AS source_type, je.id AS source_id, je.status, je.description AS notes
+    FROM journal_lines jl
+    INNER JOIN journal_entries je ON je.id = jl.entry_id AND je.company_id = jl.company_id
+    WHERE jl.company_id=$1 AND jl.party_id=$2 AND jl.party_type='SUPPLIER'
+      AND je.status='POSTED' AND je.source_type IN ('MANUAL', 'OPENING', 'SYSTEM')
+    ${dateCondition('je', 'entry_date', 'jl')}
   `;
   return { sql, params };
 }
