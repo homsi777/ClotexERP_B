@@ -93,6 +93,7 @@ export function renderIntakeDispatchSlipA4Html(opts: {
     .signature .lbl { font-weight: 700; color: #555; margin-bottom: 3mm; }
     .signature .line { border-bottom: 0.3mm solid #999; height: 9mm; }
   /* A4 flow: header repeats, rows/blocks never split across pages */thead{display:table-header-group}tr,.signature,.signatures,.sign,.sig,.totals,.summary-box{break-inside:avoid;page-break-inside:avoid}h1,h2,h3,.section-title{break-after:avoid;page-break-after:avoid}
+/* A4 print margins: every page keeps the same margin (not only the first) */@page{margin:8mm 10mm}@media print{html,body{width:auto!important;max-width:none!important;min-height:0!important;height:auto!important}.page{width:auto!important;min-height:0!important;height:auto!important;padding:0!important;margin:0!important}}
 </style>
 </head>
 <body>
