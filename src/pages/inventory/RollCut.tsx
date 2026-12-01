@@ -62,6 +62,12 @@ export const RollCut: React.FC = () => {
   const [batch, setBatch] = useState<Array<{ roll: FabricRollDto; cutLengthM: number }>>([]);
   const [batchOwner, setBatchOwner] = useState<{ customerId: string; currency: string } | null>(null);
   const [batchSaving, setBatchSaving] = useState(false);
+  // نتيجة آخر قص جماعي: ستيكرات القطع المقصوصة (المطلوبة) منفصلة عن ستيكرات الأثواب المتبقية
+  const [batchDone, setBatchDone] = useState<{
+    dispatchId: string; dispatchNo: string; template: LabelTemplateDto | null;
+    cuts: RollLabelPreviewDto[]; remaining: RollLabelPreviewDto[];
+  } | null>(null);
+  const [batchPrinting, setBatchPrinting] = useState<'cuts' | 'remaining' | null>(null);
 
   const [log, setLog] = useState<RollCutLogItem[]>([]);
   const [logSearch, setLogSearch] = useState('');
@@ -212,7 +218,21 @@ export const RollCut: React.FC = () => {
       setBatchOwner(null);
       showToast({ type: 'success', message: `أُنشئت الإرسالية ${out.dispatch.dispatchNo} (${out.results.length} قصة) — سعّرها من داخلها.` });
       void refreshLog(logSearch);
-      nav(`/inventory/cut-dispatches/${out.dispatch.id}`);
+      // الستيكرات: القطع المقصوصة فقط للطباعة المباشرة، والأثواب المتبقية بزر مستقل كما في القص المفرد
+      try {
+        const previews = await Promise.all(out.results.map((r) => previewCutLabels(r.originalRoll.id, r.cutPiece.id)));
+        const cuts: RollLabelPreviewDto[] = [];
+        const remainingById = new Map<string, RollLabelPreviewDto>();
+        previews.forEach((pv, i) => {
+          const c = pv.data.find((x) => x.rollId === out.results[i].cutPiece.id);
+          if (c) cuts.push(c);
+          const rem = pv.data.find((x) => x.rollId === out.results[i].originalRoll.id);
+          if (rem && out.results[i].originalRoll.remainingLengthM > 0) remainingById.set(rem.rollId, rem);
+        });
+        setBatchDone({ dispatchId: out.dispatch.id, dispatchNo: out.dispatch.dispatchNo, template: previews[0]?.template ?? null, cuts, remaining: [...remainingById.values()] });
+      } catch {
+        nav(`/inventory/cut-dispatches/${out.dispatch.id}`);
+      }
     } catch (e) {
       showToast({ type: 'error', message: e instanceof Error ? e.message : t('cutFailed') });
     } finally {
@@ -249,6 +269,21 @@ export const RollCut: React.FC = () => {
       showToast({ type: 'error', message: e instanceof Error ? e.message : t('printFailed') });
     } finally {
       setPrinting(false);
+    }
+  };
+
+  const printBatch = async (which: 'cuts' | 'remaining') => {
+    if (!batchDone) return;
+    const list = which === 'cuts' ? batchDone.cuts : batchDone.remaining;
+    if (!list.length) return;
+    setBatchPrinting(which);
+    try {
+      const r = await printRollLabels(list.flatMap((l) => repeatRollLabel(l, 1)), { template: batchDone.template });
+      showToast({ type: r.ok ? 'success' : 'error', message: r.ok ? t('printSent') : r.error || t('printFailed') });
+    } catch (e) {
+      showToast({ type: 'error', message: e instanceof Error ? e.message : t('printFailed') });
+    } finally {
+      setBatchPrinting(null);
     }
   };
 
@@ -434,6 +469,31 @@ export const RollCut: React.FC = () => {
             {batchSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Scissors className="w-4 h-4" />}
             إنشاء إرسالية القص ({batch.length})
           </button>
+        </section>
+      )}
+
+      {batchDone && (
+        <section className="bg-white rounded-xl border border-emerald-200 shadow-sm p-5 space-y-3">
+          <h2 className="font-bold text-slate-900">تم القص الجماعي — الإرسالية {batchDone.dispatchNo}</h2>
+          <p className="text-sm text-slate-600">القطع المقصوصة: {batchDone.cuts.length}، الأثواب المتبقية: {batchDone.remaining.length}</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => void printBatch('cuts')} disabled={batchPrinting !== null || !batchDone.cuts.length}
+              className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-bold text-white hover:bg-black disabled:opacity-50">
+              {batchPrinting === 'cuts' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
+              طباعة ستيكرات القطع المقصوصة ({batchDone.cuts.length})
+            </button>
+            <button type="button" onClick={() => void printBatch('remaining')} disabled={batchPrinting !== null || !batchDone.remaining.length}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+              {batchPrinting === 'remaining' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
+              طباعة ستيكرات الأثواب المتبقية ({batchDone.remaining.length})
+            </button>
+            <button type="button" onClick={() => nav(`/inventory/cut-dispatches/${batchDone.dispatchId}`)}
+              className="inline-flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-sm font-bold text-emerald-800 hover:bg-emerald-100">
+              فتح الإرسالية للتسعير
+            </button>
+            <button type="button" onClick={() => setBatchDone(null)}
+              className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-600 hover:bg-slate-50">إغلاق</button>
+          </div>
         </section>
       )}
 
