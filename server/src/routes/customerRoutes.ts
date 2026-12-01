@@ -9,6 +9,7 @@ import { sendError } from '../middleware/errorHandler.js';
 import { insertPartyActivityLog } from '../services/partyActivityLogService.js';
 import { getCustomerStatement, getCustomerStatementByCurrency } from '../services/partyStatementService.js';
 import { previewCustomerPurge, purgeCustomerAccount } from '../services/purgeCustomerService.js';
+import { assertSalesRep, createSalesRep, listSalesRepCandidates, updateSalesRep } from '../services/salesRepService.js';
 import { createSalesInvoice } from '../services/salesInvoiceService.js';
 import { applyVoucherConfirmation, insertDraftVoucher } from '../services/voucherCashboxService.js';
 import { ensureCompanyInvoiceGlAccounts, getGlAccountIdByKey, GL_KEYS } from '../services/glCoaService.js';
@@ -258,6 +259,41 @@ async function assertTelegramChatAvailable(companyId: string, chatId: string, ta
 }
 
 export const customerRoutes: FastifyPluginAsync = async (app) => {
+  // موظفون يصلحون مندوبين (للاختيار ببطاقة الزبون وفلاتر التقارير) — بلا أي بيانات أجور
+  app.get('/sales-reps', { preHandler: authenticateRequest }, async (req, reply) => {
+    const all = (req.query as { all?: string }).all === '1';
+    return reply.send({ ok: true, data: await listSalesRepCandidates(getPool(), req.user!.companyId, all) });
+  });
+
+  const repBody = z.object({
+    fullName: z.string().min(1).max(120).optional(),
+    phone: z.string().max(40).nullable().optional(),
+    notes: z.string().max(300).nullable().optional(),
+    isActive: z.boolean().optional(),
+  });
+  app.post('/sales-reps', { preHandler: authenticateRequest }, async (req, reply) => {
+    const p = repBody.safeParse(req.body);
+    if (!p.success || !p.data.fullName) return sendError(reply, 400, 'اسم المندوب مطلوب', 'VALIDATION');
+    try {
+      return reply.status(201).send({ ok: true, data: await createSalesRep(getPool(), req.user!.companyId, { fullName: p.data.fullName, phone: p.data.phone, notes: p.data.notes }) });
+    } catch (e) {
+      if ((e as { code?: string }).code === 'VALIDATION') return sendError(reply, 400, (e as Error).message, 'VALIDATION');
+      throw e;
+    }
+  });
+  app.put('/sales-reps/:repId', { preHandler: authenticateRequest }, async (req, reply) => {
+    const p = repBody.safeParse(req.body);
+    if (!p.success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
+    try {
+      return reply.send({ ok: true, data: await updateSalesRep(getPool(), req.user!.companyId, (req.params as { repId: string }).repId, p.data) });
+    } catch (e) {
+      const c = (e as { code?: string }).code;
+      if (c === 'VALIDATION') return sendError(reply, 400, (e as Error).message, 'VALIDATION');
+      if (c === 'NOT_FOUND') return sendError(reply, 404, (e as Error).message, 'NOT_FOUND');
+      throw e;
+    }
+  });
+
   app.get('/', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
     const q = req.query as Record<string, string>;
@@ -278,13 +314,21 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
     }
     if (status === 'active') conditions.push('is_active = true');
     else if (status === 'inactive') conditions.push('is_active = false');
+    if (q.salesRepId === 'none') conditions.push('sales_rep_id IS NULL');
+    else if (/^[0-9a-f-]{36}$/i.test(q.salesRepId ?? '')) {
+      conditions.push(`sales_rep_id = $${p}::uuid`);
+      params.push(q.salesRepId);
+      p++;
+    }
 
     const where = conditions.join(' AND ');
     const pool = getPool();
     const [rows, countRow] = await Promise.all([
       pool.query(
-        `SELECT id,code,name,phone,email,address,notes,telegram_chat_id,telegram_enabled,telegram_label,is_active,created_at,updated_at
-         FROM customers WHERE ${where} ORDER BY name ASC LIMIT $${p} OFFSET $${p + 1}`,
+        `SELECT c.id,c.code,c.name,c.phone,c.email,c.address,c.notes,c.telegram_chat_id,c.telegram_enabled,c.telegram_label,c.is_active,c.created_at,c.updated_at,
+                c.sales_rep_id, e.full_name AS sales_rep_name
+         FROM customers c LEFT JOIN sales_reps e ON e.id = c.sales_rep_id AND e.company_id = c.company_id
+         WHERE ${where.replace(/\b(company_id|name|code|phone|is_active|sales_rep_id)\b/g, 'c.$1')} ORDER BY c.name ASC LIMIT $${p} OFFSET $${p + 1}`,
         [...params, pageSize, offset],
       ),
       pool.query(`SELECT COUNT(*)::int AS total FROM customers WHERE ${where}`, params),
@@ -340,8 +384,10 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
     const { id } = req.params as { id: string };
     const pool = getPool();
     const row = await pool.query(
-      `SELECT id,code,name,phone,email,address,notes,telegram_chat_id,telegram_enabled,telegram_label,is_active,created_at,updated_at
-       FROM customers WHERE id=$1 AND company_id=$2`,
+      `SELECT c.id,c.code,c.name,c.phone,c.email,c.address,c.notes,c.telegram_chat_id,c.telegram_enabled,c.telegram_label,c.is_active,c.created_at,c.updated_at,
+              c.sales_rep_id, e.full_name AS sales_rep_name
+       FROM customers c LEFT JOIN sales_reps e ON e.id = c.sales_rep_id AND e.company_id = c.company_id
+       WHERE c.id=$1 AND c.company_id=$2`,
       [id, companyId],
     );
     if (!row.rows.length) return sendError(reply, 404, 'العميل غير موجود', 'NOT_FOUND');
@@ -359,11 +405,15 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
     const pool = getPool();
     try {
       await assertTelegramChatAvailable(companyId, d.telegramChatId);
+      if (d.salesRepId) {
+        try { await assertSalesRep(pool, companyId, d.salesRepId, { requireActive: true }); }
+        catch (e) { return sendError(reply, 400, (e as Error).message, 'VALIDATION'); }
+      }
       const row = await pool.query(
-        `INSERT INTO customers(company_id,code,name,phone,email,address,notes,telegram_chat_id,telegram_enabled,telegram_label)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-         RETURNING id,code,name,phone,email,address,notes,telegram_chat_id,telegram_enabled,telegram_label,is_active,created_at`,
-        [companyId, code, d.name, d.phone, d.email || null, d.address, d.notes, d.telegramChatId || null, d.telegramEnabled, d.telegramLabel || null],
+        `INSERT INTO customers(company_id,code,name,phone,email,address,notes,telegram_chat_id,telegram_enabled,telegram_label,sales_rep_id)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+         RETURNING id,code,name,phone,email,address,notes,telegram_chat_id,telegram_enabled,telegram_label,is_active,created_at,sales_rep_id`,
+        [companyId, code, d.name, d.phone, d.email || null, d.address, d.notes, d.telegramChatId || null, d.telegramEnabled, d.telegramLabel || null, d.salesRepId ?? null],
       );
       try {
         await insertPartyActivityLog(pool, {
@@ -756,14 +806,26 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
     const pool = getPool();
     try {
       await assertTelegramChatAvailable(companyId, d.telegramChatId, id);
+      const repProvided = d.salesRepId !== undefined;
+      const prevRep = repProvided
+        ? (await pool.query<{ sales_rep_id: string | null }>(`SELECT sales_rep_id FROM customers WHERE id=$1 AND company_id=$2`, [id, companyId])).rows[0]?.sales_rep_id ?? null
+        : null;
+      // اختيار مندوب جديد يتطلب موظفاً نشطاً؛ إبقاء الحالي كما هو مسموح حتى لو أُوقف
+      if (repProvided && d.salesRepId && d.salesRepId !== prevRep) {
+        try { await assertSalesRep(pool, companyId, d.salesRepId, { requireActive: true }); }
+        catch (e) { return sendError(reply, 400, (e as Error).message, 'VALIDATION'); }
+      }
       const row = await pool.query(
         `UPDATE customers SET name=$3,phone=$4,email=$5,address=$6,notes=$7,
-           telegram_chat_id=$8,telegram_enabled=$9,telegram_label=$10,updated_at=now()
+           telegram_chat_id=$8,telegram_enabled=$9,telegram_label=$10,
+           sales_rep_id = CASE WHEN $11 THEN $12::uuid ELSE sales_rep_id END,
+           updated_at=now()
          WHERE id=$1 AND company_id=$2
-         RETURNING id,code,name,phone,email,address,notes,telegram_chat_id,telegram_enabled,telegram_label,is_active,updated_at`,
-        [id, companyId, d.name, d.phone, d.email || null, d.address, d.notes, d.telegramChatId || null, d.telegramEnabled, d.telegramLabel || null],
+         RETURNING id,code,name,phone,email,address,notes,telegram_chat_id,telegram_enabled,telegram_label,is_active,updated_at,sales_rep_id`,
+        [id, companyId, d.name, d.phone, d.email || null, d.address, d.notes, d.telegramChatId || null, d.telegramEnabled, d.telegramLabel || null, repProvided, d.salesRepId ?? null],
       );
       if (!row.rows.length) return sendError(reply, 404, 'العميل غير موجود', 'NOT_FOUND');
+      const repChanged = repProvided && (d.salesRepId ?? null) !== prevRep;
       try {
         await insertPartyActivityLog(pool, {
           companyId,
@@ -771,7 +833,7 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
           partyId: id,
           partyName: row.rows[0].name,
           activityType: 'UPDATED',
-          description: 'تحديث بيانات العميل',
+          description: repChanged ? 'تحديث بيانات العميل وتغيير مندوب المبيعات (المبيعات السابقة تبقى للمندوب السابق)' : 'تحديث بيانات العميل',
           userId: req.user!.sub,
         });
       } catch {

@@ -286,7 +286,7 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
     return reply.send({ ok: true, report });
   });
   app.get('/sales/by-agent', { preHandler: authenticateRequest }, async (req, reply) => {
-    const report = await reportSalesByAgent();
+    const report = await reportSalesByAgent(req.user!.companyId, q(req));
     return reply.send({ ok: true, report });
   });
   app.get('/sales/by-color', { preHandler: authenticateRequest }, async (req, reply) => {

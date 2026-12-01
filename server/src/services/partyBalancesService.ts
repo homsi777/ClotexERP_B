@@ -93,7 +93,7 @@ export async function getPartyBalances(
   db: Db,
   companyId: string,
   kind: PartyKind,
-  opts: { search?: string; currency?: string; onlyWithBalance?: boolean; onlyAlerts?: boolean; sort?: 'name' | 'balance' | 'lastPayment' | 'lastOperation'; dir?: 'asc' | 'desc' } = {},
+  opts: { search?: string; currency?: string; onlyWithBalance?: boolean; onlyAlerts?: boolean; salesRepId?: string; sort?: 'name' | 'balance' | 'lastPayment' | 'lastOperation'; dir?: 'asc' | 'desc' } = {},
 ): Promise<PartyBalancesResult> {
   const sign = kind === 'CUSTOMER' ? 1 : -1; // رصيد العميل = مدين − دائن، والمورد = دائن − مدين
   const ledger = kind === 'CUSTOMER' ? CUSTOMER_LEDGER : SUPPLIER_LEDGER;
@@ -196,6 +196,15 @@ export async function getPartyBalances(
   if (opts.currency) rows = rows.filter((r) => r.currencies.some((c) => c.currency === opts.currency));
   if (opts.onlyWithBalance) rows = rows.filter((r) => r.currencies.some((c) => (!opts.currency || c.currency === opts.currency) && Math.abs(c.balance) > EPS));
   if (opts.onlyAlerts) rows = rows.filter((r) => r.alerts.promiseOverdue || r.alerts.limitExceeded);
+  // فلتر المندوب (للعملاء): زبائن المندوب الحاليون. مبيعاته التاريخية في تقرير «المبيعات حسب المندوب» وفق لقطة كل فاتورة.
+  if (kind === 'CUSTOMER' && opts.salesRepId) {
+    const ids = new Set((await db.query<{ id: string }>(
+      opts.salesRepId === 'none'
+        ? `SELECT id FROM customers WHERE company_id=$1 AND sales_rep_id IS NULL`
+        : `SELECT id FROM customers WHERE company_id=$1 AND sales_rep_id=$2::uuid`,
+      opts.salesRepId === 'none' ? [companyId] : [companyId, opts.salesRepId])).rows.map((x) => x.id));
+    rows = rows.filter((r) => ids.has(r.id));
+  }
 
   // الفرز (حسب العملة المحددة، أو أكبر رصيد مطلق عند غياب العملة — للترتيب فقط لا للجمع)
   const bal = (r: PartyBalanceRow) => Math.max(0, ...r.currencies.filter((c) => !opts.currency || c.currency === opts.currency).map((c) => Math.abs(c.balance)));
