@@ -39,6 +39,10 @@ export interface StockImportJobRow {
   lotNo?: string;
   date?: string;
   purchaseInvoiceNo?: string;
+  /** الموسم المختار بمعاينة الاستيراد (داخلي). */
+  season?: 'SUMMER' | 'WINTER' | 'UNCLASSIFIED';
+  /** تأكيد صريح لتغيير موسم خامة موجودة ومصنَّفة مسبقاً. */
+  seasonOverwrite?: boolean;
 }
 
 export interface StartStockImportBatchParams {
@@ -276,7 +280,22 @@ function parseRowPayload(payload: unknown): StockImportJobRow {
     lotNo: String(row.lotNo ?? '').trim(),
     date: String(row.date ?? '').trim(),
     purchaseInvoiceNo: String(row.purchaseInvoiceNo ?? '').trim(),
+    season: row.season === 'SUMMER' || row.season === 'WINTER' || row.season === 'UNCLASSIFIED' ? row.season : undefined,
+    seasonOverwrite: row.seasonOverwrite === true,
   };
+}
+
+/**
+ * الموسم عند الاستيراد: خامة جديدة ← الموسم المختار؛ موجودة غير مصنفة ← يُحدَّد؛ موجودة ومصنفة ← لا تتغير إلا بتأكيد
+ * صريح (seasonOverwrite). عمود الموسم فقط — بلا حركات أو قيود أو تغيير بالأكواد/الأرصدة.
+ */
+export async function applyImportSeason(client: PoolClient, companyId: string, itemId: string, row: StockImportJobRow): Promise<void> {
+  if (row.season !== 'SUMMER' && row.season !== 'WINTER') return;
+  await client.query(
+    `UPDATE fabric_items SET season = $3, updated_at = now()
+      WHERE id = $1 AND company_id = $2 AND season <> $3 AND (season = 'UNCLASSIFIED' OR $4::boolean)`,
+    [itemId, companyId, row.season, row.seasonOverwrite === true],
+  );
 }
 
 export interface PreparedRow {
@@ -562,6 +581,7 @@ export async function advanceStockImportBatch(
 
         const item = await ensureItem(client, companyId, batch.supplier_id ?? null, prepared, rowRec.row_no);
         if (item.created) createdItems += 1;
+        await applyImportSeason(client, companyId, item.id, original);
 
         const importNd = {
           materialName: prepared.materialName,

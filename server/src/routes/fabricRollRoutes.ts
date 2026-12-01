@@ -338,6 +338,7 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
     const warehouseId = q.warehouseId?.trim() || '';
     const locationId = q.locationId?.trim() || '';
     const itemId = q.itemId?.trim() || '';
+    const season = ['SUMMER', 'WINTER', 'UNCLASSIFIED'].includes(q.season ?? '') ? q.season : '';
     const colorId = q.colorId?.trim() || '';
     const variantId = q.variantId?.trim() || '';
     const supplierId = q.supplierId?.trim() || '';
@@ -390,6 +391,7 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
     if (warehouseId) { conds.push(`fr.warehouse_id = $${p}`);      params.push(warehouseId);       p++; }
     if (locationId)  { conds.push(`fr.location_id = $${p}`);       params.push(locationId);        p++; }
     if (itemId)      { conds.push(`fr.item_id = $${p}`);           params.push(itemId);            p++; }
+    if (season)      { conds.push(`fi.season = $${p}`);            params.push(season);            p++; }
     if (colorId) {
       if (colorId.includes(',')) {
         const ids = colorId.split(',').map((s) => s.trim()).filter(Boolean);

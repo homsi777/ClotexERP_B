@@ -21,6 +21,9 @@ export interface StockImportRow {
   lotNo?: string;
   date?: string;
   purchaseInvoiceNo?: string;
+  /** الموسم المختار بمعاينة الاستيراد (داخلي) وتأكيد تغيير الموجود المصنَّف. */
+  season?: 'SUMMER' | 'WINTER' | 'UNCLASSIFIED';
+  seasonOverwrite?: boolean;
 }
 
 export interface StockImportPayload {

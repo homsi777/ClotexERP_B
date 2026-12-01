@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
-import { authenticateRequest } from '../middleware/auth.js';
+import { authenticateRequest, canSeeFinance } from '../middleware/auth.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { sendError } from '../middleware/errorHandler.js';
 
@@ -14,7 +14,12 @@ const compositionLineBody = z.object({
   fiberName: z.string().min(1),
 });
 
+export const SEASONS = ['SUMMER', 'WINTER', 'UNCLASSIFIED'] as const;
+const seasonEnum = z.enum(SEASONS);
+
 const itemBody = z.object({
+  // الموسم (داخلي): غير المُرسَل = لا تغيير على التحديث، و'غير مصنف' عند الإنشاء
+  season: seasonEnum.optional(),
   name: z.string().min(1, 'الاسم مطلوب'),
   internal_code: z.string().min(1, 'الكود الداخلي مطلوب'),
   supplier_code: z.string().optional().default(''),
@@ -52,6 +57,7 @@ export const fabricItemRoutes: FastifyPluginAsync = async (app) => {
     const supplierId = q.supplierId;
     const fabricType = q.fabricType?.trim() || '';
     const unit = q.unit?.trim() || '';
+    const season = (SEASONS as readonly string[]).includes(q.season ?? '') ? q.season : '';
     const page = Math.max(1, parseInt(q.page) || 1);
     const pageSize = Math.min(100, Math.max(1, parseInt(q.pageSize) || 20));
     const offset = (page - 1) * pageSize;
@@ -70,13 +76,14 @@ export const fabricItemRoutes: FastifyPluginAsync = async (app) => {
     if (supplierId) { conditions.push(`fi.supplier_id=$${p}`); params.push(supplierId); p++; }
     if (fabricType) { conditions.push(`fi.fabric_type ILIKE $${p}`); params.push(`%${fabricType}%`); p++; }
     if (unit) { conditions.push(`fi.unit=$${p}`); params.push(unit); p++; }
+    if (season) { conditions.push(`fi.season=$${p}`); params.push(season); p++; }
 
     const where = conditions.join(' AND ');
     const pool = getPool();
     const [rows, countRow] = await Promise.all([
       pool.query(
         `SELECT fi.id,fi.internal_code,fi.supplier_code,fi.name,fi.fabric_type,fi.unit,fi.notes,
-                fi.is_active,fi.category_id,fi.supplier_id,fi.design_code,fi.design_no,
+                fi.is_active,fi.category_id,fi.supplier_id,fi.design_code,fi.design_no,fi.season,
                 fc.name AS category_name, s.name AS supplier_name,
                 fi.created_at,fi.updated_at
          FROM fabric_items fi
@@ -91,13 +98,79 @@ export const fabricItemRoutes: FastifyPluginAsync = async (app) => {
     return reply.send({ ok: true, data: rows.rows, total: countRow.rows[0].total, page, pageSize });
   });
 
+  /** إجماليات كل موسم بصورة منفصلة: خامات وأتواب (متاحة/محجوزة) وأمتار وكيلوغرامات؛ القيمة (بتكلفة الأتواب الرسمية) لمن يملك «عرض المالية» فقط. */
+  app.get('/season-summary', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const withValue = canSeeFinance(req.user, 'inventory.rolls');
+    const r = await getPool().query(
+      `SELECT fi.season, COUNT(DISTINCT fi.id)::int AS items,
+              COUNT(fr.id)::int AS rolls,
+              COALESCE(SUM(fr.length_m),0)::numeric AS meters,
+              COALESCE(SUM(COALESCE(NULLIF(fr.actual_weight_kg,0), fr.calculated_weight_kg, 0)),0)::numeric AS kg
+         FROM fabric_items fi
+         LEFT JOIN fabric_rolls fr ON fr.item_id = fi.id AND fr.company_id = fi.company_id AND fr.status IN ('AVAILABLE','RESERVED')
+        WHERE fi.company_id = $1 GROUP BY fi.season`, [companyId]);
+    const values = withValue ? (await getPool().query(
+      `SELECT fi.season, COALESCE(fr.currency_code,'USD') AS currency, ROUND(SUM(fr.length_m * fr.unit_cost),2)::numeric AS value
+         FROM fabric_rolls fr JOIN fabric_items fi ON fi.id = fr.item_id AND fi.company_id = fr.company_id
+        WHERE fr.company_id = $1 AND fr.status IN ('AVAILABLE','RESERVED') AND fr.unit_cost > 0 AND fr.length_m > 0
+        GROUP BY fi.season, COALESCE(fr.currency_code,'USD')`, [companyId])).rows : [];
+    const data = SEASONS.map((season) => {
+      const x = r.rows.find((y) => y.season === season);
+      return {
+        season, items: x?.items ?? 0, rolls: x?.rolls ?? 0, meters: Number(x?.meters ?? 0), kg: Number(x?.kg ?? 0),
+        ...(withValue ? { value: values.filter((v) => v.season === season).map((v) => ({ currency: v.currency, amount: Number(v.value) })) } : {}),
+      };
+    });
+    return reply.send({ ok: true, data });
+  });
+
+  /** موسم الخامات الموجودة مسبقاً لأزواج (اسم، كود) من ملف الاستيراد — للعرض فقط بمعاينة الاستيراد (لا كتابة). */
+  app.post('/season-lookup', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const parsed = z.object({ items: z.array(z.object({ name: z.string().max(200), code: z.string().max(64).optional().default('') })).max(5000) }).safeParse(req.body);
+    if (!parsed.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    const found: Array<{ name: string; code: string; season: string | null }> = [];
+    const pool = getPool();
+    for (const it of parsed.data.items) {
+      const name = it.name.trim();
+      const code = it.code.trim();
+      if (!name) continue;
+      const r = await pool.query<{ season: string }>(
+        code
+          ? `SELECT season FROM fabric_items WHERE company_id=$1 AND lower(btrim(name))=lower(btrim($2))
+               AND (lower(btrim(internal_code))=lower(btrim($3)) OR lower(btrim(coalesce(supplier_code,'')))=lower(btrim($3))) LIMIT 1`
+          : `SELECT season FROM fabric_items WHERE company_id=$1 AND lower(btrim(name))=lower(btrim($2)) ORDER BY created_at LIMIT 1`,
+        code ? [companyId, name, code] : [companyId, name]);
+      found.push({ name, code, season: r.rows[0]?.season ?? null });
+    }
+    return reply.send({ ok: true, data: found });
+  });
+
+  /** تصنيف فردي/جماعي: لا يمسّ إلا عمود الموسم (بلا حركات أو قيود)، ويُسجَّل في سجل التدقيق. */
+  app.patch('/season', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId, sub: userId } = req.user!;
+    const parsed = z.object({ ids: z.array(z.string().uuid()).min(1).max(2000), season: seasonEnum }).safeParse(req.body);
+    if (!parsed.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    const { ids, season } = parsed.data;
+    const pool = getPool();
+    const prev = await pool.query<{ season: string; n: string }>(
+      `SELECT season, COUNT(*)::text AS n FROM fabric_items WHERE company_id=$1 AND id = ANY($2::uuid[]) GROUP BY season`, [companyId, ids]);
+    const upd = await pool.query(
+      `UPDATE fabric_items SET season=$3, updated_at=now() WHERE company_id=$1 AND id = ANY($2::uuid[]) AND season <> $3`, [companyId, ids, season]);
+    await pool.query(
+      `INSERT INTO audit_logs(company_id,user_id,action,entity_type,details) VALUES($1,$2,'FABRIC_SEASON_SET','fabric_item',$3::jsonb)`,
+      [companyId, userId, JSON.stringify({ season, requested: ids.length, changed: upd.rowCount, previous: prev.rows })]);
+    return reply.send({ ok: true, data: { changed: upd.rowCount ?? 0, requested: ids.length } });
+  });
+
   app.get('/:id', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
     const { id } = req.params as { id: string };
     const pool = getPool();
     const row = await pool.query(
       `SELECT fi.id,fi.internal_code,fi.supplier_code,fi.name,fi.fabric_type,fi.unit,fi.notes,
-              fi.is_active,fi.category_id,fi.supplier_id,fi.design_code,fi.design_no,
+              fi.is_active,fi.category_id,fi.supplier_id,fi.design_code,fi.design_no,fi.season,
               fc.name AS category_name, s.name AS supplier_name,
               fi.composition_lines, fi.care_symbols,
               fi.width_value, fi.width_unit, fi.width_tolerance_enabled, fi.width_tolerance_percent,
@@ -167,14 +240,14 @@ export const fabricItemRoutes: FastifyPluginAsync = async (app) => {
       const row = await pool.query(
         `INSERT INTO fabric_items(
            company_id,category_id,supplier_id,internal_code,supplier_code,name,fabric_type,unit,notes,
-           design_code,design_no,composition_lines
+           design_code,design_no,composition_lines,season
          )
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13)
          RETURNING id,internal_code,supplier_code,name,fabric_type,unit,notes,is_active,category_id,supplier_id,
-                   design_code,design_no,created_at`,
+                   design_code,design_no,season,created_at`,
         [companyId, d.category_id ?? null, d.supplier_id ?? null, d.internal_code,
          d.supplier_code, d.name, d.fabric_type, d.unit, d.notes,
-         d.design_code ?? '', d.design_no ?? '', JSON.stringify(d.composition_lines ?? [])],
+         d.design_code ?? '', d.design_no ?? '', JSON.stringify(d.composition_lines ?? []), d.season ?? 'UNCLASSIFIED'],
       );
       return reply.status(201).send({ ok: true, data: row.rows[0] });
     } catch (e: unknown) {
@@ -203,15 +276,16 @@ export const fabricItemRoutes: FastifyPluginAsync = async (app) => {
              design_code = CASE WHEN $10::boolean THEN $11 ELSE design_code END,
              design_no = CASE WHEN $12::boolean THEN $13 ELSE design_no END,
              composition_lines = CASE WHEN $14::boolean THEN $15::jsonb ELSE composition_lines END,
+             season = COALESCE($16::text, season),
              updated_at=now()
          WHERE id=$1 AND company_id=$2
          RETURNING id,internal_code,supplier_code,name,fabric_type,unit,notes,is_active,category_id,supplier_id,
-                   design_code,design_no,updated_at`,
+                   design_code,design_no,season,updated_at`,
         [id, companyId, d.name, d.supplier_code, d.fabric_type, d.unit, d.notes,
          d.category_id ?? null, d.supplier_id ?? null,
          d.design_code !== undefined, d.design_code ?? '',
          d.design_no !== undefined, d.design_no ?? '',
-         d.composition_lines !== undefined, JSON.stringify(d.composition_lines ?? [])],
+         d.composition_lines !== undefined, JSON.stringify(d.composition_lines ?? []), d.season ?? null],
       );
       if (!row.rows.length) return sendError(reply, 404, 'الخامة غير موجودة', 'NOT_FOUND');
       return reply.send({ ok: true, data: row.rows[0] });
