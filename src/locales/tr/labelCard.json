@@ -1,13 +1,13 @@
 {
   "labelCard.defaultDisclaimer": "Mal kesildikten sonra şikayetler kabul edilmez",
-  "labelCard.itemNameLabel": "Ürün Kodu",
-  "labelCard.materialCodeLabel": "Malzeme Kodu",
-  "labelCard.colorNameLabel": "Renk Adı",
+  "labelCard.itemNameLabel": "Kumaş",
+  "labelCard.materialCodeLabel": "Kod",
+  "labelCard.colorNameLabel": "Renk",
   "labelCard.colorCodeLabel": "Renk Kodu",
   "labelCard.qualityLabel": "Kalite :",
   "labelCard.noteLabel": "Not",
   "labelCard.destinationLabel": "Müşteri",
-  "labelCard.batchNumberLabel": "Parti No",
+  "labelCard.batchNumberLabel": "LOT",
   "labelCard.metersLabel": "Metre",
   "labelCard.netWeightLabel": "Net Ağırlık"
 }

@@ -18,6 +18,11 @@ import {
   toggleCategoryStatus,
   updateCategory,
 } from '../../lib/api/fabricCategoriesApi';
+import {
+  classifyItems, getTreeClassification, listPatterns, SEASON_LABELS, SEASON_ORDER,
+  type FabricPattern, type FabricSeason, type TreeClassification,
+} from '../../lib/api/seasonApi';
+import { PatternManager } from './PatternManager';
 
 function columnCategoryLevel(colLevel: number): 1 | 2 | 3 | 4 {
   return Math.min(4, Math.max(1, colLevel + 1)) as 1 | 2 | 3 | 4;
@@ -94,6 +99,20 @@ export const Categories = () => {
   const [autoSyncing, setAutoSyncing] = useState(false);
   const [autoSyncTried, setAutoSyncTried] = useState(false);
   const [syncSummary, setSyncSummary] = useState<string | null>(null);
+
+  // التصنيف الداخلي (موسم/نمط): فلترة الشجرة دون تغيير المستويات الأربعة، وتصنيف الكود/الخامة المحددة دون فقد المسار
+  const [seasonF, setSeasonF] = useState<FabricSeason | ''>('');
+  const [patternF, setPatternF] = useState(''); // '' = الكل، 'none' = غير مصنف، أو معرّف نمط
+  const [patterns, setPatterns] = useState<FabricPattern[]>([]);
+  const [classif, setClassif] = useState<TreeClassification | null>(null);
+  const [applySeason, setApplySeason] = useState<FabricSeason | ''>('');
+  const [applyPattern, setApplyPattern] = useState<string>('__keep'); // '__keep' بلا تغيير، 'none' غير مصنف، أو معرّف
+  const [classBusy, setClassBusy] = useState(false);
+  const loadPatterns = useCallback(() => { void listPatterns().then(setPatterns).catch(() => setPatterns([])); }, []);
+  useEffect(() => { loadPatterns(); }, [loadPatterns]);
+  const loadClassif = useCallback(() => {
+    void getTreeClassification({ season: seasonF, patternId: patternF || undefined }).then(setClassif).catch(() => setClassif(null));
+  }, [seasonF, patternF]);
 
   const quickInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const childrenCacheRef = useRef(childrenCache);
@@ -214,6 +233,55 @@ export const Categories = () => {
     () => new Map(allCategoriesFlat.map((c) => [c.id, c])),
     [allCategoriesFlat],
   );
+
+  useEffect(() => { loadClassif(); }, [loadClassif, allCategoriesFlat.length]);
+
+  /** العقد المقبولة عند تفعيل فلتر: الكود المطابق + اسم خامته + كل ما تحته (ألوان وأكواد ألوان ترث تصنيف الكود). */
+  const allowed = useMemo(() => {
+    if (!seasonF && !patternF) return null;
+    if (!classif || !classif.matchedIds) return new Set<string>();
+    const m = new Set(classif.matchedIds);
+    const ok = new Set<string>();
+    for (const c of allCategoriesFlat) {
+      const d = depthFromRoot(c.id, byIdMap);
+      if (d === 0 && m.has(c.id)) ok.add(c.id);
+      if (d === 1 && m.has(c.id)) { ok.add(c.id); if (c.parent_id) ok.add(c.parent_id); }
+    }
+    for (const c of allCategoriesFlat) {
+      if (depthFromRoot(c.id, byIdMap) < 2) continue;
+      let cur: ApiCategory | undefined = c;
+      while (cur && depthFromRoot(cur.id, byIdMap) > 1) cur = cur.parent_id ? byIdMap.get(cur.parent_id) : undefined;
+      if (cur && m.has(cur.id)) ok.add(c.id);
+    }
+    return ok;
+  }, [seasonF, patternF, classif, allCategoriesFlat, byIdMap]);
+
+  const classTarget = selectedPath[1] ?? selectedPath[0] ?? null;
+  const classTargetIds = classTarget ? classif?.info[classTarget.id]?.itemIds ?? [] : [];
+  const runClassify = async () => {
+    if (!classTarget || !classTargetIds.length) return;
+    const patch: { season?: FabricSeason; patternId?: string | null } = {};
+    if (applySeason) patch.season = applySeason;
+    if (applyPattern !== '__keep') patch.patternId = applyPattern === 'none' ? null : applyPattern;
+    if (patch.season === undefined && patch.patternId === undefined) return;
+    setClassBusy(true);
+    try { await classifyItems(classTargetIds, patch); loadClassif(); loadPatterns(); }
+    catch (e) { setError(e instanceof Error ? e.message : 'تعذّر التصنيف'); }
+    finally { setClassBusy(false); }
+  };
+  const chipFor = (id: string) => {
+    const v = classif?.info[id];
+    if (!v) return null;
+    const pn = v.patternId === 'MIXED' ? 'أنماط متعددة' : v.patternId ? patterns.find((x) => x.id === v.patternId)?.name ?? '—' : null;
+    const sn = v.season === 'MIXED' ? 'مواسم متعددة' : v.season === 'UNCLASSIFIED' ? null : SEASON_LABELS[v.season];
+    if (!sn && !pn) return null;
+    return (
+      <div className="mt-1 flex flex-wrap gap-1">
+        {sn && <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">{sn}</span>}
+        {pn && <span className="rounded-full bg-violet-100 px-1.5 py-0.5 text-[10px] font-bold text-violet-800">{pn}</span>}
+      </div>
+    );
+  };
 
   const searchResults = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -508,6 +576,48 @@ export const Categories = () => {
         </div>
       ) : null}
 
+      <div className="shrink-0 space-y-2 rounded-xl border border-slate-200 bg-white p-3 text-xs" data-testid="classification-bar">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-bold text-slate-600">الموسم:</span>
+          {(['', ...SEASON_ORDER] as Array<FabricSeason | ''>).map((x) => (
+            <button key={x || 'all'} type="button" onClick={() => setSeasonF(x)}
+              className={`rounded-full px-3 py-1 font-bold ${seasonF === x ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>
+              {x ? SEASON_LABELS[x] : 'الكل'}
+            </button>
+          ))}
+          <span className="mr-3 font-bold text-slate-600">النمط:</span>
+          <select value={patternF} onChange={(e) => setPatternF(e.target.value)} aria-label="نمط القماش"
+            className="rounded-lg border border-slate-300 bg-white px-2 py-1">
+            <option value="">الكل</option>
+            <option value="none">غير مصنف</option>
+            {patterns.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+          </select>
+          {(seasonF || patternF) && (
+            <button type="button" onClick={() => { setSeasonF(''); setPatternF(''); }} className="rounded-lg bg-slate-800 px-3 py-1 font-bold text-white">عرض الجميع (إلغاء الفلاتر)</button>
+          )}
+          <span className="mr-auto"><PatternManager onChanged={loadPatterns} /></span>
+        </div>
+        {classTarget && (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg bg-indigo-50 p-2">
+            <span className="font-bold text-indigo-900">
+              {selectedPath[1] ? 'تصنيف الكود المحدد' : 'تصنيف كل أكواد الخامة المحددة'}: {categoryUiTitle(classTarget, selectedPath[1] ? 2 : 1)}
+              {classTargetIds.length ? ` (${classTargetIds.length})` : ' — لا خامات مطابقة'}
+            </span>
+            <select value={applySeason} onChange={(e) => setApplySeason(e.target.value as FabricSeason | '')} aria-label="الموسم الجديد" className="rounded-lg border border-slate-300 bg-white px-2 py-1">
+              <option value="">الموسم: بلا تغيير</option>
+              {SEASON_ORDER.map((x) => <option key={x} value={x}>{SEASON_LABELS[x]}</option>)}
+            </select>
+            <select value={applyPattern} onChange={(e) => setApplyPattern(e.target.value)} aria-label="النمط الجديد" className="rounded-lg border border-slate-300 bg-white px-2 py-1">
+              <option value="__keep">النمط: بلا تغيير</option>
+              <option value="none">غير مصنف</option>
+              {patterns.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+            </select>
+            <button type="button" disabled={classBusy || !classTargetIds.length || (!applySeason && applyPattern === '__keep')} onClick={() => void runClassify()}
+              className="rounded-lg bg-indigo-600 px-3 py-1 font-bold text-white disabled:opacity-50">تطبيق</button>
+          </div>
+        )}
+      </div>
+
       <div className="flex-1 rounded-xl bg-white border border-slate-200 shadow-sm overflow-hidden flex flex-col min-h-0">
         {initialLoading ? (
           <div className="flex-1 flex items-center justify-center">
@@ -518,7 +628,7 @@ export const Categories = () => {
             {columns.map((col) => {
               const colKey = cacheKey(col.parentId);
               const colFilter = columnFilters[colKey] ?? '';
-              const visibleNodes = filterNodes(col.nodes, colFilter, col.level);
+              const visibleNodes = filterNodes(col.nodes, colFilter, col.level).filter((n) => !allowed || allowed.has(n.id));
               const colLoading = loadingParents.has(colKey);
 
               return (
@@ -578,6 +688,7 @@ export const Categories = () => {
                                 {subtitle}
                               </p>
                             ) : null}
+                            {col.level <= 1 ? chipFor(node.id) : null}
                           </div>
                           <div className="flex items-center gap-1">
                             {!isSelected && (

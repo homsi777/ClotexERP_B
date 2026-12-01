@@ -17,6 +17,7 @@ import { listFabricRolls, type FabricRollDto } from '../../lib/api/fabricRollsAp
 import { useToast } from '../../components/NonBlockingToast';
 import { ApiRequestError } from '../../lib/api/client';
 import { PreparationTypesModal } from '../../components/purchases/PreparationTypesModal';
+import { SupplierServicesPicker, pickerValid, servicesPayload, type PickerValue } from '../../components/purchases/SupplierServicesPicker';
 import { BulkBarcodeModal } from '../../components/inventory/BulkBarcodeModal';
 import { ROLL_STATUS_REASON, type BulkRules } from '../../lib/bulkBarcode';
 
@@ -53,6 +54,9 @@ export const ExternalJobProcessingNew = () => {
   const [rollResults, setRollResults] = useState<FabricRollDto[]>([]);
   const [searching, setSearching] = useState(false);
   const [selectedRolls, setSelectedRolls] = useState<SelectedRoll[]>([]);
+  const [pickerVal, setPickerVal] = useState<PickerValue>({ services: [], dueDate: '' });
+  const [supplierServicesCount, setSupplierServicesCount] = useState(0);
+  useEffect(() => { setPickerVal({ services: [], dueDate: '' }); }, [supplierId]);
   const [saving, setSaving] = useState(false);
   const [references, setReferences] = useState<Record<string, ExternalLineReference>>({});
   const [traceabilityOnly, setTraceabilityOnly] = useState(false);
@@ -214,7 +218,9 @@ export const ExternalJobProcessingNew = () => {
     return { totalM, totalKg };
   }, [selectedRolls]);
 
-  const canSave = Boolean(fabricStage && preparationTypeId && supplierId && sourceWarehouseId && selectedRolls.length > 0);
+  const pickerRolls = selectedRolls.map((r) => { const x = r as unknown as { item_id?: string; item_name?: string; length_m?: string | number }; return { id: r.id, barcode: r.barcode, item_id: x.item_id, item_name: x.item_name, length_m: x.length_m }; });
+  const hasServices = pickerVal.services.length > 0;
+  const canSave = Boolean(fabricStage && (preparationTypeId || hasServices) && (supplierServicesCount === 0 || hasServices) && pickerValid(pickerVal) && supplierId && sourceWarehouseId && selectedRolls.length > 0);
 
   const handleSave = async () => {
     if (!canSave || !fabricStage) return;
@@ -230,7 +236,9 @@ export const ExternalJobProcessingNew = () => {
         previousJobId: previousJobId.trim() || null,
         supplierId,
         fabricStage,
-        preparationTypeId,
+        preparationTypeId: preparationTypeId || undefined,
+        services: hasServices ? servicesPayload(pickerVal, pickerRolls) : undefined,
+        dueDate: pickerVal.dueDate || null,
         sourceWarehouseId,
         processDescription: processDescription.trim() || null,
         notes: notes.trim() || null,
@@ -416,6 +424,8 @@ export const ExternalJobProcessingNew = () => {
               </div>
             )}
           </div>
+
+          {supplierId && <SupplierServicesPicker supplierId={supplierId} rolls={pickerRolls} value={pickerVal} onChange={setPickerVal} onLoaded={setSupplierServicesCount} />}
 
           {/* Roll selection */}
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-3">

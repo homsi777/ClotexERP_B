@@ -22,6 +22,8 @@ import {
   toggleFabricItemStatus,
   updateFabricItem,
 } from '../../lib/api/fabricItemsApi';
+import { classifyItems, getSeasonSummary, listPatterns, SEASON_LABELS, SEASON_ORDER, type FabricPattern, type FabricSeason, type SeasonSummaryRow } from '../../lib/api/seasonApi';
+import { PatternManager } from './PatternManager';
 import {
   type ApiFabricVariant,
   type FabricVariantPayload,
@@ -50,6 +52,33 @@ function ItemsTab() {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const pageSize = 20;
+  // التصنيف الموسمي (داخلي): فلتر + تحديد جماعي + إجماليات لكل موسم
+  const [seasonFilter, setSeasonFilter] = useState<FabricSeason | ''>('');
+  const [patternFilter, setPatternFilter] = useState('');
+  const [patterns, setPatterns] = useState<FabricPattern[]>([]);
+  const loadPatterns = useCallback(() => { void listPatterns().then(setPatterns).catch(() => setPatterns([])); }, []);
+  useEffect(() => { loadPatterns(); }, [loadPatterns]);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [seasonSummary, setSeasonSummary] = useState<SeasonSummaryRow[]>([]);
+  const [seasonBusy, setSeasonBusy] = useState(false);
+  const loadSeasonSummary = useCallback(() => { void getSeasonSummary().then(setSeasonSummary).catch(() => setSeasonSummary([])); }, []);
+  useEffect(() => { loadSeasonSummary(); }, [loadSeasonSummary]);
+  const applySeason = async (ids: string[], season: FabricSeason) => applyClass(ids, { season });
+  const applyClass = async (ids: string[], patch: { season?: FabricSeason; patternId?: string | null }) => {
+    if (!ids.length) return;
+    setSeasonBusy(true);
+    try {
+      await classifyItems(ids, patch);
+      setItems((prev) => prev.map((x) => (ids.includes(x.id) ? {
+        ...x,
+        ...(patch.season !== undefined ? { season: patch.season } : {}),
+        ...(patch.patternId !== undefined ? { pattern_id: patch.patternId, pattern_name: patch.patternId ? patterns.find((p) => p.id === patch.patternId)?.name ?? null : null } : {}),
+      } : x)));
+      setSelected(new Set());
+      loadSeasonSummary();
+    } catch (e) { setError(e instanceof Error ? e.message : 'تعذّر التصنيف'); }
+    finally { setSeasonBusy(false); }
+  };
 
   const [categories, setCategories] = useState<ApiCategory[]>([]);
   const [suppliers, setSuppliers] = useState<ApiSupplier[]>([]);
@@ -92,7 +121,7 @@ function ItemsTab() {
     setLoading(true); setError(null);
     try {
       const [res, cats, sups] = await Promise.all([
-        listFabricItems({ search: search || undefined, page, pageSize }),
+        listFabricItems({ search: search || undefined, season: seasonFilter || undefined, patternId: patternFilter || undefined, page, pageSize }),
         listCategories(),
         listSuppliers({ pageSize: 200 }),
       ]);
@@ -100,7 +129,7 @@ function ItemsTab() {
       setCategories(cats); setSuppliers(sups.data);
     } catch (e) { setError(e instanceof Error ? e.message : t('errors.generic')); }
     finally { setLoading(false); }
-  }, [search, page, t]);
+  }, [search, page, seasonFilter, patternFilter, t]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -120,6 +149,8 @@ function ItemsTab() {
       fabric_type: it.fabric_type, unit: it.unit, notes: it.notes,
       category_id: it.category_id, supplier_id: it.supplier_id,
       design_code: it.design_code ?? '', design_no: it.design_no ?? '',
+      season: it.season ?? 'UNCLASSIFIED',
+      pattern_id: it.pattern_id ?? null,
       composition_lines: [emptyCompositionLine()],
     });
     setSaveError(null); setIsOpen(true);
@@ -181,10 +212,61 @@ function ItemsTab() {
 
       {error && <p className="mb-3 text-sm text-rose-600 bg-rose-50 p-2 rounded-lg">{error}</p>}
 
+      <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
+        <span className="font-bold text-slate-600">الموسم (داخلي):</span>
+        {(['', ...SEASON_ORDER] as Array<FabricSeason | ''>).map((s) => (
+          <button key={s || 'all'} type="button" onClick={() => { setSeasonFilter(s); setPage(1); setSelected(new Set()); }}
+            className={`rounded-full px-3 py-1 font-bold ${seasonFilter === s ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>
+            {s ? SEASON_LABELS[s] : 'الكل'}
+          </button>
+        ))}
+        <span className="mr-2 font-bold text-slate-600">النمط:</span>
+        <select value={patternFilter} onChange={(e) => { setPatternFilter(e.target.value); setPage(1); setSelected(new Set()); }} aria-label="نمط القماش" className="rounded-lg border border-slate-300 bg-white px-2 py-1">
+          <option value="">الكل</option>
+          <option value="none">غير مصنف</option>
+          {patterns.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>
+        {(seasonFilter || patternFilter) && (
+          <button type="button" onClick={() => { setSeasonFilter(''); setPatternFilter(''); setPage(1); }} className="rounded-lg bg-slate-800 px-3 py-1 font-bold text-white">عرض الجميع</button>
+        )}
+        <PatternManager onChanged={loadPatterns} />
+        {seasonSummary.map((r) => (
+          <span key={r.season} className="rounded-full bg-slate-50 px-3 py-1 text-slate-600 ring-1 ring-slate-200">
+            {SEASON_LABELS[r.season]}: {r.items} خامة · {r.rolls} توب · {r.meters.toLocaleString('en', { maximumFractionDigits: 0 })} م · {r.kg.toLocaleString('en', { maximumFractionDigits: 0 })} كغ
+            {r.value && r.value.length > 0 && <> · {r.value.map((v) => `${v.amount.toLocaleString('en', { maximumFractionDigits: 0 })} ${v.currency}`).join(' + ')}</>}
+          </span>
+        ))}
+      </div>
+      {selected.size > 0 && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 p-2 text-sm">
+          <span className="font-bold text-indigo-800">المحدد: {selected.size}</span>
+          {SEASON_ORDER.map((s) => (
+            <button key={s} type="button" disabled={seasonBusy} onClick={() => void applySeason([...selected], s)}
+              className="rounded-lg bg-white px-3 py-1 text-xs font-bold text-slate-700 ring-1 ring-slate-300 hover:bg-slate-50 disabled:opacity-50">
+              تصنيف المحدد: {SEASON_LABELS[s]}
+            </button>
+          ))}
+          <select disabled={seasonBusy} defaultValue="" aria-label="نمط المحدد"
+            onChange={(e) => { const v = e.target.value; if (!v) return; void applyClass([...selected], { patternId: v === 'none' ? null : v }); e.target.value = ''; }}
+            className="rounded-lg bg-white px-2 py-1 text-xs ring-1 ring-slate-300">
+            <option value="">نمط المحدد…</option>
+            <option value="none">غير مصنف</option>
+            {patterns.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+          <button type="button" onClick={() => setSelected(new Set())} className="text-xs text-slate-500 hover:underline">إلغاء التحديد</button>
+        </div>
+      )}
+
       <div className="overflow-x-auto rounded-xl border border-slate-200">
         <table className="w-full text-right text-sm">
           <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-medium">
             <tr>
+              <th className="px-3 py-3 w-8">
+                <input type="checkbox" aria-label="تحديد الكل" checked={items.length > 0 && items.every((x) => selected.has(x.id))}
+                  onChange={(e) => setSelected(e.target.checked ? new Set(items.map((x) => x.id)) : new Set())} />
+              </th>
+              <th className="px-4 py-3">الموسم</th>
+              <th className="px-4 py-3">النمط</th>
               <th className="px-4 py-3">{t('items.colInternalCode')}</th>
               <th className="px-4 py-3">{t('items.colName')}</th>
               <th className="px-4 py-3">{t('items.colType')}</th>
@@ -197,11 +279,30 @@ function ItemsTab() {
           </thead>
           <tbody className="divide-y divide-slate-100">
             {loading ? (
-              <tr><td colSpan={8} className="py-8 text-center"><Loader2 className="w-5 h-5 animate-spin mx-auto text-slate-400" /></td></tr>
+              <tr><td colSpan={11} className="py-8 text-center"><Loader2 className="w-5 h-5 animate-spin mx-auto text-slate-400" /></td></tr>
             ) : items.length === 0 ? (
-              <tr><td colSpan={8} className="py-8 text-center text-slate-400">{t('items.noItems')}</td></tr>
+              <tr><td colSpan={11} className="py-8 text-center text-slate-400">{t('items.noItems')}</td></tr>
             ) : items.map(it => (
               <tr key={it.id} className="hover:bg-slate-50/50 bg-white">
+                <td className="px-3 py-3">
+                  <input type="checkbox" aria-label="تحديد" checked={selected.has(it.id)}
+                    onChange={(e) => setSelected((prev) => { const n = new Set(prev); if (e.target.checked) n.add(it.id); else n.delete(it.id); return n; })} />
+                </td>
+                <td className="px-4 py-3">
+                  <select value={it.season ?? 'UNCLASSIFIED'} disabled={seasonBusy} aria-label="الموسم"
+                    onChange={(e) => void applySeason([it.id], e.target.value as FabricSeason)}
+                    className={`rounded-full border-0 px-2 py-1 text-xs font-bold ${it.season === 'SUMMER' ? 'bg-amber-100 text-amber-800' : it.season === 'WINTER' ? 'bg-sky-100 text-sky-800' : 'bg-slate-100 text-slate-600'}`}>
+                    {SEASON_ORDER.map((s) => <option key={s} value={s}>{SEASON_LABELS[s]}</option>)}
+                  </select>
+                </td>
+                <td className="px-4 py-3">
+                  <select value={it.pattern_id ?? ''} disabled={seasonBusy} aria-label="نمط القماش"
+                    onChange={(e) => void applyClass([it.id], { patternId: e.target.value || null })}
+                    className="rounded-full border-0 bg-violet-50 px-2 py-1 text-xs font-bold text-violet-800">
+                    <option value="">غير مصنف</option>
+                    {patterns.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                  </select>
+                </td>
                 <td className="px-4 py-3 font-mono text-xs text-slate-500">{it.internal_code}</td>
                 <td className="px-4 py-3 font-semibold text-slate-900">{it.name}</td>
                 <td className="px-4 py-3 text-slate-600">{it.fabric_type || '—'}</td>
@@ -293,6 +394,19 @@ function ItemsTab() {
                 <label className="block text-sm font-medium text-slate-700 mb-1">{t('items.supplierCodeLabel')}</label>
                 <input type="text" value={form.supplier_code || ''} onChange={e => setForm(f => ({ ...f, supplier_code: e.target.value }))}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none" dir="ltr" />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">الموسم (داخلي)</label>
+                <select value={form.season ?? 'UNCLASSIFIED'} onChange={e => setForm(f => ({ ...f, season: e.target.value as FabricSeason }))}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+                  {SEASON_ORDER.map((s) => <option key={s} value={s}>{SEASON_LABELS[s]}</option>)}
+                </select>
+                <label className="block text-sm font-medium text-slate-700 mb-1 mt-3">نمط القماش (داخلي)</label>
+                <select value={form.pattern_id ?? ''} onChange={e => setForm(f => ({ ...f, pattern_id: e.target.value || null }))}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+                  <option value="">غير مصنف</option>
+                  {patterns.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                </select>
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>

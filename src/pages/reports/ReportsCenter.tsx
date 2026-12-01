@@ -29,11 +29,13 @@ import {
 } from '../../lib/api/reportsApi';
 import { ApiRequestError } from '../../lib/api/client';
 import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
+import { ClassificationFilter, classFilterParams, EMPTY_CLASS_FILTER, type ClassFilter } from '../../components/inventory/ClassificationFilter';
 import type { UnifiedReportPayload } from '../../lib/reports/types';
 import { exportReportToExcel, safeReportFilename } from '../../lib/reports/exportReportToExcel';
 import { exportReportPdf } from '../../lib/reports/printReport';
 import { ReportViewer } from '../../components/reports/ReportViewer';
 import { ReportToolbar } from '../../components/reports/ReportToolbar';
+import { listSalesReps, type SalesRepCandidate } from '../../lib/api/customersApi';
 
 type TabId = 'executive' | 'financial' | 'sales' | 'purchases' | 'inventory' | 'customers' | 'suppliers' | 'textile';
 
@@ -71,6 +73,7 @@ const ALL_REPORT_CARDS: ReportCardDef[] = [
   { id: 'sa_item', path: '/sales/by-item', tab: 'sales' },
   { id: 'sa_cust', path: '/sales/by-customer', tab: 'sales' },
   { id: 'sa_agent', path: '/sales/by-agent', tab: 'sales' },
+  { id: 'sa_class', path: '/sales/by-classification', tab: 'sales' },
   { id: 'sa_color', path: '/sales/by-color', tab: 'sales' },
   { id: 'sa_margins', path: '/sales/margins', tab: 'sales' },
 
@@ -133,6 +136,10 @@ const WAREHOUSE_KEYS = new Set([
 ]);
 
 const CASHBOX_KEYS = new Set(['financial_cb_mov', 'financial_vouchers', 'fin_rec_pay']);
+// تقارير المبيعات التي تدعم فلتر مندوب المبيعات (بلقطة المندوب على الفاتورة)
+const REP_FILTER_KEYS = new Set(['sa_agent', 'sa_item']);
+// تقارير الأقمشة التي تدعم فلتر التصنيف الداخلي (موسم / نمط القماش) — يُحسب على الخادم
+const CLASS_KEYS = new Set(['sa_item', 'sa_class', 'inv_balance', 'inv_move_old', 'inv_by_color', 'inv_aging', 'tx1', 'inv_rem_len', 'pur_det', 'pur_item', 'pur_sup', 'pur_batch']);
 
 type ReportRow = Record<string, unknown>;
 type ReportGroup = {
@@ -260,8 +267,12 @@ export const ReportsCenter = () => {
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [warehouseId, setWarehouseId] = useState('');
+  const [classFilter, setClassFilter] = useState<ClassFilter>(EMPTY_CLASS_FILTER);
   const [search, setSearch] = useState('');
   const [cashboxId, setCashboxId] = useState('');
+  const [salesRepId, setSalesRepId] = useState('');
+  const [salesReps, setSalesReps] = useState<SalesRepCandidate[]>([]);
+  useEffect(() => { void listSalesReps().then(setSalesReps).catch(() => setSalesReps([])); }, []);
    const [batchId, setBatchId] = useState('');
    const [sortMode, setSortMode] = useState<'default' | 'alpha_asc' | 'alpha_desc' | 'date_desc' | 'date_asc'>('default');
    const [applyNonce, setApplyNonce] = useState(0);
@@ -309,11 +320,15 @@ export const ReportsCenter = () => {
       if (dateFrom) params.dateFrom = dateFrom;
       if (dateTo) params.dateTo = dateTo;
       if (search.trim()) params.search = search.trim();
+      if (CLASS_KEYS.has(selectedCard.id)) Object.assign(params, classFilterParams(classFilter));
       if (warehouseId && WAREHOUSE_KEYS.has(selectedCard.id)) {
         params.warehouseId = warehouseId;
       }
       if (cashboxId && CASHBOX_KEYS.has(selectedCard.id)) {
         params.cashboxId = cashboxId;
+      }
+      if (salesRepId && REP_FILTER_KEYS.has(selectedCard.id)) {
+        params.salesRepId = salesRepId;
       }
       if (selectedCard.id === 'purchases_rows' && batchId.trim()) {
         params.batchId = batchId.trim();
@@ -326,7 +341,7 @@ export const ReportsCenter = () => {
     } finally {
       setRepLoading(false);
     }
-  }, [selectedCard, page, applyNonce, dateFrom, dateTo, search, warehouseId, cashboxId, batchId, t]);
+  }, [selectedCard, page, applyNonce, dateFrom, dateTo, search, warehouseId, cashboxId, salesRepId, batchId, classFilter, t]);
 
    useEffect(() => {
      void loadLiveReport();
@@ -615,6 +630,23 @@ export const ReportsCenter = () => {
                 className="w-full px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm outline-none focus:ring-2 focus:ring-indigo-500"
               />
             </div>
+            {selectedCard && REP_FILTER_KEYS.has(selectedCard.id) && (
+              <div className="space-y-0.5 xl:col-span-2">
+                <label className="text-xs font-semibold text-slate-500 uppercase tracking-wider">مندوب المبيعات</label>
+                <select
+                  value={salesRepId}
+                  onChange={(e) => setSalesRepId(e.target.value)}
+                  className="w-full px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm outline-none focus:ring-2 focus:ring-indigo-500"
+                >
+                  <option value="">كل المندوبين</option>
+                  <option value="none">بلا مندوب</option>
+                  {salesReps.map((r) => <option key={r.id} value={r.id}>{r.full_name}</option>)}
+                </select>
+              </div>
+            )}
+            {selectedCard && CLASS_KEYS.has(selectedCard.id) && (
+              <div className="xl:col-span-4"><ClassificationFilter value={classFilter} onChange={setClassFilter} compact /></div>
+            )}
             <div className="space-y-0.5 xl:col-span-2">
               <label className="text-xs font-semibold text-slate-500 uppercase tracking-wider">{t('filters.warehouse')}</label>
               <select

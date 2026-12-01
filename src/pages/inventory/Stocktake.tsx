@@ -1,3 +1,4 @@
+import { ClassificationFilter, classFilterParams, EMPTY_CLASS_FILTER, type ClassFilter } from '../../components/inventory/ClassificationFilter';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowRight, ClipboardCheck, FileSpreadsheet, Loader2, Lock, ScanLine } from 'lucide-react';
@@ -81,6 +82,7 @@ export const StocktakeDetailPage = () => {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [report, setReport] = useState<StocktakeReport | null>(null);
+  const [classFilter, setClassFilter] = useState<ClassFilter>(EMPTY_CLASS_FILTER);
   const [tab, setTab] = useState<'missing' | 'extras' | 'counted'>('missing');
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -99,7 +101,7 @@ export const StocktakeDetailPage = () => {
     } catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر المسح'); }
     finally { setBusy(false); }
   };
-  const loadReport = async () => { setBusy(true); try { setReport(await getStocktakeReport(id)); } catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر التقرير'); } finally { setBusy(false); } };
+  const loadReport = async () => { setBusy(true); try { setReport(await getStocktakeReport(id, classFilterParams(classFilter))); } catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر التقرير'); } finally { setBusy(false); } };
   const close = async () => {
     if (!window.confirm('إغلاق الجرد؟ لن يمكن المسح بعد الإغلاق.')) return;
     setBusy(true);
@@ -164,6 +166,7 @@ export const StocktakeDetailPage = () => {
         {open && <button type="button" disabled={busy} onClick={() => void close()} className="rounded-lg bg-slate-800 px-4 py-2 text-sm font-black text-white hover:bg-slate-900">إغلاق الجرد</button>}
       </div>
 
+      {report && <ClassificationFilter value={classFilter} onChange={(v) => { setClassFilter(v); void getStocktakeReport(id, classFilterParams(v)).then(setReport).catch(() => undefined); }} />}
       {report && (
         <div className="rounded-xl border bg-white">
           <div className="flex gap-1 border-b p-2">

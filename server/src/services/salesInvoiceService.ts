@@ -881,6 +881,12 @@ export async function createSalesInvoice(
   );
 
   const invoiceId = ins.rows[0].id;
+  // مندوب الزبون وقت إنشاء الفاتورة (يُحدَّث عند تعديل المسودة وعند التأكيد، ثم يثبت)
+  await client.query(
+    `UPDATE sales_invoices si SET sales_rep_id = (SELECT c.sales_rep_id FROM customers c WHERE c.id = si.customer_id AND c.company_id = si.company_id)
+      WHERE si.id=$1 AND si.company_id=$2`,
+    [invoiceId, companyId],
+  );
   const linesToSave = prepareSalesInvoiceLines(d.lines, d.discountTotal, d.subtotal, d.taxTotal, d.totalAmount);
   await insertLines(client, companyId, invoiceId, exchangeRateToUsd, linesToSave);
   await backfillSalesInvoiceLineRollLinks(client, companyId, invoiceId);
@@ -980,6 +986,7 @@ export async function updateSalesInvoiceDraft(
 
   await client.query(
     `UPDATE sales_invoices SET
+       sales_rep_id = (SELECT c.sales_rep_id FROM customers c WHERE c.id = COALESCE($6, sales_invoices.customer_id) AND c.company_id = sales_invoices.company_id),
        invoice_no = COALESCE($4, invoice_no),
        invoice_date = COALESCE($5::date, invoice_date),
        customer_id = COALESCE($6, customer_id),
@@ -1832,6 +1839,7 @@ export async function confirmSalesInvoice(
   await client.query(
     `UPDATE sales_invoices SET
        document_status='CONFIRMED',
+       sales_rep_id = (SELECT c.sales_rep_id FROM customers c WHERE c.id = sales_invoices.customer_id AND c.company_id = sales_invoices.company_id),
        confirmed_at=now(),
        remaining_amount=$3,
        payment_status=$4,

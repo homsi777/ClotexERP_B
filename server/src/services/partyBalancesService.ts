@@ -48,7 +48,11 @@ const SUPPLIER_LEDGER = `
     FROM vouchers v WHERE v.company_id=$1 AND v.party_type='SUPPLIER' AND v.voucher_type='RECEIPT' AND v.status='CONFIRMED'
   UNION ALL
   SELECT r.supplier_id, r.return_date, 'RETURN', r.currency_code, r.total_amount, 0::numeric
-    FROM return_invoices r WHERE r.company_id=$1 AND r.return_type='PURCHASE_RETURN' AND r.status='CONFIRMED' AND COALESCE(r.settlement_type,'CREDIT_BALANCE') <> 'NO_FINANCIAL_EFFECT'`;
+    FROM return_invoices r WHERE r.company_id=$1 AND r.return_type='PURCHASE_RETURN' AND r.status='CONFIRMED' AND COALESCE(r.settlement_type,'CREDIT_BALANCE') <> 'NO_FINANCIAL_EFFECT'
+  UNION ALL
+  SELECT jl.party_id, je.entry_date, 'JOURNAL', jl.currency_code, jl.debit, jl.credit
+    FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id AND je.company_id = jl.company_id
+   WHERE jl.company_id=$1 AND jl.party_type='SUPPLIER' AND je.status='POSTED' AND je.source_type IN ('MANUAL','OPENING','SYSTEM')`;
 
 export interface AgingBuckets { d0_30: number; d31_60: number; d61_90: number; d90plus: number; unallocated: number }
 export interface CurrencyBalance {
@@ -93,7 +97,7 @@ export async function getPartyBalances(
   db: Db,
   companyId: string,
   kind: PartyKind,
-  opts: { search?: string; currency?: string; onlyWithBalance?: boolean; onlyAlerts?: boolean; sort?: 'name' | 'balance' | 'lastPayment' | 'lastOperation'; dir?: 'asc' | 'desc' } = {},
+  opts: { search?: string; currency?: string; onlyWithBalance?: boolean; onlyAlerts?: boolean; salesRepId?: string; sort?: 'name' | 'balance' | 'lastPayment' | 'lastOperation'; dir?: 'asc' | 'desc' } = {},
 ): Promise<PartyBalancesResult> {
   const sign = kind === 'CUSTOMER' ? 1 : -1; // رصيد العميل = مدين − دائن، والمورد = دائن − مدين
   const ledger = kind === 'CUSTOMER' ? CUSTOMER_LEDGER : SUPPLIER_LEDGER;
@@ -196,6 +200,15 @@ export async function getPartyBalances(
   if (opts.currency) rows = rows.filter((r) => r.currencies.some((c) => c.currency === opts.currency));
   if (opts.onlyWithBalance) rows = rows.filter((r) => r.currencies.some((c) => (!opts.currency || c.currency === opts.currency) && Math.abs(c.balance) > EPS));
   if (opts.onlyAlerts) rows = rows.filter((r) => r.alerts.promiseOverdue || r.alerts.limitExceeded);
+  // فلتر المندوب (للعملاء): زبائن المندوب الحاليون. مبيعاته التاريخية في تقرير «المبيعات حسب المندوب» وفق لقطة كل فاتورة.
+  if (kind === 'CUSTOMER' && opts.salesRepId) {
+    const ids = new Set((await db.query<{ id: string }>(
+      opts.salesRepId === 'none'
+        ? `SELECT id FROM customers WHERE company_id=$1 AND sales_rep_id IS NULL`
+        : `SELECT id FROM customers WHERE company_id=$1 AND sales_rep_id=$2::uuid`,
+      opts.salesRepId === 'none' ? [companyId] : [companyId, opts.salesRepId])).rows.map((x) => x.id));
+    rows = rows.filter((r) => ids.has(r.id));
+  }
 
   // الفرز (حسب العملة المحددة، أو أكبر رصيد مطلق عند غياب العملة — للترتيب فقط لا للجمع)
   const bal = (r: PartyBalanceRow) => Math.max(0, ...r.currencies.filter((c) => !opts.currency || c.currency === opts.currency).map((c) => Math.abs(c.balance)));

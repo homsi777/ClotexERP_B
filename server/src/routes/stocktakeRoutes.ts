@@ -4,6 +4,7 @@ import { getPool } from '../db/pool.js';
 import { authenticateRequest } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
+import { classFilterSql } from '../services/reportServiceMore.js';
 
 const OPEN_STATUSES = `('AVAILABLE','RESERVED')`;
 
@@ -27,12 +28,13 @@ export const stocktakeRoutes: FastifyPluginAsync = async (app) => {
     return s;
   };
 
-  const counts = async (companyId: string, s: { id: string; warehouse_id: string }) => {
+  const counts = async (companyId: string, s: { id: string; warehouse_id: string }, cls: Record<string, string | undefined> = {}) => {
+    const f = classFilterSql(cls, 'fr.item_id');
     const c = await getPool().query(
       `SELECT
-         (SELECT count(*)::int FROM fabric_rolls fr WHERE fr.company_id = $1 AND fr.warehouse_id = $3 AND fr.status IN ${OPEN_STATUSES}) AS expected,
-         (SELECT count(*)::int FROM stocktake_scans WHERE session_id = $2 AND result = 'COUNTED') AS counted,
-         (SELECT count(*)::int FROM stocktake_scans WHERE session_id = $2 AND result <> 'COUNTED') AS extras`,
+         (SELECT count(*)::int FROM fabric_rolls fr WHERE fr.company_id = $1 AND fr.warehouse_id = $3 AND fr.status IN ${OPEN_STATUSES}${f}) AS expected,
+         (SELECT count(*)::int FROM stocktake_scans x JOIN fabric_rolls fr ON fr.id = x.roll_id WHERE x.session_id = $2 AND x.result = 'COUNTED'${f}) AS counted,
+         (SELECT count(*)::int FROM stocktake_scans x LEFT JOIN fabric_rolls fr ON fr.id = x.roll_id WHERE x.session_id = $2 AND x.result <> 'COUNTED'${f ? f.replace('AND EXISTS', 'AND fr.id IS NOT NULL AND EXISTS') : ''}) AS extras`,
       [companyId, s.id, s.warehouse_id],
     );
     const row = c.rows[0];
@@ -134,11 +136,13 @@ export const stocktakeRoutes: FastifyPluginAsync = async (app) => {
     const { companyId, warehouseIds } = req.user!;
     const s = await loadSession(companyId, (req.params as { id: string }).id, warehouseIds);
     if (!s) return sendError(reply, 404, 'جلسة الجرد غير موجودة', 'NOT_FOUND');
+    const cls = req.query as Record<string, string | undefined>;
+    const fr = classFilterSql(cls, 'fr.item_id');
     const rollSql = `fr.barcode, fi.name AS item_name, fi.internal_code, COALESCE(fc.name_ar, fc.name_tr, fc.color_code) AS color_name, fr.length_m::float AS length_m, fr.status, wh.name AS warehouse_name`;
     const joins = `LEFT JOIN fabric_items fi ON fi.id = fr.item_id LEFT JOIN fabric_colors fc ON fc.id = fr.color_id LEFT JOIN warehouses wh ON wh.id = fr.warehouse_id`;
     const missing = await getPool().query(
       `SELECT ${rollSql} FROM fabric_rolls fr ${joins}
-        WHERE fr.company_id = $1 AND fr.warehouse_id = $2 AND fr.status IN ${OPEN_STATUSES}
+        WHERE fr.company_id = $1 AND fr.warehouse_id = $2 AND fr.status IN ${OPEN_STATUSES}${fr}
           AND NOT EXISTS (SELECT 1 FROM stocktake_scans x WHERE x.session_id = $3 AND x.roll_id = fr.id)
         ORDER BY fi.name, fr.barcode LIMIT 5000`,
       [companyId, s.warehouse_id, s.id],
@@ -147,15 +151,15 @@ export const stocktakeRoutes: FastifyPluginAsync = async (app) => {
       `SELECT x.barcode, x.result, fi.name AS item_name, wh.name AS warehouse_name, fr.status
          FROM stocktake_scans x LEFT JOIN fabric_rolls fr ON fr.id = x.roll_id
          LEFT JOIN fabric_items fi ON fi.id = fr.item_id LEFT JOIN warehouses wh ON wh.id = fr.warehouse_id
-        WHERE x.session_id = $1 AND x.result <> 'COUNTED' ORDER BY x.scanned_at`,
+        WHERE x.session_id = $1 AND x.result <> 'COUNTED'${fr ? fr.replace('AND EXISTS', 'AND fr.id IS NOT NULL AND EXISTS') : ''} ORDER BY x.scanned_at`,
       [s.id],
     );
     const counted = await getPool().query(
       `SELECT ${rollSql}, x.scanned_at FROM stocktake_scans x JOIN fabric_rolls fr ON fr.id = x.roll_id ${joins}
-        WHERE x.session_id = $1 AND x.result = 'COUNTED' ORDER BY x.scanned_at DESC LIMIT 5000`,
+        WHERE x.session_id = $1 AND x.result = 'COUNTED'${fr} ORDER BY x.scanned_at DESC LIMIT 5000`,
       [s.id],
     );
-    return reply.send({ ok: true, data: { session: shape(s, await counts(companyId, s)), missing: missing.rows, extras: extras.rows, counted: counted.rows } });
+    return reply.send({ ok: true, data: { session: shape(s, await counts(companyId, s, cls)), missing: missing.rows, extras: extras.rows, counted: counted.rows } });
   });
 
   app.post('/:id/close', auth, async (req, reply) => {

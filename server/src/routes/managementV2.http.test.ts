@@ -119,9 +119,11 @@ test('management v2: analytics, preferences, optional location alert, owner-side
     await q("INSERT INTO fabric_rolls(id,company_id,barcode,item_id,color_id,warehouse_id,length_m,status) VALUES ($1,$2,'R4',$3,$4,$5,40,'AVAILABLE'),($6,$2,'R5',$3,$4,$5,40,'AVAILABLE')", [r4, a, item, color, wh, r5]);
     // سعر الخامة بالكيلو (2/كغ) وسعر التوب R5 بالمتر (0.5): الأولوية للتوب
     assert.equal((await call('PUT', `/api/platform/admin-cost/rates?branchId=${a}`, tOwner, { rates: [{ scope: 'ITEM', itemId: item, unitCostPerMeter: 2, basis: 'KG', currency: 'EGP' }, { scope: 'ROLL', rollId: r5, unitCostPerMeter: 0.5, basis: 'METER', currency: 'EGP' }] })).statusCode, 200);
+    // تكلفة الخامة الافتراضية للأتواب الجديدة؛ الأتواب الموجودة تُسعَّر بالتسعير الجماعي صراحةً (غير المسعّرة فقط: R5 محفوظ بتكلفته)
+    assert.equal((await call('POST', `/api/platform/admin-cost/bulk-apply?branchId=${a}`, tOwner, { selection: { allUnpriced: true }, cost: 2, basis: 'KG', currency: 'EGP', mode: 'MISSING_ONLY' })).statusCode, 200);
     const rolls = (await call('GET', `/api/platform/admin-cost/rolls?branchId=${a}&itemId=${item}`, tOwner)).json().data as Array<{ barcode: string; rate: { scope: string; basis: string } | null }>;
-    assert.deepEqual(rolls.map((r) => [r.barcode, r.rate?.scope, r.rate?.basis]), [['R1', 'ITEM', 'KG'], ['R2', 'ITEM', 'KG'], ['R4', 'ITEM', 'KG'], ['R5', 'ROLL', 'METER']]);
-    assert.equal(((await call('GET', `/api/platform/admin-cost/rolls?branchId=${a}&itemId=${item}&onlyMissing=true`, tOwner)).json().data as unknown[]).length, 0);
+    assert.deepEqual(rolls.map((r) => [r.barcode, r.rate?.scope, r.rate?.basis]), [['R1', 'ROLL', 'KG'], ['R2', undefined, undefined], ['R4', undefined, undefined], ['R5', 'ROLL', 'METER']], 'بلا كمية بالكيلو لا تكلفة مختلقة (R2/R4)');
+    assert.equal(((await call('GET', `/api/platform/admin-cost/rolls?branchId=${a}&itemId=${item}&onlyMissing=true`, tOwner)).json().data as unknown[]).length, 2);
     const hist = (await call('GET', `/api/platform/admin-cost/history?branchId=${a}&itemId=${item}`, tOwner)).json().data as Array<{ by: string }>;
     assert.equal(hist.length, 1); assert.equal(hist[0].by, 'owner');
 

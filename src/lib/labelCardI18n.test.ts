@@ -31,7 +31,7 @@ async function main() {
     }
   }
   await i18n.changeLanguage('ar');
-  assert.equal(labelT('labelCard.itemNameLabel'), 'رمز الصنف');
+  assert.equal(labelT('labelCard.itemNameLabel'), 'الخامة');
 
   // حارس: لا عودة لـ i18n.t('labelCard.…') المباشر بملف الستيكر
   const src = fs.readFileSync(new URL('../components/labels/LabelCard.tsx', import.meta.url), 'utf8');

@@ -10,6 +10,7 @@ import {apiFetch} from '../../lib/api/client';
 import type {YarnLotCreatePayload} from '../../lib/api/yarnLotsApi';
 import {YarnOperationsPanel} from '../../components/inventory/YarnOperationsPanel';
 import {YarnProfileLibrary} from '../../components/inventory/YarnProfileLibrary';
+import {YarnClassTree} from '../../components/inventory/YarnClassTree';
 import { useTranslation } from 'react-i18next';
 import { Loader2, Package, Plus, Scale, ShoppingCart } from 'lucide-react';
 import { createFabricItem, listFabricItems, type ApiFabricItem } from '../../lib/api/fabricItemsApi';
@@ -219,7 +220,7 @@ export function YarnManagement() {
   return (
     <div className="max-w-6xl mx-auto space-y-6">
       <YarnOperationsPanel lots={lots} suppliers={suppliers} warehouses={warehouses} onChanged={load}/>
-      <section id="yarn-classes" className="space-y-2"><h2 className="text-lg font-black text-slate-900">تصنيفات الخيط (مستقلة عن تصنيفات الأقمشة)</h2><YarnProfileLibrary items={items} defaultOpen/></section><YarnShortagePanel items={items} lots={lots}/>
+      <section id="yarn-classes" className="space-y-2"><h2 className="text-lg font-black text-slate-900">تصنيفات الخيط (مستقلة عن تصنيفات الأقمشة)</h2><YarnClassTree onItemResolved={()=>void load()}/><h3 className="pt-2 font-black text-slate-800">مواصفات الأصناف (ألياف، غزل، نمرة، تركيب)</h3><YarnProfileLibrary items={items} defaultOpen/></section><YarnShortagePanel items={items} lots={lots}/>
       <div>
         <h2 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
           <Scale className="w-6 h-6 text-indigo-600" /> {t('pageTitle')}

@@ -4,6 +4,7 @@ import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import { createProcessingExternalJob } from './externalJobService.js';
 import { validateAndBuildReturnDraft, type CreateReturnBody } from './returnInvoiceDraftValidation.js';
 import { getSourceSalesInvoiceForReturn } from './returnInvoiceEligibilityService.js';
+import { snapshotReturnSalesRep } from './salesRepService.js';
 import { createSalesInvoice } from './salesInvoiceService.js';
 import { todayYmd } from '../utils/businessDate.js';
 
@@ -444,6 +445,7 @@ export async function finalizeIntakeOperation(
       ],
     );
     const returnId = ins.rows[0].id;
+    await snapshotReturnSalesRep(client, companyId, returnId);
 
     for (const ln of validated.lines) {
       await client.query(

@@ -170,6 +170,29 @@ function pickMaterialCode(roll: RollLabelPreviewDto): string {
   });
 }
 
+// ─── Fit-to-width helpers (بلا اقتطاع بالنقاط: تصغير تدريجي ثم سطران) ──────────
+
+function escHtml(v: unknown): string {
+  return String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+/**
+ * يختار حجم خط (mm) لنص قد يطول: أكبر حجم يتّسع بسطر واحد ضمن [minOne, max]، وإلا أكبر حجم يتّسع بسطرين،
+ * وإلا الحجم الأدنى مع التفاف تلقائي (لا اقتطاع أبداً). widthMm = العرض المتاح للقيمة. 0.6em ≈ متوسط عرض
+ * الحرف الغامق (اللاتيني الكبير هو الأعرض؛ العربي أضيق فيبقى هامش أمان).
+ */
+export function fitTextSizeMm(text: string, widthMm: number, opts: { max: number; minOneLine: number; minTwoLines: number }): { sizeMm: number; lines: 1 | 2 | 3 } {
+  const len = Math.max(1, [...String(text ?? '')].length);
+  const perLine = (size: number) => Math.floor(widthMm / (0.6 * size));
+  for (let size = opts.max; size >= opts.minOneLine - 1e-9; size -= 0.2) {
+    if (perLine(size) >= len) return { sizeMm: Math.round(size * 10) / 10, lines: 1 };
+  }
+  for (let size = opts.max - 0.4; size >= opts.minTwoLines - 1e-9; size -= 0.2) {
+    if (perLine(size) * 2 >= len + 2) return { sizeMm: Math.round(size * 10) / 10, lines: 2 };
+  }
+  return { sizeMm: opts.minTwoLines, lines: 3 };
+}
+
 // ─── Field row primitive ─────────────────────────────────────────────────────
 
 const fieldRowStyle: React.CSSProperties = {
@@ -321,25 +344,38 @@ export function buildPrintDocument(
   const cfg: Required<LabelConfig> = { ...DEFAULT_CONFIG, ...config };
   cfg.disclaimer = config.disclaimer !== undefined ? config.disclaimer : labelT('labelCard.defaultDisclaimer');
   const textDir = cfg.textDirection;
-  const rowClass = textDir === 'rtl' ? 'row row-rtl' : 'row row-ltr';
 
   const safeMm = LABEL_SAFE_MARGIN_MM;
   const ultraCompactLabel = pageSize === 'label' && heightMm <= 62;
   const compactLabel = pageSize === 'label' && heightMm <= 65;
-  const brandLogoHmm = ultraCompactLabel ? 11 : compactLabel ? 13 : 11;
-  const brandLogoMaxWmm = ultraCompactLabel ? 68 : compactLabel ? 72 : 78;
+  const brandLogoHmm = ultraCompactLabel ? 12 : compactLabel ? 14 : 16;
+  const brandLogoMaxWmm = ultraCompactLabel ? 72 : compactLabel ? 80 : 88;
   const BARCODE_PRINT_H = ultraCompactLabel ? 28 : compactLabel ? 32 : 40;
   const singleLabel = rolls.length === 1;
   /** لصاقة أعرض من ارتفاعها: تدوير 90° — للمتصفح نستخدم normal دائماً */
   const isWideRollLabel =
     pageSize === 'label' && widthMm > heightMm && rollLayout !== 'normal';
 
-  const fieldRow = (label: string, value: string | null | undefined, emphasize = false, compact = false) => `
-    <div class="${rowClass}${compact ? ' right-row' : ''}">
-      <span class="rk">${label}</span>
-      <span class="rc">:</span>
-      <span class="${emphasize ? 'rv rv-em' : 'rv'}${compact ? ' rv-cd' : ''}">${value ?? ''}</span>
+  /** معامل تحجيم الأبعاد (كل المقاسات مصمّمة لارتفاع 80mm) — لصاقات أقصر تُصغَّر نسبياً دون تغيير المقاس الفعلي. */
+  const K = pageSize === 'label' ? Math.max(0.7, Math.min(1, heightMm / 80)) : 1;
+  const mm = (n: number) => `${Math.round(n * K * 100) / 100}mm`;
+  const num = (n: number) => Math.round(n * K * 100) / 100;
+  /** العرض المتاح لقيمة حقل = عرض اللصاقة − الهوامش − عمود عنوان الحقل. */
+  const innerWidthMm = (pageSize === 'label' ? widthMm : pageSize === 'A4' ? widthMm : 94) - 2 * safeMm - 7;
+  const valueWidthMm = innerWidthMm - num(15);
+
+  /** سطر حقل: القيمة يساراً (تُقرأ كما هي) وعنوانها العربي يميناً؛ تصغير تلقائي وسطران عند الحاجة، بلا نقاط. */
+  const fitField = (rawValue: string | null | undefined, hasExtra: boolean) =>
+    fitTextSizeMm(String(rawValue ?? '').trim(), valueWidthMm - (hasExtra ? num(20) : 0), { max: num(4.4), minOneLine: num(3.4), minTwoLines: num(2.8) });
+  const fieldLine = (label: string, rawValue: string | null | undefined, extraHtml = '') => {
+    const value = String(rawValue ?? '').trim();
+    const fit = fitField(value, Boolean(extraHtml));
+    return `
+    <div class="fl">
+      <span class="fl-v" dir="auto" style="font-size:${fit.sizeMm}mm">${escHtml(value)}${extraHtml}</span>
+      <span class="fl-k">${escHtml(label)}</span>
     </div>`;
+  };
 
   const renderLabel = (roll: RollLabelPreviewDto): string => {
     const meters = pickMeters(roll);
@@ -347,53 +383,59 @@ export function buildPrintDocument(
     /** توب مُدخل بالوزن: الكمية الرئيسية بالكيلو (لا أمتار على اللصاقة). */
     const weightMain = roll.entryBasis === 'WEIGHT';
     const lot    = pickLot(roll);
+    const lotValue = lot === '-' ? '—' : lot.replace(/^lot\s*/i, '');
     const color  = pickColorName(roll);
     const printableBarcode = pickPrintableBarcode(roll);
     const barcodeSvg = cfg.showBarcode && printableBarcode ? buildCode128Svg(printableBarcode, BARCODE_PRINT_H) : '';
     const qrSvg = cfg.showQr ? (qrSvgs[roll.rollId] ?? '') : '';
+    const colorCode = String(roll.colorCode ?? '').trim();
+    const colorCodeHtml = cfg.showColorCode && colorCode
+      ? `<span class="cc"><span class="cc-k">${escHtml(labelT('labelCard.colorCodeLabel'))}:</span> <bdi dir="ltr">${escHtml(colorCode)}</bdi></span>`
+      : '';
+    const dest = destinationText(roll);
+    const mainText = weightMain ? weight : meters;
+    const mainFit = fitTextSizeMm(mainText, (pageSize === 'label' ? widthMm : 94) - 2 * safeMm - (cfg.showQr ? num(25) : 4) - 8, { max: num(9.5), minOneLine: num(6), minTwoLines: num(6) });
+    const secondary = weightMain ? '' : weight;
+
+    // ميزانية الارتفاع: اللوغو يكبر قدر المتاح ويصغر تلقائياً عند أسماء طويلة (لا قصّ لأي بيانات).
+    let logoHmm = brandLogoHmm;
+    if (pageSize === 'label') {
+      const rowH = (fit: { sizeMm: number; lines: number }) => fit.sizeMm * 1.2 * Math.min(fit.lines, 3) + num(0.3);
+      const fieldsH = (cfg.showItemName ? rowH(fitField(roll.itemName, false)) : 0)
+        + (cfg.showInternalCode ? rowH(fitField(pickMaterialCode(roll), false)) : 0)
+        + ((cfg.showColorName || cfg.showSupplierCode) ? rowH(fitField(color, Boolean(colorCodeHtml))) : 0) + num(1.4);
+      const lowerH = Math.max(cfg.showQr ? (compactLabel ? 18 : 19) : 0,
+        (mainText ? mainFit.sizeMm * 1.1 + num(2) : 0) + (secondary ? num(5) * 1.1 + 0.5 : 0)) + num(0.4);
+      const bcH = cfg.showBarcode && printableBarcode ? (ultraCompactLabel ? 10 : compactLabel ? 11 : 8.5) + (ultraCompactLabel ? 2.8 : compactLabel ? 3.4 : 4.2) * 1.1 + 1.0 : 0;
+      const fixedH = fieldsH + num(4.6) + (dest ? num(2.4) : 0) + lowerH + bcH + (cfg.disclaimer ? num(4.5) : 0) + 2 * safeMm + 1.2 + num(3.1 + 1.6);
+      logoHmm = Math.max(num(6), Math.min(brandLogoHmm, heightMm - fixedH));
+    }
 
     const inner = `
   <div class="brand">
     ${
       cfg.showBrandLogo
-        ? `${thermalBrandLogoHtml({ heightMm: brandLogoHmm, maxWidthMm: brandLogoMaxWmm })}<div class="brand-tag">${cfg.subtitle}</div>`
+        ? `${thermalBrandLogoHtml({ heightMm: logoHmm, maxWidthMm: brandLogoMaxWmm })}<div class="brand-tag">${cfg.subtitle}</div>`
         : `<div class="brand-empty" aria-hidden="true"></div>`
     }
   </div>
 
-  <div class="block grid-2">
-    <div>
-      ${cfg.showItemName ? fieldRow(labelT('labelCard.itemNameLabel'), roll.itemName) : ''}
-      ${
-        cfg.showInternalCode
-          ? fieldRow(labelT('labelCard.materialCodeLabel'), pickMaterialCode(roll))
-          : ''
-      }
-      ${
-        cfg.showColorName || cfg.showSupplierCode
-          ? fieldRow(labelT('labelCard.colorNameLabel'), color)
-          : ''
-      }
-    </div>
-    <div class="right-col">
-      ${cfg.showColorCode ? fieldRow(labelT('labelCard.colorCodeLabel'), roll.colorCode ?? '', false, true) : ''}
-      <div class="quality text-${textDir}">
-        <div class="ql">${labelT('labelCard.qualityLabel')}</div>
-        <div class="qv">${cfg.quality}</div>
-      </div>
-    </div>
+  <div class="block">
+    ${cfg.showItemName ? fieldLine(labelT('labelCard.itemNameLabel'), roll.itemName) : ''}
+    ${cfg.showInternalCode ? fieldLine(labelT('labelCard.materialCodeLabel'), pickMaterialCode(roll)) : ''}
+    ${cfg.showColorName || cfg.showSupplierCode ? fieldLine(labelT('labelCard.colorNameLabel'), color, colorCodeHtml) : ''}
+  </div>
+
+  <div class="meta">
+    <span class="meta-lot" dir="ltr">${escHtml(labelT('labelCard.batchNumberLabel'))}: <bdi dir="ltr">${escHtml(lotValue)}</bdi></span>
+    ${dest ? `<span class="meta-dest" dir="auto"><span class="dest-k">${escHtml(labelT('labelCard.destinationLabel'))}:</span> ${dest}</span>` : ''}
+    <span class="meta-q">${escHtml(labelT('labelCard.qualityLabel'))} <b>${escHtml(cfg.quality)}</b></span>
   </div>
 
   <div class="lower">
     <div class="lower-fields">
-      <div class="lower-list">
-        ${destinationText(roll) ? fieldRow(labelT('labelCard.destinationLabel'), destinationText(roll), true) : fieldRow(labelT('labelCard.noteLabel'), '')}
-        ${fieldRow(labelT('labelCard.batchNumberLabel'),     lot)}
-        ${cfg.showLength && !weightMain ? `<div class="row row-ltr meter-row"><span class="rk">${labelT('labelCard.metersLabel')}</span><span class="rc">:</span><span class="rv rv-box">${meters}</span></div>` : ''}
-        ${cfg.showActualWeight ? (weightMain
-          ? `<div class="row row-ltr meter-row"><span class="rk">${labelT('labelCard.netWeightLabel')}</span><span class="rc">:</span><span class="rv rv-box">${weight}</span></div>`
-          : fieldRow(labelT('labelCard.netWeightLabel'), weight, true)) : ''}
-      </div>
+      ${mainText ? `<div class="main-box" style="font-size:${mainFit.sizeMm}mm" dir="ltr">${escHtml(mainText)}</div>` : ''}
+      ${secondary ? `<div class="net"><span class="net-v" dir="ltr">${escHtml(secondary)}</span><span class="net-k">${escHtml(labelT('labelCard.netWeightLabel'))}</span></div>` : ''}
     </div>
     ${cfg.showQr ? `<div class="qr">${qrSvg}</div>` : ''}
   </div>
@@ -401,10 +443,10 @@ export function buildPrintDocument(
   ${cfg.showBarcode && printableBarcode ? `
   <div class="footer-bc">
     <div class="bc-svg">${barcodeSvg}</div>
-    <div class="bc-text">${printableBarcode}</div>
+    <div class="bc-text" dir="ltr">${escHtml(printableBarcode)}</div>
   </div>` : ''}
 
-  ${cfg.disclaimer ? `<div class="disc text-${textDir}"><span class="disc-line"></span><span class="disc-text">${cfg.disclaimer}</span><span class="disc-line"></span></div>` : ''}`;
+  ${cfg.disclaimer ? `<div class="disc text-${textDir}"><span class="disc-text">${cfg.disclaimer}</span></div>` : ''}`;
 
     if (pageSize === 'A4' || pageSize === 'A4_SHEET_6') {
       return `<div class="lbl">${inner}</div>`;
@@ -636,8 +678,8 @@ export function buildPrintDocument(
   min-height: 0;
   border: ${compactLabel ? '0.35mm' : '0.6mm'} solid #000;
   border-radius: ${compactLabel ? '0' : '3mm'};
-  display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr) auto auto;
+  display: flex;
+  flex-direction: column;
   background: #fff;
   color: #000;
   overflow: hidden;
@@ -659,160 +701,89 @@ body {
 }
 ${lblBoxCss}
 
-/* Brand — bigger logo (≈70% larger) with extra bottom padding to push the
-   article block down a bit for visual balance. Print sizes stay in mm so
-   thermal output is identical to the on-screen preview. */
+/* Brand: لوغو أكبر وهوامش أقل (نسب الصورة محفوظة: height ثابت وwidth:auto). */
 .brand {
   flex-shrink: 0;
   text-align: center;
-  padding-bottom: 1.2mm;
+  padding: ${mm(0.2)} 0 ${mm(0.8)};
   border-bottom: 0.25mm solid #000;
 }
-.brand-logo {
-  height: ${brandLogoHmm}mm;
-  max-width: ${brandLogoMaxWmm}mm;
-  width: auto;
-  object-fit: contain;
-  display: block;
-  margin: 0 auto;
-}
+.brand-logo { max-width: ${brandLogoMaxWmm}mm; width: auto; object-fit: contain; display: block; margin: 0 auto; }
 .brand-empty { height: ${brandLogoHmm}mm; }
-.brand-mark { font-size: ${compactLabel ? '4.8mm' : '5.8mm'}; font-weight: 900; letter-spacing: 0.65mm; line-height: 1.05; }
-.brand-tag  { font-size: ${compactLabel ? '2.1mm' : '2.9mm'}; font-weight: 800; letter-spacing: ${compactLabel ? '0.45mm' : '0.9mm'}; color: #000; margin-top: ${compactLabel ? '0.25mm' : '0.6mm'}; text-transform: uppercase; line-height: 1.1; }
+.brand-tag { font-size: ${mm(2.8)}; font-weight: 800; letter-spacing: ${mm(0.9)}; color: #000; margin-top: ${mm(0.3)}; text-align: center; line-height: 1.1; }
 
-.block { padding: 0.8mm 2.2mm 0.45mm 2.2mm; border-bottom: 0.25mm solid #000; flex-shrink: 0; }
-.grid-2 { display: grid; grid-template-columns: 1.55fr 1fr; gap: 0.45mm; }
-.grid-2 .right-col {
-  padding-left: 1mm;
-  border-left: 0.2mm dashed #999;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-}
+/* حقول الخامة/الكود/اللون: القيمة يساراً بكامل العرض، والعنوان العربي يميناً */
+.block { padding: ${mm(0.8)} ${mm(2)} ${mm(0.6)}; border-bottom: 0.25mm solid #000; flex-shrink: 0; }
+.fl { display: flex; flex-direction: row; align-items: baseline; justify-content: space-between; gap: ${mm(1.5)}; direction: ltr; line-height: 1.1; padding: ${mm(0.15)} 0; }
+.fl-v { flex: 1 1 auto; min-width: 0; font-weight: 800; color: #000; text-align: start; overflow-wrap: anywhere; word-break: break-word; white-space: normal; unicode-bidi: plaintext; }
+.fl-k { flex: 0 0 auto; width: ${mm(12)}; font-size: ${mm(3.6)}; font-weight: 600; color: #000; text-align: right; direction: rtl; white-space: nowrap; }
+.cc { display: inline-block; margin-left: ${mm(3)}; font-size: ${mm(3)}; font-weight: 700; white-space: nowrap; direction: rtl; unicode-bidi: isolate; }
+.cc-k { font-weight: 500; }
 
-.row { align-items: baseline; line-height: 1.25; }
-.row-ltr {
-  display: grid;
-  grid-template-columns: 19mm 2.5mm 1fr;
-  column-gap: 0.45mm;
-  direction: ltr;
-}
-.row-ltr.right-row { grid-template-columns: 13mm 2.5mm 1fr; }
-.row-rtl {
-  display: flex;
-  direction: rtl;
-  gap: 0.45mm;
-  width: 100%;
-  justify-content: flex-start;
-}
-.row-rtl .rk { flex: 0 0 auto; text-align: right; unicode-bidi: plaintext; }
-.row-rtl .rc { flex: 0 0 auto; text-align: center; }
-.row-rtl .rv { flex: 0 1 auto; min-width: 0; text-align: right; unicode-bidi: plaintext; }
-.text-rtl { direction: rtl; unicode-bidi: plaintext; }
-.text-ltr { direction: ltr; unicode-bidi: plaintext; }
-.rk { font-size: ${compactLabel ? '2.5mm' : '3mm'}; font-weight: 600; color: #000; }
-.rc { font-size: 2.5mm; font-weight: 500; color: #000; text-align: center; }
-${compactLabel ? '' : `/* أسماء حقول الصنف/الخامة/اللون ×1.5 (طلب بشير) */
-.block .rk { font-size: 4.5mm; }
-.block .rc { font-size: 3.6mm; }
-.block .row-ltr { grid-template-columns: 26mm 2.5mm 1fr; }
-.block .row-ltr.right-row { grid-template-columns: 17mm 2.5mm 1fr; }
-.block .row { line-height: 1.06; }
-.block { padding-top: 0.4mm; padding-bottom: 0.3mm; }
-.block .rv:not(.rv-cd) { font-size: 4mm; }`}
-.rv { font-size: ${compactLabel ? '3mm' : '3.4mm'}; font-weight: 800; color: #000; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rv-em { font-size: 3.2mm; font-weight: 800; }
-.rv-cd { font-size: ${compactLabel ? '3.3mm' : '4.8mm'}; font-weight: 900; }
-.meter-row { margin: 0.5mm 0; align-items: center; }
-.rv-box { display: inline-block; border: 0.5mm solid #000; border-radius: 2mm; padding: 0.4mm 2.5mm; font-size: ${compactLabel ? '4mm' : '6.6mm'}; font-weight: 900; line-height: 1.1; overflow: visible; }
+/* LOT والجودة: سطر صغير واحد؛ الملاحظة/العميل تظهر فقط عند وجودها */
+.meta { display: flex; justify-content: space-between; align-items: center; padding: ${mm(0.3)} ${mm(2)} 0; font-size: ${mm(3)}; font-weight: 600; flex-shrink: 0; }
+.meta-lot { direction: ltr; unicode-bidi: isolate; }
+.meta-q { direction: rtl; unicode-bidi: isolate; }
+.meta-q b { font-size: ${mm(3.8)}; font-weight: 900; }
+.meta-dest { flex: 1 1 auto; min-width: 0; margin: 0 ${mm(2)}; font-size: ${mm(2.9)}; font-weight: 800; line-height: 1.05; text-align: center; overflow-wrap: anywhere; unicode-bidi: plaintext; }
+.dest-k { font-weight: 600; }
 
-.quality { text-align: center; margin-top: 0.35mm; }
-.quality .ql { font-size: 2.5mm; font-weight: 500; color: #000; }
-.quality .qv { font-size: ${compactLabel ? '11pt' : '15pt'}; font-weight: 900; line-height: 1; }
+/* الكمية الرئيسية (أمتار أو كيلو للأتواب المُدخلة بالوزن): أكبر عنصر باللصاقة */
+.lower { flex: 1 1 auto; display: flex; flex-direction: row; align-items: center; gap: ${mm(1.2)}; min-height: 0; padding: ${mm(0.4)} ${mm(2)} 0; }
+.lower-fields { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: ${mm(0.3)}; }
+.main-box { border: 0.5mm solid #000; border-radius: ${mm(2)}; padding: ${mm(0.5)} ${mm(1.5)}; text-align: center; font-weight: 900; line-height: 1.1; white-space: nowrap; }
+.net { display: flex; justify-content: space-between; align-items: baseline; direction: ltr; }
+.net-v { font-size: ${mm(5)}; font-weight: 900; line-height: 1.1; white-space: nowrap; }
+.net-k { font-size: ${mm(3.4)}; font-weight: 600; direction: rtl; white-space: nowrap; }
 
-.lower {
-  display: grid;
-  grid-template-columns: 1fr 21mm;
-  gap: 0.8mm;
-  min-height: 0;
-  overflow: hidden;
-  padding: 0.35mm 1.6mm 0 2.2mm;
-}
-.lower-fields { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-.lower-list { min-height: 0; }
-
-.footer-bc {
-  flex-shrink: 0;
-  text-align: center;
-  padding: 0.35mm 0 0.55mm;
-}
+.footer-bc { flex-shrink: 0; text-align: center; padding: ${mm(0.3)} ${mm(2)} ${mm(0.4)}; }
 .footer-bc .bc-svg {
-  /* صندوق أوسع من السابق (كان 38mm كحد أقصى بغض النظر عن طول الرقم) — يمنع
-     ضغط الأرقام الطويلة (كالباركود التسلسلي 7 خانات) أفقياً لتظهر مزدحمة. */
-  width: ${ultraCompactLabel ? '50mm' : compactLabel ? '55mm' : '60mm'};
-  max-width: 100%;
-  height: ${ultraCompactLabel ? '10mm' : compactLabel ? '11mm' : '9.6mm'};
+  /* أعرض قدر ممكن مع بقاء الهوامش الهادئة اللازمة لقراءة السكنر (≥ 4mm يميناً ويساراً) */
+  width: 100%;
+  height: ${ultraCompactLabel ? '10mm' : compactLabel ? '11mm' : '8.5mm'};
   margin: 0 auto;
-  padding: 0 1mm;
   display: flex;
   justify-content: center;
   align-items: center;
   overflow: hidden;
 }
-.footer-bc .bc-svg svg {
-  /* العرض تلقائي يحافظ على نِسبة الباركود الطبيعية (بدل فرض عرض ثابت يُشوِّه
-     تباعد الأعمدة) — الارتفاع فقط مضبوط، والصندوق أعلاه يحدّ أقصى عرض ممكن. */
-  width: auto !important;
-  max-width: ${ultraCompactLabel ? '50mm' : compactLabel ? '55mm' : '60mm'} !important;
-  height: ${ultraCompactLabel ? '10mm' : compactLabel ? '11mm' : '11mm'} !important;
-  display: block;
-}
+.footer-bc .bc-svg svg { width: auto !important; max-width: calc(100% - 8mm) !important; height: 100% !important; display: block; }
 .footer-bc .bc-text {
   font-family: Consolas, monospace;
-  font-size: ${ultraCompactLabel ? '2.4mm' : compactLabel ? '3mm' : '5.2mm'};
+  font-size: ${ultraCompactLabel ? '2.8mm' : compactLabel ? '3.4mm' : '4.2mm'};
   font-weight: 900;
   letter-spacing: ${compactLabel ? '0.18mm' : '0.5mm'};
-  line-height: 1.15;
+  line-height: 1.1;
   margin-top: 0.2mm;
-  padding-bottom: 0.15mm;
-  max-width: 80mm;
-  margin-left: auto;
-  margin-right: auto;
+  direction: ltr;
+  unicode-bidi: isolate;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
-.qr { display: flex; align-items: center; justify-content: center; }
+.qr { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; }
 .qr svg {
-  width: ${compactLabel ? '18mm' : '20mm'} !important;
-  height: ${compactLabel ? '18mm' : '20mm'} !important;
-  max-width: ${compactLabel ? '18mm' : '20mm'} !important;
+  width: ${compactLabel ? '18mm' : '19mm'} !important;
+  height: ${compactLabel ? '18mm' : '19mm'} !important;
+  max-width: ${compactLabel ? '18mm' : '19mm'} !important;
   opacity: 1 !important;
   shape-rendering: crispEdges;
 }
 .qr svg path,
-.qr svg rect {
-  fill-opacity: 1 !important;
-  opacity: 1 !important;
-}
+.qr svg rect { fill-opacity: 1 !important; opacity: 1 !important; }
 
 .disc {
   flex-shrink: 0;
   border-top: 0.25mm solid #000;
-  margin-top: 0;
-  padding: 0.4mm 3mm 0.5mm;
+  padding: 0.2mm 3mm 0.3mm;
   display: flex;
   align-items: center;
-  gap: 2mm;
   justify-content: center;
-  font-size: ${ultraCompactLabel ? '4.8pt' : compactLabel ? '5.2pt' : '7.5pt'};
+  font-size: ${ultraCompactLabel ? '4.8pt' : compactLabel ? '5.2pt' : '6.6pt'};
   font-weight: 800;
   line-height: 1.2;
   color: #000;
 }
-.disc-line { flex: 1 1 0; height: 0; border-top: 0.3mm solid #000; }
-.disc-text { flex: 0 0 auto; white-space: nowrap; }
+.disc-text { white-space: nowrap; }
 </style>
 </head>
 <body>${labelsHtml}</body>

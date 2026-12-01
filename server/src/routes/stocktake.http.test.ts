@@ -68,6 +68,12 @@ test('stocktake: scan marks rolls, report lists missing/extras, close locks', {
     assert.deepEqual(rep.missing.map((r: { barcode: string }) => r.barcode), ['0003003']);
     assert.equal(rep.counted.length, 2);
     assert.equal(rep.extras.length, 2);
+    // فلتر التصنيف الداخلي على تقرير الجرد: الموسم الشتوي لا يطابق أي خامة (الكل غير مصنف) فتفرغ القوائم، والإجماليات تتبع الفلتر
+    const filt = (await call('GET', `/api/stocktake/${id}/report?season=WINTER`)).json().data;
+    assert.equal(filt.missing.length + filt.counted.length + filt.extras.length, 0, 'فلتر التصنيف يؤثر على نتائج التقرير');
+    assert.equal(filt.session.expected, 0); assert.equal(filt.session.counted, 0);
+    const unc = (await call('GET', `/api/stocktake/${id}/report?season=UNCLASSIFIED`)).json().data;
+    assert.equal(unc.counted.length, 2); assert.equal(unc.session.counted, 2);
 
     assert.equal((await call('POST', `/api/stocktake/${id}/close`)).statusCode, 200);
     assert.equal((await call('POST', `/api/stocktake/${id}/scan`, { barcodes: ['0003003'] })).statusCode, 409);

@@ -45,6 +45,8 @@ table{width:100%;border-collapse:collapse;font-size:9.5pt}th{background:#4C3890;
 td{border:.2mm solid #ccc;padding:1.8mm}.c{text-align:center}.n{font-family:monospace}
 .tot{margin-top:4mm;border:.5mm solid #4C3890;padding:3mm;font-size:12pt;font-weight:700;display:flex;justify-content:space-between}
 .sign{display:grid;grid-template-columns:1fr 1fr;gap:12mm;margin-top:14mm;font-size:10pt}.sign .l{font-weight:700;color:#555;margin-bottom:10mm}.sign .line{border-bottom:.3mm solid #999;height:8mm}
+/* A4 flow: header repeats, rows/blocks never split across pages */thead{display:table-header-group}tr,.signature,.signatures,.sign,.sig,.totals,.summary-box{break-inside:avoid;page-break-inside:avoid}h1,h2,h3,.section-title{break-after:avoid;page-break-after:avoid}
+/* A4 print margins: every page keeps the same margin (not only the first) */@page{margin:8mm 10mm}@media print{html,body{width:auto!important;max-width:none!important;min-height:0!important;height:auto!important}.page{width:auto!important;min-height:0!important;height:auto!important;padding:0!important;margin:0!important}}
 </style></head><body><div class="page">
 <div class="brand"><img src="${BRAND.logoInline}" alt="${esc(BRAND.name)}"/></div>
 <h1>${esc(t('pricingPrint.title'))}</h1>

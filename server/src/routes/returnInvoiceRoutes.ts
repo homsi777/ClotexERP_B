@@ -19,6 +19,7 @@ import {
   validateAndBuildReturnDraft,
   type ValidatedReturnDraft,
 } from '../services/returnInvoiceDraftValidation.js';
+import { snapshotReturnSalesRep } from '../services/salesRepService.js';
 import {
   getSourcePurchaseInvoiceForReturn,
   getSourceSalesInvoiceForReturn,
@@ -378,6 +379,7 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
         ],
       );
       const rid = ins.rows[0].id as string;
+      await snapshotReturnSalesRep(client, companyId, rid);
 
       for (const ln of validated.lines) {
         await client.query(
@@ -539,6 +541,7 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
           usdConverted,
         ],
       );
+      await snapshotReturnSalesRep(client, companyId, id);
       await client.query(`DELETE FROM return_invoice_lines WHERE return_invoice_id=$1 AND company_id=$2`, [id, companyId]);
       for (const ln of validated.lines) {
         await client.query(

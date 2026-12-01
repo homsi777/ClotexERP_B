@@ -102,6 +102,7 @@ import {
   reportPurchasesSummary,
   reportSalesByAgent,
   reportSalesByColor,
+  reportSalesByClassification,
   reportSalesByCustomer,
   reportSalesByItem,
   reportSalesByItemColorForCustomer,
@@ -285,8 +286,12 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
     const report = await reportSalesByCustomer(req.user!.companyId, q(req));
     return reply.send({ ok: true, report });
   });
+  app.get('/sales/by-classification', { preHandler: authenticateRequest }, async (req, reply) => {
+    const report = await reportSalesByClassification(req.user!.companyId, q(req));
+    return reply.send({ ok: true, report });
+  });
   app.get('/sales/by-agent', { preHandler: authenticateRequest }, async (req, reply) => {
-    const report = await reportSalesByAgent();
+    const report = await reportSalesByAgent(req.user!.companyId, q(req));
     return reply.send({ ok: true, report });
   });
   app.get('/sales/by-color', { preHandler: authenticateRequest }, async (req, reply) => {
@@ -307,15 +312,15 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
     return reply.send({ ok: true, report });
   });
   app.get('/purchases/by-supplier', { preHandler: authenticateRequest }, async (req, reply) => {
-    const report = await reportPurchasesBySupplier(req.user!.companyId);
+    const report = await reportPurchasesBySupplier(req.user!.companyId, q(req));
     return reply.send({ ok: true, report });
   });
   app.get('/purchases/by-item', { preHandler: authenticateRequest }, async (req, reply) => {
-    const report = await reportPurchasesByItem(req.user!.companyId);
+    const report = await reportPurchasesByItem(req.user!.companyId, q(req));
     return reply.send({ ok: true, report });
   });
   app.get('/purchases/by-batch', { preHandler: authenticateRequest }, async (req, reply) => {
-    const report = await reportPurchasesByBatch(req.user!.companyId);
+    const report = await reportPurchasesByBatch(req.user!.companyId, q(req));
     return reply.send({ ok: true, report });
   });
   app.get('/purchases/cost-trend', { preHandler: authenticateRequest }, async (req, reply) => {
@@ -324,19 +329,19 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.get('/inventory/balances', { preHandler: authenticateRequest }, async (req, reply) => {
-    const report = await reportInventoryBalances(req.user!.companyId);
+    const report = await reportInventoryBalances(req.user!.companyId, q(req));
     return reply.send({ ok: true, report });
   });
   app.get('/inventory/valuation', { preHandler: authenticateRequest }, async (req, reply) => {
-    const report = await reportInventoryValuation(req.user!.companyId);
+    const report = await reportInventoryValuation(req.user!.companyId, q(req));
     return reply.send({ ok: true, report });
   });
   app.get('/inventory/by-color', { preHandler: authenticateRequest }, async (req, reply) => {
-    const report = await reportInventoryByColor(req.user!.companyId);
+    const report = await reportInventoryByColor(req.user!.companyId, q(req));
     return reply.send({ ok: true, report });
   });
   app.get('/inventory/aging', { preHandler: authenticateRequest }, async (req, reply) => {
-    const report = await reportInventoryAging(req.user!.companyId);
+    const report = await reportInventoryAging(req.user!.companyId, q(req));
     return reply.send({ ok: true, report });
   });
   app.get('/inventory/slow-moving', { preHandler: authenticateRequest }, async (req, reply) => {
@@ -372,7 +377,7 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
     return reply.send({ ok: true, report });
   });
   app.get('/inventory/remaining-lengths', { preHandler: authenticateRequest }, async (req, reply) => {
-    const report = await reportInventoryRemainingLengths(req.user!.companyId);
+    const report = await reportInventoryRemainingLengths(req.user!.companyId, q(req));
     return reply.send({ ok: true, report });
   });
 

@@ -1,13 +1,13 @@
 {
   "labelCard.defaultDisclaimer": "لا تُقبل المطالبات بعد فحص البضاعة",
-  "labelCard.itemNameLabel": "رمز الصنف",
-  "labelCard.materialCodeLabel": "كود الخامة",
-  "labelCard.colorNameLabel": "اسم اللون",
+  "labelCard.itemNameLabel": "الخامة",
+  "labelCard.materialCodeLabel": "الكود",
+  "labelCard.colorNameLabel": "اللون",
   "labelCard.colorCodeLabel": "رمز اللون",
-  "labelCard.qualityLabel": "الجودة :",
+  "labelCard.qualityLabel": "الجودة:",
   "labelCard.noteLabel": "ملاحظة",
   "labelCard.destinationLabel": "العميل",
-  "labelCard.batchNumberLabel": "رقم الدفعة",
+  "labelCard.batchNumberLabel": "LOT",
   "labelCard.metersLabel": "الأمتار",
   "labelCard.netWeightLabel": "الوزن الصافي"
 }

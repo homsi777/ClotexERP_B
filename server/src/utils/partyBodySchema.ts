@@ -30,6 +30,8 @@ const telegramFields = {
 };
 
 export const customerBodySchema = z.object({
+  // مندوب المبيعات (موظف) — اختياري؛ غير المُرسَل لا يغيّر القيمة الحالية، و null/'' يزيل الربط
+  salesRepId: z.preprocess((v) => (v === '' ? null : v), z.string().uuid().nullable().optional()),
   name: z.preprocess(nullToTrimmedString, z.string().min(1, 'الاسم مطلوب')),
   code: z.preprocess(nullToOptionalCode, z.string().optional()),
   phone: nullableText(),

@@ -1,3 +1,4 @@
+import { postOpeningBalance } from '../services/openingBalanceService.js';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
@@ -227,6 +228,15 @@ export const cashboxRoutes: FastifyPluginAsync = async (app) => {
             userId,
           ],
         );
+      }
+
+      // قيد GL للرصيد الافتتاحي (الحركة التشغيلية أعلاه تبقى كما هي؛ هذا الربط المحاسبي فقط)
+      if (d.openingBalance > 0) {
+        await postOpeningBalance(client, {
+          companyId, userId, kind: 'CASHBOX', subjectId: ins.rows[0].id,
+          currencyCode: d.currencyCode, amount: d.openingBalance, side: 'DEBIT',
+          asOfDate: new Date().toISOString().slice(0, 10), notes: 'عند إنشاء الصندوق',
+        });
       }
 
       await client.query('COMMIT');

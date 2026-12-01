@@ -4,6 +4,7 @@ import * as XLSX from 'xlsx';
 import {Link} from 'react-router-dom';
 import {AlertTriangle,FileSpreadsheet,Loader2,MessageCircle,Printer,RefreshCw,Send,X,ClipboardList,FileText} from 'lucide-react';
 import {DateInput} from '../components/common/DateInput';
+import { listSalesReps, type SalesRepCandidate } from '../lib/api/customersApi';
 import {addPartyNote,getPartyBalances,listPartyNotes,savePartyProfile,type BalanceKind,type CurrencyBalance,type PartyBalanceRow,type PartyBalancesResult,type PartyNote} from '../lib/api/partyBalancesApi';
 import {fetchChatPeers,type ChatPeer} from '../lib/api/chatApi';
 import {getCustomerStatementByCurrency,getSupplierStatementByCurrency} from '../lib/api/partyStatementsApi';
@@ -26,15 +27,17 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
   const [urlParams]=useSearchParams();
   // الروابط القادمة من اللوحة/التنبيهات تطبّق البحث والفلاتر تلقائياً (?search= &currency= &alerts=1 &all=1)
   const [search,setSearch]=useState(urlParams.get('search')??''),[currency,setCurrency]=useState(urlParams.get('currency')??''),[onlyBal,setOnlyBal]=useState(urlParams.get('all')!=='1'),[onlyAlerts,setOnlyAlerts]=useState(urlParams.get('alerts')==='1');
+  const [repId,setRepId]=useState(''),[reps,setReps]=useState<SalesRepCandidate[]>([]);
+  useEffect(()=>{if(kind==='customers')void listSalesReps().then(setReps).catch(()=>setReps([]));},[kind]);
   const [sort,setSort]=useState<'name'|'balance'|'lastPayment'|'lastOperation'>('balance'),[dir,setDir]=useState<'asc'|'desc'>('desc');
   const [follow,setFollow]=useState<PartyBalanceRow|null>(null),[share,setShare]=useState<PartyBalanceRow|null>(null);
 
   const load=useCallback(async()=>{
     setLoading(true);setError('');
-    try{setData(await getPartyBalances(kind,{search:search.trim()||undefined,currency:currency||undefined,onlyWithBalance:onlyBal,onlyAlerts,sort,dir}));}
+    try{setData(await getPartyBalances(kind,{search:search.trim()||undefined,currency:currency||undefined,onlyWithBalance:onlyBal,onlyAlerts,sort,dir,salesRepId:kind==='customers'&&repId?repId:undefined}));}
     catch(e){setError(e instanceof Error?e.message:'تعذر تحميل الأرصدة');}
     finally{setLoading(false);}
-  },[kind,search,currency,onlyBal,onlyAlerts,sort,dir]);
+  },[kind,search,currency,onlyBal,onlyAlerts,sort,dir,repId]);
   useEffect(()=>{const h=setTimeout(()=>void load(),250);return ()=>clearTimeout(h);},[load]);
 
   const currencies=useMemo(()=>[...new Set((data?.rows??[]).flatMap(r=>r.currencies.map(c=>c.currency)))].sort(),[data]);
@@ -74,6 +77,7 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
       <select value={currency} onChange={e=>setCurrency(e.target.value)} className="rounded-lg border p-2 text-sm" aria-label="العملة"><option value="">كل العملات</option>{currencies.map(c=><option key={c} value={c}>{c}</option>)}</select>
       <select value={sort} onChange={e=>setSort(e.target.value as typeof sort)} className="rounded-lg border p-2 text-sm" aria-label="فرز"><option value="balance">فرز: الأكبر رصيداً</option><option value="name">فرز: الاسم</option><option value="lastPayment">فرز: آخر دفعة</option><option value="lastOperation">فرز: آخر عملية</option></select>
       <button type="button" onClick={()=>setDir(d=>d==='asc'?'desc':'asc')} className="rounded-lg border px-3 py-2 text-sm">{dir==='asc'?'تصاعدي ↑':'تنازلي ↓'}</button>
+      {kind==='customers'&&<select value={repId} onChange={e=>setRepId(e.target.value)} className="rounded-lg border p-2 text-sm" aria-label="مندوب المبيعات"><option value="">كل المندوبين</option><option value="none">بلا مندوب</option>{reps.map(r=><option key={r.id} value={r.id}>{r.full_name}</option>)}</select>}
       <label className="flex items-center gap-1.5 text-sm"><input type="checkbox" checked={onlyBal} onChange={e=>setOnlyBal(e.target.checked)}/>من عليه رصيد فقط</label>
       <label className="flex items-center gap-1.5 text-sm"><input type="checkbox" checked={onlyAlerts} onChange={e=>setOnlyAlerts(e.target.checked)}/>التنبيهات فقط</label>
     </div>

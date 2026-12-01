@@ -13,6 +13,9 @@ import {
   createCustomer,
   deleteCustomerAccount,
   listCustomers,
+  listSalesReps,
+  createSalesRep,
+  type SalesRepCandidate,
   previewCustomerPurge,
   toggleCustomerStatus,
   updateCustomer,
@@ -50,6 +53,9 @@ export const Customers = () => {
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState(new URLSearchParams(window.location.search).get('search') ?? lastCustomersSearchTerm);
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
+  const [salesReps, setSalesReps] = useState<SalesRepCandidate[]>([]);
+  const [repFilter, setRepFilter] = useState('');
+  useEffect(() => { void listSalesReps().then(setSalesReps).catch(() => setSalesReps([])); }, []);
   const [page, setPage] = useState(1);
   const pageSize = 20;
   const [reminderDate, setReminderDate] = useState<string>(() => todayYmd());
@@ -96,6 +102,7 @@ export const Customers = () => {
       const res = await listCustomers({
         search: search || undefined,
         status: statusFilter === 'all' ? undefined : statusFilter,
+        salesRepId: repFilter || undefined,
         page, pageSize,
       });
       setCustomers(res.data);
@@ -103,7 +110,7 @@ export const Customers = () => {
     } catch (e) {
       setError(e instanceof Error ? e.message : t('errors.loadFailed'));
     } finally { setLoading(false); }
-  }, [search, statusFilter, page]);
+  }, [search, statusFilter, repFilter, page]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -152,6 +159,7 @@ export const Customers = () => {
       telegramChatId: c.telegram_chat_id || '',
       telegramEnabled: c.telegram_enabled,
       telegramLabel: c.telegram_label || '',
+      salesRepId: c.sales_rep_id ?? null,
     });
     setSaveError(null);
     setIsModalOpen(true);
@@ -694,6 +702,12 @@ export const Customers = () => {
             <option value="active">{t('table.statusActive')}</option>
             <option value="inactive">{t('table.statusInactive')}</option>
           </select>
+          <select value={repFilter} onChange={e => { setRepFilter(e.target.value); setPage(1); }} aria-label="مندوب المبيعات"
+            className="px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            <option value="">كل المندوبين</option>
+            <option value="none">بلا مندوب</option>
+            {salesReps.map((r) => <option key={r.id} value={r.id}>{r.full_name}</option>)}
+          </select>
         </div>
 
         {error && <div className="m-4 p-3 bg-rose-50 border border-rose-200 rounded-lg text-rose-700 text-sm">{error}</div>}
@@ -857,6 +871,31 @@ export const Customers = () => {
                     className="w-4 h-4 accent-sky-600"
                   />
                 </label>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">مندوب المبيعات (اختياري)</label>
+                  <select
+                    value={form.salesRepId ?? ''}
+                    onChange={e => setForm(f => ({ ...f, salesRepId: e.target.value || null }))}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-sky-500 focus:outline-none"
+                  >
+                    <option value="">— بلا مندوب —</option>
+                    {salesReps.map((r) => <option key={r.id} value={r.id}>{r.full_name}</option>)}
+                    {form.salesRepId && !salesReps.some((r) => r.id === form.salesRepId) && (
+                      <option value={form.salesRepId}>{editTarget?.sales_rep_name ?? 'المندوب الحالي (غير نشط)'}</option>
+                    )}
+                  </select>
+                  <button type="button" className="mt-1 text-xs font-semibold text-sky-700 hover:underline"
+                    onClick={async () => {
+                      const name = window.prompt('اسم المندوب الجديد');
+                      if (!name || !name.trim()) return;
+                      try {
+                        const created = await createSalesRep(name.trim());
+                        setSalesReps((prev) => [...prev, created]);
+                        setForm((f) => ({ ...f, salesRepId: created.id }));
+                      } catch (e) { window.alert(e instanceof Error ? e.message : 'تعذّر إضافة المندوب'); }
+                    }}>+ مندوب جديد</button>
+                  <p className="mt-1 text-[11px] text-slate-500">تُنسب مبيعات الزبون تلقائياً لهذا المندوب. عند تغييره تبقى المبيعات السابقة للمندوب السابق.</p>
+                </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-bold text-slate-600 mb-1">Telegram Chat ID</label>

@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
+import { classFilterSql } from './reportServiceMore.js';
 import { getPartyBalances } from './partyBalancesService.js';
 import { listPricingQueue } from './pricingQueueService.js';
 import { listActiveSessions } from './activeSessionsService.js';
@@ -66,7 +67,12 @@ const m = (rows: Array<{ currency: string; total: string; n?: string }>): Money[
 export interface Thresholds { inactiveCustomerDays: number; slowStockDays: number; externalLateDays: number }
 export const DEFAULT_THRESHOLDS: Thresholds = { inactiveCustomerDays: 60, slowStockDays: 90, externalLateDays: 30 };
 
-export async function getBranchMetrics(db: Db, companyId: string, period: Period, thresholds: Thresholds = DEFAULT_THRESHOLDS): Promise<BranchMetrics> {
+/**
+ * cls = فلتر التصنيف الداخلي (موسم / نمط القماش): يُطبَّق على مؤشرات الأقمشة فقط (الكميات المباعة، أفضل الأصناف/الألوان، المخزون)،
+ * ولا يمسّ الأرصدة المالية أو الصناديق أو الرواتب أو المصروفات أو المبالغ الإجمالية للفواتير.
+ */
+export async function getBranchMetrics(db: Db, companyId: string, period: Period, thresholds: Thresholds = DEFAULT_THRESHOLDS, cls: Record<string, string | undefined> = {}): Promise<BranchMetrics> {
+  const lineItem = `COALESCE(l.fabric_item_id, (SELECT r0.item_id FROM fabric_rolls r0 WHERE r0.id = l.fabric_roll_id))`;
   const q = async <T extends Record<string, unknown>>(sql: string, params: unknown[] = []) => (await db.query<T>(sql, [companyId, ...params])).rows;
   const one = async <T extends Record<string, unknown>>(sql: string, params: unknown[] = []) => (await q<T>(sql, params))[0];
   const { from, to, prevFrom, prevTo } = period;
@@ -83,7 +89,7 @@ export async function getBranchMetrics(db: Db, companyId: string, period: Period
       `SELECT COALESCE(sum(CASE l.unit WHEN 'meter' THEN l.quantity WHEN 'yard' THEN l.quantity * 0.9144 END),0)::text AS m,
               COALESCE(sum(l.quantity) FILTER (WHERE l.unit='kg'),0)::text AS kg, count(DISTINCT si.id)::text AS n
          FROM sales_invoice_lines l JOIN sales_invoices si ON si.id=l.invoice_id AND si.company_id=l.company_id
-        WHERE si.company_id=$1 AND si.document_status='CONFIRMED' AND si.invoice_date BETWEEN $2::date AND $3::date`, [f, t]);
+        WHERE si.company_id=$1 AND si.document_status='CONFIRMED' AND si.invoice_date BETWEEN $2::date AND $3::date${classFilterSql(cls, lineItem)}`, [f, t]);
     return { meters: Math.round(Number(r.m) * 100) / 100, kg: Math.round(Number(r.kg) * 100) / 100, invoices: Number(r.n) };
   };
   const topCust = await q<{ name: string; currency: string; total: string }>(
@@ -92,11 +98,11 @@ export async function getBranchMetrics(db: Db, companyId: string, period: Period
   const byItem = await q<{ name: string; currency: string; total: string; meters: string }>(
     `SELECT COALESCE(fi.name, l.description, '—') AS name, si.currency_code AS currency, sum(l.line_total)::text AS total, COALESCE(sum(l.quantity) FILTER (WHERE l.unit='meter'),0)::text AS meters
        FROM sales_invoice_lines l JOIN sales_invoices si ON si.id=l.invoice_id AND si.company_id=l.company_id LEFT JOIN fabric_items fi ON fi.id=l.fabric_item_id
-      WHERE si.company_id=$1 AND si.document_status='CONFIRMED' AND si.invoice_date BETWEEN $2::date AND $3::date GROUP BY 1, 2 ORDER BY sum(l.line_total) DESC LIMIT 10`, [from, to]);
+      WHERE si.company_id=$1 AND si.document_status='CONFIRMED' AND si.invoice_date BETWEEN $2::date AND $3::date${classFilterSql(cls, lineItem)} GROUP BY 1, 2 ORDER BY sum(l.line_total) DESC LIMIT 10`, [from, to]);
   const byColor = await q<{ name: string; currency: string; total: string }>(
     `SELECT COALESCE(fc.name_ar, fc.color_code, '—') AS name, si.currency_code AS currency, sum(l.line_total)::text AS total
        FROM sales_invoice_lines l JOIN sales_invoices si ON si.id=l.invoice_id AND si.company_id=l.company_id JOIN fabric_rolls fr ON fr.id=l.fabric_roll_id LEFT JOIN fabric_colors fc ON fc.id=fr.color_id
-      WHERE si.company_id=$1 AND si.document_status='CONFIRMED' AND si.invoice_date BETWEEN $2::date AND $3::date GROUP BY 1, 2 ORDER BY sum(l.line_total) DESC LIMIT 10`, [from, to]);
+      WHERE si.company_id=$1 AND si.document_status='CONFIRMED' AND si.invoice_date BETWEEN $2::date AND $3::date${classFilterSql(cls, 'fr.item_id')} GROUP BY 1, 2 ORDER BY sum(l.line_total) DESC LIMIT 10`, [from, to]);
   const byCreator = await q<{ name: string; currency: string; total: string; n: string }>(
     `SELECT COALESCE(u.full_name, u.username, '—') AS name, si.currency_code AS currency, sum(si.total_amount)::text AS total, count(*)::text AS n
        FROM sales_invoices si LEFT JOIN users u ON u.id=si.created_by_user_id
@@ -129,10 +135,10 @@ export async function getBranchMetrics(db: Db, companyId: string, period: Period
             COALESCE(sum(CASE WHEN entry_basis='WEIGHT' THEN 0 ELSE length_m END) FILTER (WHERE status='DAMAGED' OR EXISTS (SELECT 1 FROM external_job_return_lines q WHERE q.result_roll_id=fabric_rolls.id AND q.company_id=fabric_rolls.company_id AND q.defective AND q.resolution IS NULL)),0)::text AS q_m,
             count(*) FILTER (WHERE status IN ('AVAILABLE','RESERVED') AND location_id IS NULL)::text AS noloc,
             (SELECT count(*) FROM inventory_transfers t WHERE t.company_id=$1 AND t.status='DRAFT')::text AS tr
-       FROM fabric_rolls WHERE company_id=$1`);
+       FROM fabric_rolls WHERE company_id=$1${classFilterSql(cls, 'fabric_rolls.item_id')}`);
   const slow = await one<{ n: string; m: string }>(
     `SELECT count(*)::text AS n, COALESCE(sum(CASE WHEN r.entry_basis='WEIGHT' THEN 0 ELSE r.length_m END),0)::text AS m FROM fabric_rolls r
-      WHERE r.company_id=$1 AND r.status='AVAILABLE' AND r.length_m > 0
+      WHERE r.company_id=$1${classFilterSql(cls, 'r.item_id')} AND r.status='AVAILABLE' AND r.length_m > 0
         AND GREATEST(r.created_at, COALESCE((SELECT max(im.created_at) FROM inventory_movements im WHERE im.roll_id=r.id AND im.company_id=r.company_id), r.created_at)) < now() - make_interval(days => $2::int)`, [thresholds.slowStockDays]);
 
   const ext = await one<{ open: string; late: string; partial: string; sent: string; remaining: string }>(

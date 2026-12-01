@@ -439,7 +439,8 @@ export function renderVoucherA5Html(data: VoucherPrintData, options: VoucherRend
   <meta charset="UTF-8" />
   <meta name="format-detection" content="telephone=no,email=no,address=no" />
   <title>${isReceipt ? t('voucher.docTitleReceipt') : t('voucher.docTitlePayment')}</title>
-  <style>${voucherStyles(accent, '#f1edfa', bw)}</style>
+  <style>${voucherStyles(accent, '#f1edfa', bw)}/* A4 flow: header repeats, rows/blocks never split across pages */thead{display:table-header-group}tr,.signature,.signatures,.sign,.sig,.totals,.summary-box{break-inside:avoid;page-break-inside:avoid}h1,h2,h3,.section-title{break-after:avoid;page-break-after:avoid}
+</style>
 </head>
 <body>${body}</body>
 </html>`;

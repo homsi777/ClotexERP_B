@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
-import { authenticateRequest } from '../middleware/auth.js';
+import { authenticateRequest, canSeeFinance } from '../middleware/auth.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { sendError } from '../middleware/errorHandler.js';
 
@@ -14,7 +14,14 @@ const compositionLineBody = z.object({
   fiberName: z.string().min(1),
 });
 
+export const SEASONS = ['SUMMER', 'WINTER', 'UNCLASSIFIED'] as const;
+const seasonEnum = z.enum(SEASONS);
+
 const itemBody = z.object({
+  // الموسم (داخلي): غير المُرسَل = لا تغيير على التحديث، و'غير مصنف' عند الإنشاء
+  season: seasonEnum.optional(),
+  // نمط القماش (داخلي): undefined = لا تغيير، null = غير مصنف
+  pattern_id: z.string().uuid().nullable().optional(),
   name: z.string().min(1, 'الاسم مطلوب'),
   internal_code: z.string().min(1, 'الكود الداخلي مطلوب'),
   supplier_code: z.string().optional().default(''),
@@ -52,6 +59,8 @@ export const fabricItemRoutes: FastifyPluginAsync = async (app) => {
     const supplierId = q.supplierId;
     const fabricType = q.fabricType?.trim() || '';
     const unit = q.unit?.trim() || '';
+    const season = (SEASONS as readonly string[]).includes(q.season ?? '') ? q.season : '';
+    const patternId = q.patternId === 'none' || /^[0-9a-f-]{36}$/i.test(q.patternId ?? '') ? q.patternId : '';
     const page = Math.max(1, parseInt(q.page) || 1);
     const pageSize = Math.min(100, Math.max(1, parseInt(q.pageSize) || 20));
     const offset = (page - 1) * pageSize;
@@ -70,16 +79,20 @@ export const fabricItemRoutes: FastifyPluginAsync = async (app) => {
     if (supplierId) { conditions.push(`fi.supplier_id=$${p}`); params.push(supplierId); p++; }
     if (fabricType) { conditions.push(`fi.fabric_type ILIKE $${p}`); params.push(`%${fabricType}%`); p++; }
     if (unit) { conditions.push(`fi.unit=$${p}`); params.push(unit); p++; }
+    if (season) { conditions.push(`fi.season=$${p}`); params.push(season); p++; }
+    if (patternId === 'none') conditions.push('fi.pattern_id IS NULL');
+    else if (patternId) { conditions.push(`fi.pattern_id=$${p}::uuid`); params.push(patternId); p++; }
 
     const where = conditions.join(' AND ');
     const pool = getPool();
     const [rows, countRow] = await Promise.all([
       pool.query(
         `SELECT fi.id,fi.internal_code,fi.supplier_code,fi.name,fi.fabric_type,fi.unit,fi.notes,
-                fi.is_active,fi.category_id,fi.supplier_id,fi.design_code,fi.design_no,
+                fi.is_active,fi.category_id,fi.supplier_id,fi.design_code,fi.design_no,fi.season,fi.pattern_id,fp.name AS pattern_name,
                 fc.name AS category_name, s.name AS supplier_name,
                 fi.created_at,fi.updated_at
          FROM fabric_items fi
+         LEFT JOIN fabric_patterns fp ON fp.id=fi.pattern_id
          LEFT JOIN fabric_categories fc ON fc.id=fi.category_id
          LEFT JOIN suppliers s ON s.id=fi.supplier_id
          WHERE ${where} ORDER BY fi.name ASC LIMIT $${p} OFFSET $${p + 1}`,
@@ -91,13 +104,156 @@ export const fabricItemRoutes: FastifyPluginAsync = async (app) => {
     return reply.send({ ok: true, data: rows.rows, total: countRow.rows[0].total, page, pageSize });
   });
 
+  /** إجماليات كل موسم بصورة منفصلة: خامات وأتواب (متاحة/محجوزة) وأمتار وكيلوغرامات؛ القيمة (بتكلفة الأتواب الرسمية) لمن يملك «عرض المالية» فقط. */
+  app.get('/season-summary', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const withValue = canSeeFinance(req.user, 'inventory.rolls');
+    const r = await getPool().query(
+      `SELECT fi.season, COUNT(DISTINCT fi.id)::int AS items,
+              COUNT(fr.id)::int AS rolls,
+              COALESCE(SUM(fr.length_m),0)::numeric AS meters,
+              COALESCE(SUM(COALESCE(NULLIF(fr.actual_weight_kg,0), fr.calculated_weight_kg, 0)),0)::numeric AS kg
+         FROM fabric_items fi
+         LEFT JOIN fabric_rolls fr ON fr.item_id = fi.id AND fr.company_id = fi.company_id AND fr.status IN ('AVAILABLE','RESERVED')
+        WHERE fi.company_id = $1 GROUP BY fi.season`, [companyId]);
+    const values = withValue ? (await getPool().query(
+      `SELECT fi.season, COALESCE(fr.currency_code,'USD') AS currency, ROUND(SUM(fr.length_m * fr.unit_cost),2)::numeric AS value
+         FROM fabric_rolls fr JOIN fabric_items fi ON fi.id = fr.item_id AND fi.company_id = fr.company_id
+        WHERE fr.company_id = $1 AND fr.status IN ('AVAILABLE','RESERVED') AND fr.unit_cost > 0 AND fr.length_m > 0
+        GROUP BY fi.season, COALESCE(fr.currency_code,'USD')`, [companyId])).rows : [];
+    const data = SEASONS.map((season) => {
+      const x = r.rows.find((y) => y.season === season);
+      return {
+        season, items: x?.items ?? 0, rolls: x?.rolls ?? 0, meters: Number(x?.meters ?? 0), kg: Number(x?.kg ?? 0),
+        ...(withValue ? { value: values.filter((v) => v.season === season).map((v) => ({ currency: v.currency, amount: Number(v.value) })) } : {}),
+      };
+    });
+    return reply.send({ ok: true, data });
+  });
+
+  /**
+   * تصنيف فردي/جماعي لمحورين مستقلين: الموسم والنمط. الحقل غير المُرسَل لا يتغير (تعديل الموسم دون النمط والعكس)،
+   * و patternId=null يعني «غير مصنف». لا حركات ولا قيود، ويُسجَّل في سجل التدقيق.
+   */
+  app.patch('/classify', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId, sub: userId } = req.user!;
+    const parsed = z.object({
+      ids: z.array(z.string().uuid()).min(1).max(2000),
+      season: seasonEnum.optional(),
+      patternId: z.string().uuid().nullable().optional(),
+    }).safeParse(req.body);
+    if (!parsed.success || (parsed.data.season === undefined && parsed.data.patternId === undefined)) {
+      return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    }
+    const { ids, season, patternId } = parsed.data;
+    const pool = getPool();
+    if (patternId) {
+      const ok = await pool.query('SELECT 1 FROM fabric_patterns WHERE id=$1 AND company_id=$2', [patternId, companyId]);
+      if (!ok.rows.length) return sendError(reply, 400, 'النمط غير موجود', 'VALIDATION');
+    }
+    const prev = await pool.query<{ season: string; pattern_id: string | null; n: string }>(
+      `SELECT season, pattern_id, COUNT(*)::text AS n FROM fabric_items WHERE company_id=$1 AND id = ANY($2::uuid[]) GROUP BY season, pattern_id`, [companyId, ids]);
+    const upd = await pool.query(
+      `UPDATE fabric_items SET
+          season = CASE WHEN $3::boolean THEN $4::text ELSE season END,
+          pattern_id = CASE WHEN $5::boolean THEN $6::uuid ELSE pattern_id END,
+          updated_at = now()
+        WHERE company_id=$1 AND id = ANY($2::uuid[])
+          AND (($3::boolean AND season <> $4::text) OR ($5::boolean AND pattern_id IS DISTINCT FROM $6::uuid))`,
+      [companyId, ids, season !== undefined, season ?? null, patternId !== undefined, patternId ?? null]);
+    await pool.query(
+      `INSERT INTO audit_logs(company_id,user_id,action,entity_type,details) VALUES($1,$2,'FABRIC_CLASSIFICATION_SET','fabric_item',$3::jsonb)`,
+      [companyId, userId, JSON.stringify({ season: season ?? '(unchanged)', patternId: patternId === undefined ? '(unchanged)' : patternId, requested: ids.length, changed: upd.rowCount, previous: prev.rows })]);
+    return reply.send({ ok: true, data: { changed: upd.rowCount ?? 0, requested: ids.length } });
+  });
+
+  /**
+   * إجماليات بحسب الفلاتر (موسم و/أو نمط) مع تقسيم لكل موسم ولكل نمط: خامات/أكواد، أتواب، أمتار، كيلوغرامات منفصلة.
+   * القيمة بتكلفة الأتواب الرسمية فقط (لا التكلفة الإدارية) ولمن يملك «عرض المالية» على الأتواب، مفصولة بالعملة.
+   */
+  app.get('/classification-summary', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const q = req.query as Record<string, string>;
+    const withValue = canSeeFinance(req.user, 'inventory.rolls');
+    const season = (SEASONS as readonly string[]).includes(q.season ?? '') ? q.season : '';
+    const patternId = q.patternId === 'none' || /^[0-9a-f-]{36}$/i.test(q.patternId ?? '') ? q.patternId : '';
+    const params: unknown[] = [companyId];
+    let where = 'fi.company_id = $1';
+    if (season) { params.push(season); where += ` AND fi.season = $${params.length}`; }
+    if (patternId === 'none') where += ' AND fi.pattern_id IS NULL';
+    else if (patternId) { params.push(patternId); where += ` AND fi.pattern_id = $${params.length}::uuid`; }
+    const pool = getPool();
+    const agg = async (key: 'fi.season' | 'fi.pattern_id') => (await pool.query(
+      `SELECT ${key}::text AS k, COUNT(DISTINCT fi.id)::int AS items, COUNT(fr.id)::int AS rolls,
+              COALESCE(SUM(fr.length_m),0)::numeric AS meters,
+              COALESCE(SUM(COALESCE(NULLIF(fr.actual_weight_kg,0), fr.calculated_weight_kg, 0)),0)::numeric AS kg
+         FROM fabric_items fi
+         LEFT JOIN fabric_rolls fr ON fr.item_id = fi.id AND fr.company_id = fi.company_id AND fr.status IN ('AVAILABLE','RESERVED')
+        WHERE ${where} GROUP BY 1`, params)).rows;
+    const vals = async (key: 'fi.season' | 'fi.pattern_id') => withValue ? (await pool.query(
+      `SELECT ${key}::text AS k, COALESCE(fr.currency_code,'USD') AS currency, ROUND(SUM(fr.length_m * fr.unit_cost),2)::numeric AS value
+         FROM fabric_rolls fr JOIN fabric_items fi ON fi.id = fr.item_id AND fi.company_id = fr.company_id
+        WHERE ${where} AND fr.status IN ('AVAILABLE','RESERVED') AND fr.unit_cost > 0 AND fr.length_m > 0
+        GROUP BY 1, 2`, params)).rows : [];
+    const shape = (rows: Array<Record<string, unknown>>, v: Array<Record<string, unknown>>) => rows.map((x) => ({
+      key: x.k, items: x.items, rolls: x.rolls, meters: Number(x.meters), kg: Number(x.kg),
+      ...(withValue ? { value: v.filter((y) => y.k === x.k).map((y) => ({ currency: y.currency, amount: Number(y.value) })) } : {}),
+    }));
+    const [bs, vs, bp, vp, pats] = await Promise.all([agg('fi.season'), vals('fi.season'), agg('fi.pattern_id'), vals('fi.pattern_id'),
+      pool.query('SELECT id, name FROM fabric_patterns WHERE company_id=$1', [companyId])]);
+    const pname = new Map(pats.rows.map((r) => [r.id as string, r.name as string]));
+    return reply.send({ ok: true, data: {
+      bySeason: shape(bs, vs),
+      byPattern: shape(bp, vp).map((x) => ({ ...x, name: x.key ? pname.get(x.key as string) ?? '—' : 'غير مصنف' })),
+    } });
+  });
+
+  /** موسم الخامات الموجودة مسبقاً لأزواج (اسم، كود) من ملف الاستيراد — للعرض فقط بمعاينة الاستيراد (لا كتابة). */
+  app.post('/season-lookup', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const parsed = z.object({ items: z.array(z.object({ name: z.string().max(200), code: z.string().max(64).optional().default('') })).max(5000) }).safeParse(req.body);
+    if (!parsed.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    const found: Array<{ name: string; code: string; season: string | null; patternId: string | null }> = [];
+    const pool = getPool();
+    for (const it of parsed.data.items) {
+      const name = it.name.trim();
+      const code = it.code.trim();
+      if (!name) continue;
+      const r = await pool.query<{ season: string; pattern_id: string | null }>(
+        code
+          ? `SELECT season, pattern_id FROM fabric_items WHERE company_id=$1 AND lower(btrim(name))=lower(btrim($2))
+               AND (lower(btrim(internal_code))=lower(btrim($3)) OR lower(btrim(coalesce(supplier_code,'')))=lower(btrim($3))) LIMIT 1`
+          : `SELECT season, pattern_id FROM fabric_items WHERE company_id=$1 AND lower(btrim(name))=lower(btrim($2)) ORDER BY created_at LIMIT 1`,
+        code ? [companyId, name, code] : [companyId, name]);
+      found.push({ name, code, season: r.rows[0]?.season ?? null, patternId: r.rows[0]?.pattern_id ?? null });
+    }
+    return reply.send({ ok: true, data: found });
+  });
+
+  /** تصنيف فردي/جماعي: لا يمسّ إلا عمود الموسم (بلا حركات أو قيود)، ويُسجَّل في سجل التدقيق. */
+  app.patch('/season', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId, sub: userId } = req.user!;
+    const parsed = z.object({ ids: z.array(z.string().uuid()).min(1).max(2000), season: seasonEnum }).safeParse(req.body);
+    if (!parsed.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    const { ids, season } = parsed.data;
+    const pool = getPool();
+    const prev = await pool.query<{ season: string; n: string }>(
+      `SELECT season, COUNT(*)::text AS n FROM fabric_items WHERE company_id=$1 AND id = ANY($2::uuid[]) GROUP BY season`, [companyId, ids]);
+    const upd = await pool.query(
+      `UPDATE fabric_items SET season=$3, updated_at=now() WHERE company_id=$1 AND id = ANY($2::uuid[]) AND season <> $3`, [companyId, ids, season]);
+    await pool.query(
+      `INSERT INTO audit_logs(company_id,user_id,action,entity_type,details) VALUES($1,$2,'FABRIC_SEASON_SET','fabric_item',$3::jsonb)`,
+      [companyId, userId, JSON.stringify({ season, requested: ids.length, changed: upd.rowCount, previous: prev.rows })]);
+    return reply.send({ ok: true, data: { changed: upd.rowCount ?? 0, requested: ids.length } });
+  });
+
   app.get('/:id', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
     const { id } = req.params as { id: string };
     const pool = getPool();
     const row = await pool.query(
       `SELECT fi.id,fi.internal_code,fi.supplier_code,fi.name,fi.fabric_type,fi.unit,fi.notes,
-              fi.is_active,fi.category_id,fi.supplier_id,fi.design_code,fi.design_no,
+              fi.is_active,fi.category_id,fi.supplier_id,fi.design_code,fi.design_no,fi.season,fi.pattern_id,
               fc.name AS category_name, s.name AS supplier_name,
               fi.composition_lines, fi.care_symbols,
               fi.width_value, fi.width_unit, fi.width_tolerance_enabled, fi.width_tolerance_percent,
@@ -167,14 +323,14 @@ export const fabricItemRoutes: FastifyPluginAsync = async (app) => {
       const row = await pool.query(
         `INSERT INTO fabric_items(
            company_id,category_id,supplier_id,internal_code,supplier_code,name,fabric_type,unit,notes,
-           design_code,design_no,composition_lines
+           design_code,design_no,composition_lines,season,pattern_id
          )
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14)
          RETURNING id,internal_code,supplier_code,name,fabric_type,unit,notes,is_active,category_id,supplier_id,
-                   design_code,design_no,created_at`,
+                   design_code,design_no,season,pattern_id,created_at`,
         [companyId, d.category_id ?? null, d.supplier_id ?? null, d.internal_code,
          d.supplier_code, d.name, d.fabric_type, d.unit, d.notes,
-         d.design_code ?? '', d.design_no ?? '', JSON.stringify(d.composition_lines ?? [])],
+         d.design_code ?? '', d.design_no ?? '', JSON.stringify(d.composition_lines ?? []), d.season ?? 'UNCLASSIFIED', d.pattern_id ?? null],
       );
       return reply.status(201).send({ ok: true, data: row.rows[0] });
     } catch (e: unknown) {
@@ -203,15 +359,17 @@ export const fabricItemRoutes: FastifyPluginAsync = async (app) => {
              design_code = CASE WHEN $10::boolean THEN $11 ELSE design_code END,
              design_no = CASE WHEN $12::boolean THEN $13 ELSE design_no END,
              composition_lines = CASE WHEN $14::boolean THEN $15::jsonb ELSE composition_lines END,
+             season = COALESCE($16::text, season),
+             pattern_id = CASE WHEN $17::boolean THEN $18::uuid ELSE pattern_id END,
              updated_at=now()
          WHERE id=$1 AND company_id=$2
          RETURNING id,internal_code,supplier_code,name,fabric_type,unit,notes,is_active,category_id,supplier_id,
-                   design_code,design_no,updated_at`,
+                   design_code,design_no,season,pattern_id,updated_at`,
         [id, companyId, d.name, d.supplier_code, d.fabric_type, d.unit, d.notes,
          d.category_id ?? null, d.supplier_id ?? null,
          d.design_code !== undefined, d.design_code ?? '',
          d.design_no !== undefined, d.design_no ?? '',
-         d.composition_lines !== undefined, JSON.stringify(d.composition_lines ?? [])],
+         d.composition_lines !== undefined, JSON.stringify(d.composition_lines ?? []), d.season ?? null, d.pattern_id !== undefined, d.pattern_id ?? null],
       );
       if (!row.rows.length) return sendError(reply, 404, 'الخامة غير موجودة', 'NOT_FOUND');
       return reply.send({ ok: true, data: row.rows[0] });
