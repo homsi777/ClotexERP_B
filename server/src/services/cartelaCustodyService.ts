@@ -469,13 +469,14 @@ export async function listCustody(db: Db, companyId: string, f: CustodyFilter = 
   const limit = Math.min(Math.max(Number(f.limit) || 500, 1), 2000);
   const res = await db.query(
     `SELECT l.id, l.voucher_id, v.voucher_no, l.customer_id, c.name AS customer_name, cp.barcode,
-            cl.title, cl.art_code, col.color_code, col.name_ar AS color_name,
+            cl.title, ${CARTELA_DISPLAY_CODE_SQL} AS art_code, col.color_code, col.name_ar AS color_name,
             v.delivery_date::text AS delivered_on, l.due_date::text AS due_date, l.returned_on::text AS returned_on
        FROM cartela_custody_lines l
        JOIN cartela_custody_vouchers v ON v.id = l.voucher_id
        JOIN customers c ON c.id = l.customer_id
        JOIN cartela_copies cp ON cp.id = l.copy_id
        JOIN cartela_labels cl ON cl.id = cp.cartela_label_id
+       ${CARTELA_FI_JOIN}
        LEFT JOIN cartela_label_colors col ON col.id = cp.color_id
       WHERE ${where}
       ORDER BY v.delivery_date DESC, v.created_at DESC, cp.barcode
@@ -587,6 +588,17 @@ const toStockRow = (r: any, kind: 'cartela' | 'color'): StockRow => {
 };
 
 /** قائمة الكارتيلات مع أعداد مستوى الكارتيلة كلها (والمُسلَّم منها). */
+
+/**
+ * كود الخامة المعروض بمخزون الكارتيلات وسجلها: كود الخامة المرتبطة (internal_code بلا IMP-AUTO-، وإلا كود المورد)،
+ * وإلا art_code إن لم يكن نسخة من اسم الكارتيلة (المسودات السريعة تملأ art_code بالاسم عند غياب الكود).
+ */
+const CARTELA_DISPLAY_CODE_SQL = `COALESCE(
+  NULLIF(CASE WHEN fi.id IS NULL THEN '' WHEN fi.internal_code LIKE 'IMP-AUTO-%' THEN COALESCE(fi.supplier_code, '') ELSE fi.internal_code END, ''),
+  CASE WHEN lower(btrim(cl.art_code)) = lower(btrim(cl.title)) THEN '' ELSE cl.art_code END
+)`;
+const CARTELA_FI_JOIN = `LEFT JOIN fabric_items fi ON fi.id = cl.fabric_item_id AND fi.company_id = cl.company_id`;
+
 export async function listStock(db: Db, companyId: string, search?: string): Promise<StockRow[]> {
   const params: unknown[] = [companyId];
   let where = 'cl.company_id = $1';
@@ -595,12 +607,13 @@ export async function listStock(db: Db, companyId: string, search?: string): Pro
     where += ` AND (cl.title ILIKE $2 OR cl.art_code ILIKE $2 OR cl.serial_no ILIKE $2 OR cl.barcode_code ILIKE $2)`;
   }
   const r = await db.query(
-    `SELECT cl.id AS cartela_id, cl.title, cl.art_code, cl.serial_no,
+    `SELECT cl.id AS cartela_id, cl.title, ${CARTELA_DISPLAY_CODE_SQL} AS art_code, cl.serial_no,
             (SELECT count(*)::int FROM cartela_label_colors c WHERE c.company_id = cl.company_id AND c.cartela_label_id = cl.id) AS color_count,
             lvl.quantity,
             (SELECT count(*)::int FROM cartela_custody_lines l JOIN cartela_copies cp ON cp.id = l.copy_id
               WHERE l.company_id = cl.company_id AND l.returned_on IS NULL AND cp.cartela_label_id = cl.id AND cp.color_id IS NULL) AS held
        FROM cartela_labels cl
+       ${CARTELA_FI_JOIN}
        LEFT JOIN cartela_stock_levels lvl ON lvl.company_id = cl.company_id AND lvl.cartela_label_id = cl.id AND lvl.color_id IS NULL
       WHERE ${where}
       ORDER BY cl.title, cl.serial_no LIMIT 300`,
@@ -612,12 +625,13 @@ export async function listStock(db: Db, companyId: string, search?: string): Pro
 /** ألوان كارتيلة واحدة مع أعداد مستوى كل لون. */
 export async function listStockColors(db: Db, companyId: string, cartelaId: string): Promise<StockRow[]> {
   const r = await db.query(
-    `SELECT cl.id AS cartela_id, cl.title, cl.art_code, cl.serial_no, 0 AS color_count,
+    `SELECT cl.id AS cartela_id, cl.title, ${CARTELA_DISPLAY_CODE_SQL} AS art_code, cl.serial_no, 0 AS color_count,
             c.id AS color_id, c.color_code, c.name_ar AS color_name, lvl.quantity,
             (SELECT count(*)::int FROM cartela_custody_lines l JOIN cartela_copies cp ON cp.id = l.copy_id
               WHERE l.company_id = c.company_id AND l.returned_on IS NULL AND cp.cartela_label_id = cl.id AND cp.color_id = c.id) AS held
        FROM cartela_label_colors c
        JOIN cartela_labels cl ON cl.id = c.cartela_label_id AND cl.company_id = c.company_id
+       ${CARTELA_FI_JOIN}
        LEFT JOIN cartela_stock_levels lvl ON lvl.company_id = c.company_id AND lvl.cartela_label_id = cl.id AND lvl.color_id = c.id
       WHERE c.company_id = $1 AND c.cartela_label_id = $2
       ORDER BY c.color_code`,
