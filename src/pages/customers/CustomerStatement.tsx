@@ -1253,9 +1253,17 @@ const CustomerStatementInner = () => {
            </button>
            <button
              type="button"
-             onClick={() => setLegacyImportModalOpen(true)}
-             disabled={!selectedCustomerId}
-             className="bg-white border border-slate-300 text-slate-700 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-slate-50 transition shadow-sm font-medium disabled:opacity-40"
+             onClick={() => {
+               // الزر لا يُعطَّل بصمت: بلا عميل محدد نُنبّه المستخدم لاختيار العميل أولاً
+               if (!selectedCustomerId) {
+                 showToast({ type: 'warning', message: 'اختر العميل أولاً من القائمة أعلاه ثم اضغط استيراد كشف الحساب من Excel' });
+                 return;
+               }
+               setLegacyImportModalOpen(true);
+             }}
+             aria-disabled={!selectedCustomerId}
+             title={selectedCustomerId ? undefined : 'اختر العميل أولاً'}
+             className={`bg-white border border-slate-300 text-slate-700 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-slate-50 transition shadow-sm font-medium ${selectedCustomerId ? '' : 'opacity-60'}`}
            >
              <FileText className="w-4 h-4" />
              <span>{tLegacy('toolbar.importLegacyStatement')}</span>
