@@ -246,3 +246,111 @@ export async function listOpeningBalances(
       WHERE ${where} ORDER BY ob.created_at DESC LIMIT 500`, params);
   return r.rows;
 }
+
+
+// ───────────────────────────── استيراد أرصدة افتتاحية لزبائن من Excel ─────────────────────────────
+
+export type CustomerOpeningImportRow = { name: string; amount: number; side: OpeningSide };
+export type CustomerOpeningImportStatus =
+  | 'READY' | 'CREATE'
+  | 'SKIP_DUPLICATE_IN_FILE' | 'SKIP_ZERO' | 'SKIP_INVALID' | 'SKIP_NOT_FOUND'
+  | 'SKIP_HAS_OPENING' | 'SKIP_HAS_LEGACY_OPENING' | 'SKIP_NO_CREATE_PERMISSION';
+export type CustomerOpeningImportLine = {
+  index: number; name: string; amount: number; side: OpeningSide; status: CustomerOpeningImportStatus; customerId?: string;
+};
+export type CustomerOpeningImportResult = {
+  applied: boolean;
+  lines: CustomerOpeningImportLine[];
+  totals: { rows: number; ready: number; toCreate: number; skipped: number; debit: number; credit: number; currency: string };
+};
+
+const normName = (v: string) => String(v ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+/**
+ * يستورد أرصدة افتتاحية لزبائن (اسم + رصيد) دون سندات أو حركات سابقة: لكل زبون رصيد افتتاحي واحد بقيد OPENING فقط.
+ * معاينة (dryRun) بلا أي كتابة، والتنفيذ ذرّي داخل معاملة المُستدعي. لا يمسّ زبوناً له رصيد افتتاحي فعّال
+ * أو قيد افتتاحي قديم بنفس العملة (للتصحيح استخدم إلغاء/تصحيح الرصيد الافتتاحي).
+ */
+export async function importCustomerOpeningBalances(
+  client: PoolClient,
+  input: {
+    companyId: string; userId: string | null; currencyCode: string; asOfDate: string;
+    createMissing: boolean; canCreateCustomers: boolean; dryRun: boolean; fileName?: string | null;
+    rows: CustomerOpeningImportRow[];
+  },
+): Promise<CustomerOpeningImportResult> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.asOfDate)) fail('تاريخ غير صالح', 'VALIDATION');
+  const cur = (input.currencyCode || 'USD').trim().toUpperCase();
+  const okCur = await client.query('SELECT 1 FROM currencies WHERE code=$1', [cur]);
+  if (!okCur.rows.length) fail(`العملة ${cur} غير معرّفة`, 'VALIDATION');
+
+  const customers = (await client.query<{ id: string; name: string }>('SELECT id, name FROM customers WHERE company_id=$1', [input.companyId])).rows;
+  const byName = new Map<string, string>();
+  for (const c of customers) { const k = normName(c.name); if (!byName.has(k)) byName.set(k, c.id); }
+  const active = new Set((await client.query<{ subject_id: string }>(
+    `SELECT subject_id FROM opening_balances WHERE company_id=$1 AND kind='CUSTOMER' AND currency_code=$2 AND status='ACTIVE'`, [input.companyId, cur])).rows.map((r) => r.subject_id));
+  // قيود افتتاحية قديمة (قبل السجل الموحّد) بنفس العملة: لا تُكرَّر فوقها
+  const legacy = new Set((await client.query<{ party_id: string }>(
+    `SELECT DISTINCT jl.party_id FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id AND je.company_id = jl.company_id
+      WHERE jl.company_id=$1 AND jl.party_type='CUSTOMER' AND jl.currency_code=$2 AND je.source_type='OPENING' AND je.status='POSTED'
+        AND je.id NOT IN (SELECT journal_entry_id FROM opening_balances WHERE journal_entry_id IS NOT NULL AND company_id=$1)
+        AND je.id NOT IN (SELECT void_entry_id FROM opening_balances WHERE void_entry_id IS NOT NULL AND company_id=$1)`, [input.companyId, cur])).rows.map((r) => r.party_id));
+
+  const lines: CustomerOpeningImportLine[] = [];
+  const seenInFile = new Set<string>();
+  input.rows.forEach((r, i) => {
+    const name = String(r.name ?? '').replace(/\s+/g, ' ').trim();
+    const amount = Math.round((Number(r.amount) || 0) * 100) / 100;
+    const base = { index: i + 1, name, amount, side: r.side };
+    const key = normName(name);
+    if (!name || !Number.isFinite(Number(r.amount))) return void lines.push({ ...base, status: 'SKIP_INVALID' });
+    if (amount === 0) return void lines.push({ ...base, status: 'SKIP_ZERO' });
+    if (amount < 0) return void lines.push({ ...base, status: 'SKIP_INVALID' });
+    if (seenInFile.has(key)) return void lines.push({ ...base, status: 'SKIP_DUPLICATE_IN_FILE' });
+    seenInFile.add(key);
+    const id = byName.get(key);
+    if (!id) {
+      if (!input.createMissing) return void lines.push({ ...base, status: 'SKIP_NOT_FOUND' });
+      if (!input.canCreateCustomers) return void lines.push({ ...base, status: 'SKIP_NO_CREATE_PERMISSION' });
+      return void lines.push({ ...base, status: 'CREATE' });
+    }
+    if (active.has(id)) return void lines.push({ ...base, status: 'SKIP_HAS_OPENING', customerId: id });
+    if (legacy.has(id)) return void lines.push({ ...base, status: 'SKIP_HAS_LEGACY_OPENING', customerId: id });
+    lines.push({ ...base, status: 'READY', customerId: id });
+  });
+
+  if (!input.dryRun) {
+    let seq = 0;
+    for (const l of lines) {
+      if (l.status !== 'READY' && l.status !== 'CREATE') continue;
+      let customerId = l.customerId;
+      if (l.status === 'CREATE') {
+        seq += 1;
+        const code = `CUS-${Date.now().toString(36).toUpperCase().slice(-5)}${String(seq).padStart(3, '0')}`;
+        const ins = await client.query<{ id: string }>(
+          `INSERT INTO customers(company_id, code, name, notes) VALUES ($1,$2,$3,$4) RETURNING id`,
+          [input.companyId, code, l.name, 'أُنشئ من استيراد الأرصدة الافتتاحية (Excel)']);
+        customerId = ins.rows[0].id;
+        l.customerId = customerId;
+      }
+      await postOpeningBalance(client, {
+        companyId: input.companyId, userId: input.userId, kind: 'CUSTOMER', subjectId: customerId!, currencyCode: cur,
+        amount: l.amount, side: l.side, asOfDate: input.asOfDate, notes: input.fileName ? `استيراد ${input.fileName}` : 'استيراد Excel',
+      });
+    }
+    const n = lines.filter((l) => l.status === 'READY' || l.status === 'CREATE').length;
+    await audit(client, input.companyId, input.userId, 'OPENING_BALANCE_IMPORT', randomUUID(), {
+      kind: 'CUSTOMER', currency: cur, asOfDate: input.asOfDate, file: input.fileName ?? null, imported: n,
+      createdCustomers: lines.filter((l) => l.status === 'CREATE').length, skipped: lines.length - n,
+    });
+  }
+
+  const ok = lines.filter((l) => l.status === 'READY' || l.status === 'CREATE');
+  const sum = (side: OpeningSide) => Math.round(ok.filter((l) => l.side === side).reduce((s, l) => s + l.amount, 0) * 100) / 100;
+  return {
+    applied: !input.dryRun,
+    lines,
+    totals: { rows: lines.length, ready: lines.filter((l) => l.status === 'READY').length, toCreate: lines.filter((l) => l.status === 'CREATE').length,
+      skipped: lines.length - ok.length, debit: sum('DEBIT'), credit: sum('CREDIT'), currency: cur },
+  };
+}

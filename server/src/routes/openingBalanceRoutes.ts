@@ -5,6 +5,7 @@ import { sendError } from '../middleware/errorHandler.js';
 import { getPool } from '../db/pool.js';
 import { getGlTrialBalance } from '../services/glReportService.js';
 import {
+  importCustomerOpeningBalances,
   listOpeningBalances,
   postInventoryOpening,
   postOpeningBalance,
@@ -65,6 +66,35 @@ export const openingBalanceRoutes: FastifyPluginAsync = async (app) => {
       const res = await postOpeningBalance(client, { companyId, userId, kind: d.kind, subjectId: d.subjectId, currencyCode: d.currencyCode, amount: d.amount, side: d.side, asOfDate: d.asOfDate, notes: d.notes });
       await client.query('COMMIT');
       return reply.status(201).send({ ok: true, data: res });
+    } catch (e) {
+      await client.query('ROLLBACK');
+      return mapError(reply, e);
+    } finally {
+      client.release();
+    }
+  });
+
+  /** استيراد أرصدة افتتاحية لزبائن من Excel (اسم + رصيد) بلا سندات أو حركات: معاينة dryRun ثم تنفيذ ذرّي. */
+  const customersImportBody = z.object({
+    currencyCode: z.string().min(1).max(8),
+    asOfDate: dateStr,
+    createMissing: z.boolean().default(true),
+    dryRun: z.boolean().default(true),
+    fileName: z.string().max(200).optional().nullable(),
+    rows: z.array(z.object({ name: z.string().max(200), amount: z.coerce.number(), side: z.enum(['DEBIT', 'CREDIT']) })).min(1).max(5000),
+  });
+  app.post('/customers-import', { preHandler: authenticateRequest }, async (req, reply) => {
+    const parsed = customersImportBody.safeParse(req.body);
+    if (!parsed.success) return sendError(reply, 400, 'بيانات الاستيراد غير صالحة', 'VALIDATION');
+    const d = parsed.data;
+    const { companyId, sub: userId } = req.user!;
+    const canCreateCustomers = req.user?.role === 'admin' || userCan(req.user, 'customers', 'create');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const res = await importCustomerOpeningBalances(client, { companyId, userId, canCreateCustomers, ...d });
+      await client.query(d.dryRun ? 'ROLLBACK' : 'COMMIT');
+      return reply.send({ ok: true, data: res });
     } catch (e) {
       await client.query('ROLLBACK');
       return mapError(reply, e);

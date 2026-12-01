@@ -34,6 +34,7 @@ import { DUES_REPORT_TABLE_HEAD_CSS, sanitizePartyNotesForExport } from '../lib/
 import { loadCustomerSaleInvoiceDetails } from '../lib/customerStatementInvoiceDetails';
 import { BRAND } from '../branding';
 import { CustomerStatementImportModal } from '../components/customers/CustomerStatementImportModal';
+import { CustomerOpeningImportModal } from '../components/customers/CustomerOpeningImportModal';
 import { A4PreviewModal } from '../components/printing/A4PreviewModal';
 import { sendTelegramAccountStatementPdf } from '../lib/telegramStatement';
 import { todayYmd } from '../lib/businessDate';
@@ -62,6 +63,7 @@ export const Customers = () => {
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+  const [isOpeningImportOpen, setIsOpeningImportOpen] = useState(false);
   const [isA4PreviewOpen, setIsA4PreviewOpen] = useState(false);
   const [isTelegramExportOpen, setIsTelegramExportOpen] = useState(false);
   const [telegramSelectionMode, setTelegramSelectionMode] = useState(false);
@@ -515,6 +517,14 @@ export const Customers = () => {
             <FileUp className="w-4 h-4" />
             <span>{t('toolbar.importStatement')}</span>
           </button>
+          <button
+            onClick={() => setIsOpeningImportOpen(true)}
+            data-testid="customers-opening-import"
+            className="bg-sky-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-sky-700 transition"
+          >
+            <FileUp className="w-4 h-4" />
+            <span>استيراد أرصدة افتتاحية (Excel)</span>
+          </button>
           <button onClick={load} className="p-2 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition">
             <RefreshCw className="w-4 h-4" />
           </button>
@@ -567,6 +577,8 @@ export const Customers = () => {
           {telegramStatus && <p className="mt-3 text-sm font-bold text-sky-900">{telegramStatus}</p>}
         </div>
       )}
+
+      <CustomerOpeningImportModal open={isOpeningImportOpen} onClose={() => setIsOpeningImportOpen(false)} onImported={() => { void load(); }} />
 
       <CustomerStatementImportModal
         open={isImportModalOpen}

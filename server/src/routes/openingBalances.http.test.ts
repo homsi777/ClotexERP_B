@@ -117,6 +117,54 @@ test('opening balances: journal-linked, no duplicates, statements/balances/trial
     const invId = invData.entries[0].id as string;
     assert.equal((await call('POST', `${OB}/${invId}/void`, tok, { reason: 'إعادة تقييم' })).statusCode, 200);
     assert.equal(JSON.parse((await call('POST', `${OB}/inventory`, tok, { warehouseId: wh, asOfDate: '2026-01-01' })).body).data.entries[0].amount, 500);
+    // ───── استيراد أرصدة افتتاحية لزبائن من Excel (اسم + رصيد) بلا سندات أو حركات ─────
+    const IMP = `${OB}/customers-import`;
+    await q("INSERT INTO currencies(code,name) VALUES ('EGP','جنيه') ON CONFLICT DO NOTHING");
+    await q("INSERT INTO customers(company_id,code,name) VALUES ($1,'C9','ح/ جومو')", [co]);
+    const rowsIn = [
+      { name: 'ح/ جومو', amount: 1440, side: 'DEBIT' },            // موجود
+      { name: 'ح/  طارق   الغرب ', amount: 1400, side: 'DEBIT' },   // جديد (مسافات زائدة)
+      { name: 'ح / ناصر تكس', amount: 3295, side: 'DEBIT' },        // جديد
+      { name: 'ح/ طارق الغرب', amount: 5, side: 'DEBIT' },          // مكرر بالملف
+      { name: 'ح/ صفر', amount: 0, side: 'DEBIT' },                 // صفر
+      { name: 'زبون له رصيد', amount: 10, side: 'CREDIT' },         // سيصير مكرراً بالسجل (سنُنشئه أدناه)
+    ];
+    const jBefore = Number((await q('SELECT count(*)::int AS n FROM journal_entries WHERE company_id=$1', [co]))[0].n);
+    const vBefore = Number((await q('SELECT count(*)::int AS n FROM vouchers WHERE company_id=$1', [co]))[0].n);
+    const pre = await call('POST', IMP, tok, { currencyCode: 'EGP', asOfDate: '2026-11-26', createMissing: true, dryRun: true, rows: rowsIn });
+    assert.equal(pre.statusCode, 200, pre.body);
+    const preData = pre.json().data;
+    assert.equal(preData.applied, false);
+    const st = (n: number) => preData.lines.find((l: { index: number }) => l.index === n).status;
+    assert.deepEqual([st(1), st(2), st(3), st(4), st(5)], ['READY', 'CREATE', 'CREATE', 'SKIP_DUPLICATE_IN_FILE', 'SKIP_ZERO']);
+    assert.equal(Number((await q('SELECT count(*)::int AS n FROM journal_entries WHERE company_id=$1', [co]))[0].n), jBefore, 'المعاينة لا تكتب شيئاً');
+    assert.equal(Number((await q("SELECT count(*)::int AS n FROM customers WHERE company_id=$1 AND name LIKE '%ناصر%'", [co]))[0].n), 0, 'المعاينة لا تُنشئ زبائن');
+
+    // تنفيذ حقيقي
+    const run = await call('POST', IMP, tok, { currencyCode: 'EGP', asOfDate: '2026-11-26', createMissing: true, dryRun: false, fileName: 'عملاء.xlsx', rows: rowsIn.slice(0, 5) });
+    assert.equal(run.statusCode, 200, run.body);
+    assert.equal(run.json().data.totals.ready + run.json().data.totals.toCreate, 3);
+    assert.equal(run.json().data.totals.debit, 1440 + 1400 + 3295);
+    assert.equal(Number((await q('SELECT count(*)::int AS n FROM journal_entries WHERE company_id=$1', [co]))[0].n), jBefore + 3, 'قيد افتتاحي واحد لكل زبون');
+    assert.equal(Number((await q('SELECT count(*)::int AS n FROM vouchers WHERE company_id=$1', [co]))[0].n), vBefore, 'لا سندات ولا حركات');
+    assert.equal(Number((await q("SELECT count(*)::int AS n FROM customers WHERE company_id=$1 AND name='ح/ طارق الغرب'", [co]))[0].n), 1, 'الاسم المنظَّف أُنشئ مرة واحدة');
+    const { getPartyBalances: gpb } = await import('../services/partyBalancesService.js');
+    const bal = await gpb(await (await import('../db/pool.js')).getPool() as never, co, 'CUSTOMER', {} as never);
+    const tarek = bal.rows.find((r: { name: string }) => r.name === 'ح/ طارق الغرب');
+    assert.equal(tarek?.currencies.find((c: { currency: string }) => c.currency === 'EGP')?.balance, 1400, 'الرصيد يظهر بالأرصدة وكشف الحساب');
+
+    // إعادة الاستيراد نفسه: كل الأسطر تُتخطى (رصيد افتتاحي فعّال) ولا تكرار
+    const again = await call('POST', IMP, tok, { currencyCode: 'EGP', asOfDate: '2026-11-26', createMissing: true, dryRun: false, rows: rowsIn.slice(0, 3) });
+    assert.equal(again.statusCode, 200, again.body);
+    assert.deepEqual(again.json().data.lines.map((l: { status: string }) => l.status), ['SKIP_HAS_OPENING', 'SKIP_HAS_OPENING', 'SKIP_HAS_OPENING']);
+    assert.equal(Number((await q('SELECT count(*)::int AS n FROM journal_entries WHERE company_id=$1', [co]))[0].n), jBefore + 3, 'لا قيود مكررة');
+    // بلا إنشاء زبائن: غير الموجود يُتخطى
+    const noCreate = await call('POST', IMP, tok, { currencyCode: 'EGP', asOfDate: '2026-11-26', createMissing: false, dryRun: true, rows: [{ name: 'زبون غير موجود', amount: 5, side: 'DEBIT' }] });
+    assert.equal(noCreate.json().data.lines[0].status, 'SKIP_NOT_FOUND');
+    // مستخدم بلا صلاحية إنشاء زبائن: لا يُنشئ
+    const noPerm = await call('POST', IMP, plainTok, { currencyCode: 'EGP', asOfDate: '2026-11-26', createMissing: true, dryRun: true, rows: [{ name: 'زبون جديد تماماً', amount: 5, side: 'DEBIT' }] });
+    assert.equal(noPerm.json().data.lines[0].status, 'SKIP_NO_CREATE_PERMISSION');
+
     await app.close();
   } finally {
     setPoolOverrideForTests(null as never);
