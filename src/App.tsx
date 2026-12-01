@@ -242,6 +242,10 @@ import { CustomersLog } from './pages/customers/CustomersLog';
 import { SuppliersLog } from './pages/suppliers/SuppliersLog';
 import { CustomerStatement } from './pages/customers/CustomerStatement';
 import { SupplierStatement } from './pages/suppliers/SupplierStatement';
+import { SupplierExternalFile } from './pages/suppliers/SupplierExternalFile';
+import { ExternalBilling } from './pages/purchases/ExternalBilling';
+import { LegacyExternalReceipt } from './pages/purchases/LegacyExternalReceipt';
+import { ExternalServicesSettings } from './pages/purchases/ExternalServicesSettings';
 import { Expenses } from './pages/Expenses';
 import { Accounting } from './pages/Accounting';
 import { Journal } from './pages/Journal';
@@ -323,6 +327,9 @@ export default function App() {
             <Route path="purchases/operating-warehouses" element={<OperatingWarehouses />} />
             <Route path="purchases/new-invoice" element={<PurchaseInvoiceCreate />} />
             <Route path="purchases/external-jobs" element={<ExternalJobs />} />
+            <Route path="purchases/external-billing" element={<ExternalBilling />} />
+            <Route path="purchases/external-legacy-receipt" element={<LegacyExternalReceipt />} />
+            <Route path="purchases/external-services" element={<ExternalServicesSettings />} />
             <Route path="purchases/external-jobs/processing/new" element={<ExternalJobProcessingNew />} />
             <Route path="purchases/intake-operations/new" element={<IntakeOperationNew />} />
             <Route path="purchases/external-job-matching" element={<ExternalJobMatching />} />
@@ -375,6 +382,7 @@ export default function App() {
             <Route path="suppliers" element={<Suppliers />} />
             <Route path="suppliers/log" element={<SuppliersLog />} />
             <Route path="suppliers/statement" element={<SupplierStatement />} />
+            <Route path="suppliers/:id/external" element={<SupplierExternalFile />} />
             <Route path="suppliers/balances" element={<PartyBalancesPage kind="suppliers" />} />
 
             <Route path="expenses" element={<Expenses />} />

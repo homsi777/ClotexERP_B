@@ -8,6 +8,7 @@ import { getExchangeRateToUsdTx } from './exchangeRateService.js';
 import { generateSequentialDocumentNo, generateSupplierOrderNo } from '../utils/documentNumbers.js';
 import { postExternalJobFeeToGl, reverseExternalJobFeeGl } from './glPostingService.js';
 import { verifyCurrentUserPassword } from '../utils/reauthGuard.js';
+import { assertNoServiceBilling } from './externalMfgService.js';
 import { initializeManufacturing, assertNoLifecycleReturns, assertNoQualityHold, assertLegacyPricing, assertLegacyReceiptAllowed } from './externalManufacturingLifecycle.js';
 
 type DbQuery = Pick<PoolClient, 'query'>;
@@ -553,6 +554,7 @@ export async function postExternalJobFee(
   if (job.fee_posted_at) {
     throw Object.assign(new Error('تم ترحيل الأجرة مسبقاً'), { code: 'INVALID_STATE' });
   }
+  await assertNoServiceBilling(client, companyId, jobId);
 
   // أجرة بعملة غير الدولار: تُرحَّل بعملتها دون تحويل (التحويل للدولار يبقى لتكلفة التصنيع الداخلية فقط).
   const feeCcy = String(job.fee_currency_code).trim().toUpperCase();
@@ -651,12 +653,21 @@ export async function voidExternalJob(
 const prepTypeCreateSchema = z.object({
   name: z.string().min(1, 'الاسم مطلوب'),
   defaultWastePct: z.coerce.number().min(0).max(100).optional().nullable(),
+  code: z.string().trim().max(50).optional().nullable(),
+  description: z.string().trim().max(500).optional().nullable(),
+  sortOrder: z.coerce.number().int().min(0).max(9999).optional(),
+  /** نطاق الخدمة: أقمشة/خيوط/كلاهما (توسعة للغزل والخيوط بنفس المنظومة). */
+  domain: z.enum(['FABRIC', 'YARN', 'BOTH']).optional(),
 });
 
 const prepTypeUpdateSchema = z.object({
   name: z.string().min(1).optional(),
   defaultWastePct: z.coerce.number().min(0).max(100).optional().nullable(),
   isActive: z.boolean().optional(),
+  domain: z.enum(['FABRIC', 'YARN', 'BOTH']).optional(),
+  code: z.string().trim().max(50).optional().nullable(),
+  description: z.string().trim().max(500).optional().nullable(),
+  sortOrder: z.coerce.number().int().min(0).max(9999).optional(),
 });
 
 export async function listPreparationTypes(
@@ -666,8 +677,8 @@ export async function listPreparationTypes(
 ): Promise<Record<string, unknown>[]> {
   const where = includeInactive ? 'company_id=$1' : 'company_id=$1 AND is_active=true';
   const rows = await db.query(
-    `SELECT id, name, default_waste_pct, is_active, created_at, updated_at
-     FROM external_job_preparation_types WHERE ${where} ORDER BY name ASC`,
+    `SELECT id, name, default_waste_pct, is_active, code, description, sort_order, domain, created_at, updated_at
+     FROM external_job_preparation_types WHERE ${where} ORDER BY sort_order ASC, name ASC`,
     [companyId],
   );
   return rows.rows as Record<string, unknown>[];
@@ -688,10 +699,10 @@ export async function createPreparationType(
     throw Object.assign(new Error('يوجد نوع تجهيز بنفس الاسم مسبقاً'), { code: 'DUPLICATE' });
   }
   const row = await db.query(
-    `INSERT INTO external_job_preparation_types (company_id, name, default_waste_pct)
-     VALUES ($1,$2,$3)
-     RETURNING id, name, default_waste_pct, is_active, created_at, updated_at`,
-    [companyId, name, input.defaultWastePct ?? null],
+    `INSERT INTO external_job_preparation_types (company_id, name, default_waste_pct, code, description, sort_order, domain)
+     VALUES ($1,$2,$3,$4,$5,$6,$7)
+     RETURNING id, name, default_waste_pct, is_active, code, description, sort_order, domain, created_at, updated_at`,
+    [companyId, name, input.defaultWastePct ?? null, input.code || null, input.description || null, input.sortOrder ?? 100, input.domain ?? 'FABRIC'],
   );
   return row.rows[0];
 }
@@ -725,10 +736,10 @@ export async function updatePreparationType(
 
   const row = await db.query(
     `UPDATE external_job_preparation_types
-     SET name=$3, default_waste_pct=$4, is_active=$5, updated_at=now()
+     SET name=$3, default_waste_pct=$4, is_active=$5, code=CASE WHEN $6::boolean THEN $7 ELSE code END, description=CASE WHEN $8::boolean THEN $9 ELSE description END, sort_order=COALESCE($10, sort_order), domain=COALESCE($11, domain), updated_at=now()
      WHERE id=$1 AND company_id=$2
-     RETURNING id, name, default_waste_pct, is_active, created_at, updated_at`,
-    [id, companyId, nextName, nextWaste, nextActive],
+     RETURNING id, name, default_waste_pct, is_active, code, description, sort_order, domain, created_at, updated_at`,
+    [id, companyId, nextName, nextWaste, nextActive, input.code !== undefined, input.code || null, input.description !== undefined, input.description || null, input.sortOrder ?? null, input.domain ?? null],
   );
   return row.rows[0];
 }
@@ -736,7 +747,9 @@ export async function updatePreparationType(
 const processingCreateSchema = z.object({
   supplierId: z.string().uuid(),
   fabricStage: z.enum(['RAW', 'FINISHED']),
-  preparationTypeId: z.string().uuid(),
+  preparationTypeId: z.string().uuid().optional(),
+  /** موعد الاستلام المتوقع (لحساب التأخير). */
+  dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
   sourceWarehouseId: z.string().uuid(),
   processDescription: z.string().optional().nullable(),
   notes: z.string().optional().nullable(),
@@ -763,7 +776,12 @@ export async function createProcessingExternalJob(
   totalM: number;
   totalKg: number;
 }> {
-  const input = processingCreateSchema.parse(raw);
+  const input0 = processingCreateSchema.parse(raw);
+  // نوع التجهيز الأساسي (للتوافق مع النموذج القديم) = أول خدمة مختارة من خدمات المورد عند عدم تحديده.
+  const firstSvc = z.object({ services: z.array(z.object({ serviceId: z.string().uuid().optional() }).passthrough()).optional() }).passthrough().parse(raw).services?.find((s) => s.serviceId)?.serviceId;
+  const prepId = input0.preparationTypeId ?? firstSvc;
+  if (!prepId) throw Object.assign(new Error('اختر خدمة المصنعية'), { code: 'VALIDATION' });
+  const input = { ...input0, preparationTypeId: prepId };
   const lifecycleInput = z.object({ previousJobId: z.string().uuid().nullable().optional() }).parse(raw);
   const rollIds = [...new Set(input.rollIds)];
   const refs = await validateExternalReferences(client, companyId, rollIds, input.lineReferences ?? []);
@@ -875,8 +893,8 @@ export async function createProcessingExternalJob(
        company_id, job_no, supplier_id, sent_date, notes, document_status,
        job_kind, fabric_stage, preparation_type_id, source_warehouse_id,
        supplier_order_no, process_description, created_by_user_id,
-       raw_width_cm, finished_width_cm, raw_gsm, finished_gsm
-     ) VALUES ($1,$2,$3,current_date,$4,'CONFIRMED','PROCESSING',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+       raw_width_cm, finished_width_cm, raw_gsm, finished_gsm, due_date
+     ) VALUES ($1,$2,$3,current_date,$4,'CONFIRMED','PROCESSING',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
      RETURNING id`,
     [
       companyId,
@@ -893,6 +911,7 @@ export async function createProcessingExternalJob(
       input.finishedWidthCm ?? null,
       input.rawGsm ?? null,
       input.finishedGsm ?? null,
+      input.dueDate ?? null,
     ],
   );
   const jobId = ins.rows[0].id;

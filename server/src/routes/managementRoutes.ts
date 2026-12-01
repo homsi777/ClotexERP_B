@@ -8,6 +8,7 @@ import { getBranchOverview, periodFromQuery } from '../services/platformOverview
 import { ALERT_TYPES, actOnAlert, branchSummary, getAlertSettings, listAlerts, listPendingDecisions, liquidityForecast, saveAlertSettings, syncAlerts, type AlertStatus } from '../services/alertCenterService.js';
 import { getPrefs, parsePrefs, resetPrefs, savePrefs } from '../services/dashboardPrefsService.js';
 import { getBranchAnalytics } from '../services/managementAnalyticsService.js';
+import { externalIndicatorsForUser } from './externalMfgRoutes.js';
 import { resolvePeriod } from '../services/managementMetricsService.js';
 import { administrativeExceptions, listUsersOversight, permissionChangeLog } from '../services/oversightService.js';
 
@@ -39,6 +40,12 @@ export const managementRoutes: FastifyPluginAsync = async (app) => {
 
   app.get('/overview', async (req, reply) => {
     try { return { ok: true, data: await getBranchOverview(getPool(), req.user!.companyId, periodFromQuery(req.query as Record<string, string>)) }; }
+    catch (e) { return handle(reply, e); }
+  });
+
+  // مؤشرات المصنعية الخارجية (البضاعة لدى الموردين، التأخير، بانتظار التسعير؛ المالي للمخوّل فقط)
+  app.get('/external-mfg', async (req, reply) => {
+    try { return reply.send({ ok: true, data: await externalIndicatorsForUser(req) }); }
     catch (e) { return handle(reply, e); }
   });
 

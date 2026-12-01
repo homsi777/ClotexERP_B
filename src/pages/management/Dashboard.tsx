@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import * as api from '../../lib/api/managementApi';
 import type { Analytics, BranchMetrics, DashPrefs, LiquidityForecast, Money } from '../../lib/api/managementApi';
 import { ChartCard, CurrencyTabs, HBars, LineChart, PALETTE } from './charts';
+import { ExternalMfgPanel } from './ExternalMfgPanel';
 import { LinkCtx, MoneyLines, Section, Tile, deltaOf, nf, when } from './kit';
 import type { Tone } from './kit';
 
@@ -112,7 +113,7 @@ export function MetricsDashboard({ m, linked, prefs, attention, analytics, liqui
   return <LinkCtx.Provider value={linked}><div className="space-y-3">
     {sections.map((sec) => {
       const tiles = (body[sec.id] ?? []).filter(Boolean);
-      const extra = sec.id === 'summary' ? <SummaryCharts a={analytics} /> : sec.id === 'finance' ? <FinanceCharts a={analytics} liquidity={liquidity} /> : sec.id === 'sales' ? <SalesCharts m={m} /> : sec.id === 'inventory' ? <InventoryCharts a={analytics} /> : sec.id === 'oversight' ? <button type="button" className="cx-btn cx-noprint mt-2" onClick={() => onTab('users')}>المهام والاستثناءات وسجل الصلاحيات ←</button> : null;
+      const extra = sec.id === 'summary' ? <SummaryCharts a={analytics} /> : sec.id === 'finance' ? <FinanceCharts a={analytics} liquidity={liquidity} /> : sec.id === 'sales' ? <SalesCharts m={m} /> : sec.id === 'inventory' ? <InventoryCharts a={analytics} /> : sec.id === 'external' ? <ExternalMfgPanel /> : sec.id === 'oversight' ? <button type="button" className="cx-btn cx-noprint mt-2" onClick={() => onTab('users')}>المهام والاستثناءات وسجل الصلاحيات ←</button> : null;
       if (!tiles.length && !extra) return null;
       const attentionBad = sec.id === 'attention' && ((attention?.highAlerts ?? 0) > 0 || m.cheques.overdue > 0);
       return <Section key={sec.id} title={sec.title} badge={sec.id === 'attention' ? (attentionBad ? { text: 'يوجد ما يستحق التدخل', tone: 'bad' } : { text: 'لا مشكلات حرجة', tone: 'good' }) : undefined} defaultOpen={sec.id !== 'oversight'}>

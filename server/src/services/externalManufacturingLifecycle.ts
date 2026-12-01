@@ -7,6 +7,8 @@ import { generateBarcode, calcWeight } from '../utils/rollHelpers.js';
 import { findOrCreateColor } from './purchaseInvoiceService.js';
 import { getExchangeRateToUsdTx } from './exchangeRateService.js';
 import { assertNoQualityHold } from './externalJobQualityHold.js';
+import { createReturnedRoll } from './externalReturnRoll.js';
+import { assertNoServiceBilling, insertJobServices, jobServiceInput, listSupplierServices, normalizeJobServices } from './externalMfgService.js';
 
 export { assertNoQualityHold };
 
@@ -22,7 +24,7 @@ const byLineOrder = (x: { created_at: string | Date; sent_barcode?: string | nul
   new Date(x.created_at).getTime() - new Date(y.created_at).getTime()
   || String(x.sent_barcode ?? '').localeCompare(String(y.sent_barcode ?? ''), 'en', { numeric: true })
   || String(x.id).localeCompare(String(y.id));
-const serviceInput = z.object({ name: text, quantity: amount, basis: z.enum(['METER', 'KG', 'FIXED']) }).strict();
+const serviceInput = jobServiceInput;
 
 // Keep only the outstanding physical quantity on the non-available source roll;
 // immutable sent_* snapshots retain its original dispatch identity and quantities.
@@ -118,11 +120,13 @@ export async function initializeManufacturing(db: Db, companyId: string, jobId: 
     await db.query('UPDATE external_jobs SET previous_job_id=$3 WHERE id=$1 AND company_id=$2', [jobId, companyId, input.previousJobId]);
   }
   await captureManufacturingSnapshots(db, companyId, jobId);
-  const services = input.services?.length ? input.services : (await db.query(`SELECT COALESCE(p.name,'مصنعية') AS name,
+  const jobRow = (await db.query('SELECT supplier_id,preparation_type_id FROM external_jobs WHERE id=$1 AND company_id=$2', [jobId, companyId])).rows[0];
+  const list = input.services?.length ? await normalizeJobServices(db, companyId, jobRow.supplier_id, input.services)
+    : (await db.query(`SELECT COALESCE(p.name,'مصنعية') AS name,
     (SELECT SUM(sent_length_m) FROM external_job_lines WHERE job_id=j.id AND company_id=j.company_id) AS quantity
     FROM external_jobs j LEFT JOIN external_job_preparation_types p ON p.id=j.preparation_type_id AND p.company_id=j.company_id
-    WHERE j.id=$1 AND j.company_id=$2`, [jobId, companyId])).rows.map(s => ({ name: s.name, quantity: Number(s.quantity), basis: 'METER' }));
-  for (const s of services) await db.query(`INSERT INTO external_job_services(company_id,job_id,name,quantity,basis) VALUES($1,$2,$3,$4,$5)`, [companyId, jobId, s.name, s.quantity, s.basis]);
+    WHERE j.id=$1 AND j.company_id=$2`, [jobId, companyId])).rows.map(s => ({ name: s.name as string, quantity: Number(s.quantity), basis: 'METER' as const, scopeType: 'JOB' as const, serviceId: (jobRow.preparation_type_id as string | null) ?? null }));
+  await insertJobServices(db, companyId, jobId, list);
 }
 
 export async function replaceManufacturingServices(db: Db, companyId: string, jobId: string, raw: unknown) {
@@ -131,12 +135,14 @@ export async function replaceManufacturingServices(db: Db, companyId: string, jo
   if (job.fee_amount !== null || job.fee_posted_at || job.lifecycle_closed_at) fail('لا يمكن تغيير الخدمات بعد التسعير أو الإغلاق');
   await assertNoLifecycleReturns(db, companyId, jobId);
   await assertNewReceiptMode(db, companyId, jobId);
+  const list = await normalizeJobServices(db, companyId, job.supplier_id, input.services);
   await db.query('DELETE FROM external_job_services WHERE job_id=$1 AND company_id=$2', [jobId, companyId]);
-  for (const s of input.services) await db.query('INSERT INTO external_job_services(company_id,job_id,name,quantity,basis) VALUES($1,$2,$3,$4,$5)', [companyId, jobId, s.name, s.quantity, s.basis]);
+  await insertJobServices(db, companyId, jobId, list);
 }
 
 export async function assertLegacyPricing(db: Db, companyId: string, jobId: string) {
   await db.query('SELECT id FROM external_jobs WHERE company_id=$1 AND id=$2 FOR UPDATE', [companyId, jobId]);
+  await assertNoServiceBilling(db, companyId, jobId);
   if ((await db.query('SELECT 1 FROM external_job_services WHERE company_id=$1 AND job_id=$2 LIMIT 1', [companyId, jobId])).rows.length) fail('استخدم تبويب تسعير خدمات المصنعية؛ الأجرة المتفق عليها مرتبطة به', 'INVALID_STATE');
 }
 
@@ -188,7 +194,11 @@ const returnSchema = z.object({
   attachments: z.array(z.string().max(1000).refine(v => /^https:\/\//i.test(v) || /^\/uploads\//.test(v), 'رابط مرفق غير صالح')).max(10).default([]),
   destinationWarehouseId: uuid, destinationLocationId: uuid.nullable().optional(),
   completedServiceIds: z.array(uuid).max(30).default([]),
-  lines: z.array(z.object({ sourceLineId: uuid.optional(), itemId: uuid.optional(),
+  /** خدمات إضافية نُفّذت فعلاً ومعتمدة ضمن خدمات المورد (تُوثَّق كاختلاف عن الإرسالية). */
+  extraServices: z.array(z.object({ serviceId: uuid, reason: text }).strict()).max(10).default([]),
+  lines: z.array(z.object({ sourceLineId: uuid.optional(),
+    /** الخدمات المنفذة على هذا التوب تحديداً (من خدمات الإرسالية)؛ بدونها يرث التوب خدمات الدفعة. */
+    serviceIds: z.array(uuid).max(30).optional(), extraServiceIds: z.array(uuid).max(10).optional(), itemId: uuid.optional(),
     /** خامة/لون/فاريانت الرول الراجع من شجرة التصنيف؛ قد تختلف عن الخامة المرسلة (بوبلين ← شامريه). */
     resultItemId: uuid.optional(), resultVariantId: uuid.nullable().optional(),
     targetRef: z.object({ customerOrderId: uuid.nullable(), customerOrderLineId: uuid.nullable() }).strict().optional(),
@@ -217,7 +227,20 @@ export async function receiveManufacturingBatch(db: Db, companyId: string, userI
   const wh = await db.query('SELECT 1 FROM warehouses WHERE id=$1 AND company_id=$2 AND is_active=true FOR SHARE', [input.destinationWarehouseId, companyId]);
   if (!wh.rows.length) fail('المستودع غير صالح');
   if (input.destinationLocationId && !(await db.query('SELECT 1 FROM warehouse_locations WHERE id=$1 AND warehouse_id=$2 AND company_id=$3 AND is_active=true', [input.destinationLocationId, input.destinationWarehouseId, companyId])).rows.length) fail('موقع التخزين غير صالح');
-  for (const id of input.completedServiceIds) if (!(await db.query('SELECT 1 FROM external_job_services WHERE id=$1 AND job_id=$2 AND company_id=$3', [id, jobId, companyId])).rows.length) fail('الخدمة ليست تابعة للمهمة');
+  for (const id of [...input.completedServiceIds, ...input.lines.flatMap(l => l.serviceIds ?? [])]) if (!(await db.query('SELECT 1 FROM external_job_services WHERE id=$1 AND job_id=$2 AND company_id=$3', [id, jobId, companyId])).rows.length) fail('الخدمة ليست تابعة للمهمة');
+  const extraMap = new Map<string, string>();
+  if (input.extraServices.length) {
+    const linked = await listSupplierServices(db, companyId, job.supplier_id, true);
+    const sentTotal = Number((await db.query('SELECT COALESCE(SUM(sent_length_m),0) AS q FROM external_job_lines WHERE job_id=$1 AND company_id=$2', [jobId, companyId])).rows[0].q);
+    for (const ex of input.extraServices) {
+      const l = linked.find(x => x.service_id === ex.serviceId);
+      if (!l) fail('الخدمة الإضافية غير معتمدة ضمن خدمات المورد');
+      if ((await db.query('SELECT 1 FROM external_job_services WHERE job_id=$1 AND company_id=$2 AND service_id=$3', [jobId, companyId, ex.serviceId])).rows.length) fail('الخدمة ضمن خدمات الإرسالية أصلاً؛ اخترها من الخدمات المطلوبة');
+      const [sid] = await insertJobServices(db, companyId, jobId, [{ serviceId: ex.serviceId, name: String(l!.name), quantity: sentTotal > 0 ? sentTotal : 1, basis: 'METER', scopeType: 'JOB' }], { addedAtReceipt: true, reason: ex.reason });
+      extraMap.set(ex.serviceId, sid);
+    }
+  }
+  const executedAll = new Set<string>(input.completedServiceIds);
   const sourceLines = (await db.query(`SELECT l.*,r.item_id,r.unit_cost,r.currency_code,r.width_cm,r.gsm,r.status AS roll_status
     FROM external_job_lines l JOIN fabric_rolls r ON r.id=l.roll_id AND r.company_id=l.company_id
     WHERE l.job_id=$1 AND l.company_id=$2 ORDER BY r.id FOR UPDATE OF l,r`, [jobId, companyId])).rows;
@@ -269,40 +292,31 @@ export async function receiveManufacturingBatch(db: Db, companyId: string, userI
   for (const l of input.lines) {
     const slices = allocate(l);
     const source = slices[0].line;
-    if (l.defective && (!l.defectReason || !l.responsibleParty)) fail('سبب العيب والجهة المسؤولة مطلوبان');
-    if (l.colorId && !(await db.query('SELECT 1 FROM fabric_colors WHERE company_id=$1 AND id=$2', [companyId, l.colorId])).rows.length) fail('اللون غير صالح');
-    if (l.resultItemId && !(await db.query('SELECT 1 FROM fabric_items WHERE company_id=$1 AND id=$2', [companyId, l.resultItemId])).rows.length) fail('الخامة غير صالحة');
-    if (l.resultVariantId && !(await db.query('SELECT 1 FROM fabric_item_variants WHERE company_id=$1 AND id=$2 AND item_id=$3', [companyId, l.resultVariantId, l.resultItemId ?? null])).rows.length) fail('فاريانت الخامة غير صالح');
-    const barcode = l.barcode || await generateBarcode(db as PoolClient, companyId);
-    if ((await db.query('SELECT 1 FROM fabric_rolls WHERE company_id=$1 AND barcode=$2', [companyId, barcode])).rows.length) fail('الباركود مستخدم؛ اختر باركوداً جديداً مع الاحتفاظ بارتباطه بالأصلي', 'DUPLICATE');
-    const status = l.defective ? 'RESERVED' : 'AVAILABLE';
-    const colorId = l.colorName || l.colorCode ? await findOrCreateColor(db as PoolClient, companyId, l.colorName || '', l.colorCode || '') : l.colorId ?? source.sent_color_id;
     const width = l.widthCm ?? job.finished_width_cm ?? source.sent_width_cm ?? source.width_cm;
     const gsm = l.gsm ?? job.finished_gsm ?? source.sent_gsm ?? source.gsm;
-    const calculatedWeight = calcWeight(l.lengthM, width == null ? null : Number(width), gsm == null ? null : Number(gsm));
     // رول يغطي أكثر من بند: تكلفة الوحدة متوسط مرجّح بالأمتار إن اتحدت العملة وتوفرت التكلفة، وإلا تكلفة البند الأساسي.
     const lineCost = (sl: Slice) => sl.line.sent_unit_cost ?? sl.line.unit_cost;
     const lineCcy = (sl: Slice) => String(sl.line.sent_currency_code ?? sl.line.currency_code);
     const unitCost = slices.length > 1 && slices.every(sl => lineCost(sl) != null && lineCcy(sl) === lineCcy(slices[0]))
       ? Math.round(slices.reduce((n, sl) => n + Number(lineCost(sl)) * sl.milli, 0) / slices.reduce((n, sl) => n + sl.milli, 0) * 10000) / 10000
       : lineCost(slices[0]);
-    const roll = (await db.query(`INSERT INTO fabric_rolls(company_id,item_id,color_id,supplier_id,warehouse_id,location_id,barcode,
-      length_m,actual_weight_kg,width_cm,gsm,unit_cost,currency_code,status,notes,created_by_user_id,calculated_weight_kg,variant_id)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`, [companyId, l.resultItemId ?? source.sent_item_id ?? source.item_id,
-      colorId, job.supplier_id, input.destinationWarehouseId, input.destinationLocationId || null, barcode,
-      l.lengthM, l.weightKg ?? null, width, gsm,
-      unitCost, source.sent_currency_code ?? source.currency_code, status, l.notes || null, userId, calculatedWeight, l.resultVariantId ?? null])).rows[0];
+    // التعريف الفعلي للتوب (باركود/جودة/لون/خامة/مستودع/حركة) بدالة واحدة مشتركة مع الاستلام المرحّل.
+    const made = await createReturnedRoll(db, { companyId, userId, jobId, jobNo: job.job_no, supplierId: job.supplier_id, batchId: batch.id, warehouseId: input.destinationWarehouseId, locationId: input.destinationLocationId || null,
+      itemId: l.resultItemId ?? source.sent_item_id ?? source.item_id, variantId: l.resultVariantId ?? null, colorId: l.colorId ?? null, colorName: l.colorName, colorCode: l.colorCode, fallbackColorId: source.sent_color_id,
+      barcode: l.barcode, lengthM: l.lengthM, weightKg: l.weightKg ?? null, widthCm: width, gsm, unitCost, currency: source.sent_currency_code ?? source.currency_code,
+      defective: l.defective, defectReason: l.defectReason, responsibleParty: l.responsibleParty, notes: l.notes, source: { lineId: source.id, rollId: source.roll_id, barcode: source.sent_barcode } });
+    const roll = { id: made.rollId };
     newRollIds.push(roll.id);
-    await db.query(`INSERT INTO inventory_movements(company_id,roll_id,movement_type,to_warehouse_id,to_location_id,new_status,length_delta_m,weight_delta_kg,reference_type,reference_id,reference_no,created_by_user_id)
-      VALUES($1,$2,'EXTERNAL_JOB_RETURNED',$3,$4,$5,$6,$7,'EXTERNAL_JOB_RETURN',$8,$9,$10)`, [companyId, roll.id, input.destinationWarehouseId, input.destinationLocationId || null, status, l.lengthM, l.weightKg ?? null, batch.id, job.job_no, userId]);
-    const returnLine = (await db.query(`INSERT INTO external_job_return_lines(company_id,job_id,batch_id,source_line_id,source_roll_id,original_barcode,result_roll_id,
-      length_m,weight_kg,defective,defect_reason,responsible_party,notes) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`, [companyId, jobId, batch.id, source.id, source.roll_id, source.sent_barcode, roll.id, l.lengthM, l.weightKg ?? null, l.defective, l.defectReason || null, l.responsibleParty || null, l.notes || null])).rows[0];
+    const returnLine = { id: made.returnLineId };
     // استبدال التوزيع الافتراضي 1:1 (يضيفه مشغّل القاعدة) بالتوزيع الفعلي على بنود الإرسال.
     await db.query('DELETE FROM external_job_return_allocations WHERE company_id=$1 AND return_line_id=$2', [companyId, returnLine.id]);
     for (const sl of slices) await db.query(`INSERT INTO external_job_return_allocations(company_id,job_id,return_line_id,source_line_id,length_m) VALUES($1,$2,$3,$4,$5)`,
       [companyId, jobId, returnLine.id, sl.line.id, sl.milli / 1000]);
+    // الخدمات المنفذة فعلاً على هذا التوب فقط (لا يُفترض تنفيذ كل الخدمات على كل الأتواب).
+    const exec = new Set<string>([...(l.serviceIds ?? input.completedServiceIds), ...((l.extraServiceIds ?? []).map(c => extraMap.get(c)).filter((x): x is string => !!x))]);
+    for (const sid of exec) { await db.query('INSERT INTO external_job_return_line_services(return_line_id,service_id) VALUES($1,$2)', [returnLine.id, sid]); executedAll.add(sid); }
   }
-  for (const serviceId of input.completedServiceIds) await db.query('INSERT INTO external_job_return_services(batch_id,service_id) VALUES($1,$2)', [batch.id, serviceId]);
+  for (const serviceId of executedAll) await db.query('INSERT INTO external_job_return_services(batch_id,service_id) VALUES($1,$2)', [batch.id, serviceId]);
   // إرسالية مخزون بالمستلم: تظهر الحركة في «إرساليات المخزون والشراء» (السعر يُضاف لاحقاً؛ لا قيد ولا فاتورة منها).
   const slipNo = await generateSequentialDocumentNo(db as PoolClient, companyId, 'INTAKE_DISPATCH_SLIP');
   const slip = (await db.query(`INSERT INTO intake_dispatch_slips(company_id,intake_operation_id,external_job_id,return_batch_id,slip_no,slip_type,warehouse_id,supplier_id,created_by_user_id)
@@ -383,6 +397,7 @@ export async function priceManufacturingServices(db: Db, companyId: string, user
   const input = z.object({ lines: z.array(z.object({ serviceId: uuid, unitPrice: z.coerce.number().finite().nonnegative().max(99999999),
     currencyCode: z.string().trim().min(1).max(8), basis: z.enum(['METER', 'KG', 'FIXED']), approvedQuantity: amount })).min(1).max(30) }).strict().parse(raw);
   const job = await lockManufacturingJob(db, companyId, jobId);
+  await assertNoServiceBilling(db, companyId, jobId);
   if (job.fee_posted_at) fail('تم ترحيل الفاتورة؛ لا يمكن تعديل الأسعار');
   await requireInventoryCompleted(db, companyId, job);
   const frozen = await db.query(`SELECT 1 FROM manufacturing_cost_closures c WHERE c.company_id=$1 AND c.work_order_id IN (SELECT l.work_order_id FROM manufacturing_external_links l WHERE l.company_id=$1 AND l.job_id=$2 UNION SELECT a.work_order_id FROM manufacturing_external_cost_shares a WHERE a.company_id=$1 AND a.job_id=$2) LIMIT 1`,[companyId,jobId]);
