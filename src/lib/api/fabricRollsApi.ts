@@ -86,6 +86,9 @@ export interface InventoryMovementDto {
 }
 
 export interface FabricRollListFilters {
+  /** تصنيف داخلي: موسم / نمط القماش (معرّف أو none). */
+  season?: string;
+  patternId?: string;
   search?: string;
   barcode?: string;
   status?: RollStatus;
@@ -240,6 +243,8 @@ export async function listFabricRolls(filters: FabricRollListFilters = {}): Prom
   if (filters.barcode)     q.set('barcode',      filters.barcode);
   if (filters.status)      q.set('status',       filters.status);
   if (filters.warehouseId) q.set('warehouseId',  filters.warehouseId);
+  if (filters.season)      q.set('season',       filters.season);
+  if (filters.patternId)   q.set('patternId',    filters.patternId);
   if (filters.locationId)  q.set('locationId',   filters.locationId);
   if (filters.itemId)      q.set('itemId',       filters.itemId);
   if (filters.colorId)     q.set('colorId',      filters.colorId);

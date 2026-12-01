@@ -315,6 +315,22 @@ const CreateItemForm = ({ receiptJobId }: { receiptJobId?: string }) => {
   const [newItemPatternId, setNewItemPatternId] = useState<string | null>(null);
   const [fabricPatterns, setFabricPatterns] = useState<FabricPattern[]>([]);
   useEffect(() => { void listPatterns().then(setFabricPatterns).catch(() => setFabricPatterns([])); }, []);
+  // كود معرَّف مسبقاً (خامة + كود): يُستخدم تصنيفه الحالي تلقائياً دون سؤال في كل إدخال أو توب
+  const [existingClass, setExistingClass] = useState<{ season: FabricSeason; patternName: string | null } | null>(null);
+  useEffect(() => {
+    const nm = name.trim();
+    if (!nm) { setExistingClass(null); return; }
+    const code = getCategoryCode(findCategoryById(categoryApiTree, catL2Id), nm);
+    let alive = true;
+    const timer = window.setTimeout(() => {
+      void listFabricItems({ search: code || nm, pageSize: 50 }).then((res) => {
+        if (!alive) return;
+        const hit = res.data.find((it) => sameText(it.name, nm) && sameText(it.internal_code, code));
+        setExistingClass(hit ? { season: (hit.season ?? 'UNCLASSIFIED') as FabricSeason, patternName: hit.pattern_name ?? null } : null);
+      }).catch(() => { if (alive) setExistingClass(null); });
+    }, 400);
+    return () => { alive = false; window.clearTimeout(timer); };
+  }, [name, catL2Id, categoryApiTree]);
   const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
   const [retainEntryFields, setRetainEntryFields] = useState(
     () => localStorage.getItem(RETAIN_ENTRY_FIELDS_KEY) !== 'false',
@@ -1618,7 +1634,12 @@ const CreateItemForm = ({ receiptJobId }: { receiptJobId?: string }) => {
                     placeholder={t('form.materialNamePlaceholder')} 
                     className="w-full p-3 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition shadow-sm" 
                   />
-                  {!isEditMode && (
+                  {!isEditMode && existingClass && (
+                    <p className="text-xs font-bold text-slate-500">
+                      التصنيف الحالي لهذا الكود (يُستخدم تلقائياً): {SEASON_LABELS[existingClass.season]}{existingClass.patternName ? ` · ${existingClass.patternName}` : ''}
+                    </p>
+                  )}
+                  {!isEditMode && !existingClass && (
                     <label className="flex items-center gap-2 text-xs font-bold text-slate-600">
                       الموسم (للتعريف الجديد فقط)
                       <select value={newItemSeason} onChange={(e) => setNewItemSeason(e.target.value as FabricSeason)}

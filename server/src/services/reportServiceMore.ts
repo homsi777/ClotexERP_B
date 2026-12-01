@@ -62,6 +62,19 @@ const SQL_LINE_COST_USD = `
     ELSE 0
   END::numeric`;
 
+/**
+ * فلتر التصنيف الداخلي (موسم / نمط القماش) على صف يحمل معرّف الخامة. يؤثر على النتائج والإجماليات من الخادم نفسه.
+ * القيم محقَّقة بقائمة بيضاء/UUID فتُضمَّن حرفياً بأمان. داخلي فقط — لا يُستخدم بمستندات العملاء.
+ */
+export function classFilterSql(q: Record<string, string | undefined>, itemExpr: string): string {
+  const conds: string[] = [];
+  if (q.season === 'SUMMER' || q.season === 'WINTER' || q.season === 'UNCLASSIFIED') conds.push(`cls.season = '${q.season}'`);
+  if (q.patternId === 'none') conds.push('cls.pattern_id IS NULL');
+  else if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(q.patternId ?? '')) conds.push(`cls.pattern_id = '${q.patternId}'::uuid`);
+  if (!conds.length) return '';
+  return ` AND EXISTS (SELECT 1 FROM fabric_items cls WHERE cls.id = ${itemExpr} AND ${conds.join(' AND ')})`;
+}
+
 export async function reportSalesSummary(companyId: string): Promise<UnifiedReportPayload> {
   const pool = getPool();
   const si = await pool.query(
@@ -1561,7 +1574,7 @@ export async function reportPurchasesDetails(
      FROM fabric_rolls fr
      JOIN fabric_items fi ON fi.id = fr.item_id AND fi.company_id = fr.company_id
      LEFT JOIN suppliers s ON s.id = fr.supplier_id
-     WHERE fr.company_id = $1
+     WHERE fr.company_id = $1${classFilterSql(q, 'fr.item_id')}
      ORDER BY fr.created_at DESC
      LIMIT $2 OFFSET $3`,
     [companyId, pageSize, offset],
@@ -1585,7 +1598,7 @@ export async function reportPurchasesDetails(
   });
 }
 
-export async function reportPurchasesBySupplier(companyId: string): Promise<UnifiedReportPayload> {
+export async function reportPurchasesBySupplier(companyId: string, q: Record<string, string | undefined> = {}): Promise<UnifiedReportPayload> {
   const pool = getPool();
   const data = await pool.query(
     `SELECT COALESCE(s.name, '(بدون مورد)') AS supplier_name,
@@ -1594,7 +1607,7 @@ export async function reportPurchasesBySupplier(companyId: string): Promise<Unif
             COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN fr.length_m ELSE 0 END),0)::numeric AS total_kg
      FROM fabric_rolls fr
      LEFT JOIN suppliers s ON s.id = fr.supplier_id AND s.company_id = fr.company_id
-     WHERE fr.company_id = $1
+     WHERE fr.company_id = $1${classFilterSql(q, 'fr.item_id')}
      GROUP BY s.name
      ORDER BY rolls_count DESC`,
     [companyId],
@@ -1603,7 +1616,7 @@ export async function reportPurchasesBySupplier(companyId: string): Promise<Unif
     key: 'pur_sup',
     title: 'المشتريات حسب المورد',
     generatedAt: nowIso(),
-    filtersApplied: {},
+    filtersApplied: { season: q.season ?? null, patternId: q.patternId ?? null },
     columns: [
       textCol('supplier_name', 'المورد'),
       numCol('rolls_count', 'عدد الأتواب'),
@@ -1615,14 +1628,14 @@ export async function reportPurchasesBySupplier(companyId: string): Promise<Unif
   });
 }
 
-export async function reportPurchasesByItem(companyId: string): Promise<UnifiedReportPayload> {
+export async function reportPurchasesByItem(companyId: string, q: Record<string, string | undefined> = {}): Promise<UnifiedReportPayload> {
   const pool = getPool();
   const data = await pool.query(
     `SELECT fi.name AS item_name, COUNT(fr.id)::int AS rolls, COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN 0 ELSE fr.length_m END),0)::numeric AS total_m,
             COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN fr.length_m ELSE 0 END),0)::numeric AS total_kg
      FROM fabric_rolls fr
      JOIN fabric_items fi ON fi.id = fr.item_id AND fi.company_id = fr.company_id
-     WHERE fr.company_id = $1
+     WHERE fr.company_id = $1${classFilterSql(q, 'fr.item_id')}
      GROUP BY fi.name ORDER BY rolls DESC`,
     [companyId],
   );
@@ -1630,7 +1643,7 @@ export async function reportPurchasesByItem(companyId: string): Promise<UnifiedR
     key: 'pur_item',
     title: 'المشتريات حسب الصنف',
     generatedAt: nowIso(),
-    filtersApplied: {},
+    filtersApplied: { season: q.season ?? null, patternId: q.patternId ?? null },
     columns: [
       textCol('item_name', 'الخامة'),
       numCol('rolls', 'أتواب'),
@@ -1642,7 +1655,7 @@ export async function reportPurchasesByItem(companyId: string): Promise<UnifiedR
   });
 }
 
-export async function reportPurchasesByBatch(companyId: string): Promise<UnifiedReportPayload> {
+export async function reportPurchasesByBatch(companyId: string, q: Record<string, string | undefined> = {}): Promise<UnifiedReportPayload> {
   const pool = getPool();
   const data = await pool.query(
     `SELECT COALESCE(fr.batch_no, '(بدون دفعة)') AS batch_no,
@@ -1650,7 +1663,7 @@ export async function reportPurchasesByBatch(companyId: string): Promise<Unified
             COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN 0 ELSE fr.length_m END),0)::numeric AS total_m,
             COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN fr.length_m ELSE 0 END),0)::numeric AS total_kg
      FROM fabric_rolls fr
-     WHERE fr.company_id = $1
+     WHERE fr.company_id = $1${classFilterSql(q, 'fr.item_id')}
      GROUP BY fr.batch_no
      ORDER BY rolls DESC`,
     [companyId],
@@ -1659,7 +1672,7 @@ export async function reportPurchasesByBatch(companyId: string): Promise<Unified
     key: 'pur_batch',
     title: 'المشتريات حسب الدفعة / اللوط',
     generatedAt: nowIso(),
-    filtersApplied: {},
+    filtersApplied: { season: q.season ?? null, patternId: q.patternId ?? null },
     columns: [
       textCol('batch_no', 'الدفعة'),
       numCol('rolls', 'أتواب'),
@@ -1704,7 +1717,7 @@ export async function reportPurchasesCostTrend(companyId: string): Promise<Unifi
 
 // ─── Inventory extended ───────────────────────────────────────────────────────
 
-export async function reportInventoryBalances(companyId: string): Promise<UnifiedReportPayload> {
+export async function reportInventoryBalances(companyId: string, q: Record<string, string | undefined> = {}): Promise<UnifiedReportPayload> {
   const pool = getPool();
   const data = await pool.query(
     `SELECT w.name AS warehouse, fi.name AS item_name,
@@ -1716,7 +1729,7 @@ export async function reportInventoryBalances(companyId: string): Promise<Unifie
      JOIN warehouses w ON w.id = fr.warehouse_id
      JOIN fabric_items fi ON fi.id = fr.item_id AND fi.company_id = fr.company_id
      LEFT JOIN fabric_colors fc ON fc.id = fr.color_id
-     WHERE fr.company_id = $1
+     WHERE fr.company_id = $1${classFilterSql(q, 'fr.item_id')}
      GROUP BY w.name, fi.name, fc.name_ar, fc.name_tr, fr.status
      ORDER BY w.name, fi.name`,
     [companyId],
@@ -1726,7 +1739,7 @@ export async function reportInventoryBalances(companyId: string): Promise<Unifie
     title: 'أرصدة المخزون',
     subtitle: 'تجميع حسب مستودع وخامة ولون وحالة',
     generatedAt: nowIso(),
-    filtersApplied: {},
+    filtersApplied: { season: q.season ?? null, patternId: q.patternId ?? null },
     columns: [
       textCol('warehouse', 'المستودع'),
       textCol('item_name', 'الخامة'),
@@ -1741,7 +1754,7 @@ export async function reportInventoryBalances(companyId: string): Promise<Unifie
   });
 }
 
-export async function reportInventoryValuation(companyId: string): Promise<UnifiedReportPayload> {
+export async function reportInventoryValuation(companyId: string, q: Record<string, string | undefined> = {}): Promise<UnifiedReportPayload> {
   const pool = getPool();
   const data = await pool.query(
     `SELECT fi.name AS item_name,
@@ -1751,7 +1764,7 @@ export async function reportInventoryValuation(companyId: string): Promise<Unifi
             COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN fr.length_m ELSE 0 END),0)::numeric AS total_kg
      FROM fabric_rolls fr
      JOIN fabric_items fi ON fi.id = fr.item_id AND fi.company_id = fr.company_id
-     WHERE fr.company_id = $1
+     WHERE fr.company_id = $1${classFilterSql(q, 'fr.item_id')}
        AND fr.status NOT IN ('SOLD', 'INACTIVE', 'DAMAGED')
        AND fr.length_m > 0
      GROUP BY fi.name
@@ -1763,7 +1776,7 @@ export async function reportInventoryValuation(companyId: string): Promise<Unifi
     title: 'تقييم مخزون (تقديري)',
     subtitle: 'طول × تكلفة وحدة حيث تتوفر — لا قيمة بدون unit_cost',
     generatedAt: nowIso(),
-    filtersApplied: {},
+    filtersApplied: { season: q.season ?? null, patternId: q.patternId ?? null },
     columns: [
       textCol('item_name', 'الخامة'),
       numCol('rolls', 'أتواب'),
@@ -1779,7 +1792,7 @@ export async function reportInventoryValuation(companyId: string): Promise<Unifi
   });
 }
 
-export async function reportInventoryByColor(companyId: string): Promise<UnifiedReportPayload> {
+export async function reportInventoryByColor(companyId: string, q: Record<string, string | undefined> = {}): Promise<UnifiedReportPayload> {
   const pool = getPool();
   const data = await pool.query(
     `SELECT COALESCE(fc.name_ar, fc.name_tr, '(بدون لون)') AS color_name,
@@ -1788,7 +1801,7 @@ export async function reportInventoryByColor(companyId: string): Promise<Unified
             COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN fr.length_m ELSE 0 END),0)::numeric AS total_kg
      FROM fabric_rolls fr
      LEFT JOIN fabric_colors fc ON fc.id = fr.color_id
-     WHERE fr.company_id = $1
+     WHERE fr.company_id = $1${classFilterSql(q, 'fr.item_id')}
        AND fr.status NOT IN ('SOLD', 'INACTIVE', 'DAMAGED')
        AND fr.length_m > 0
      GROUP BY fc.name_ar, fc.name_tr
@@ -1799,7 +1812,7 @@ export async function reportInventoryByColor(companyId: string): Promise<Unified
     key: 'inv_by_color',
     title: 'المخزون حسب اللون',
     generatedAt: nowIso(),
-    filtersApplied: {},
+    filtersApplied: { season: q.season ?? null, patternId: q.patternId ?? null },
     columns: [
       textCol('color_name', 'اللون'),
       numCol('rolls', 'أتواب'),
@@ -1811,7 +1824,7 @@ export async function reportInventoryByColor(companyId: string): Promise<Unified
   });
 }
 
-export async function reportInventoryAging(companyId: string): Promise<UnifiedReportPayload> {
+export async function reportInventoryAging(companyId: string, q: Record<string, string | undefined> = {}): Promise<UnifiedReportPayload> {
   const pool = getPool();
   const data = await pool.query(
     `SELECT CASE
@@ -1824,7 +1837,7 @@ export async function reportInventoryAging(companyId: string): Promise<UnifiedRe
             COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN 0 ELSE fr.length_m END),0)::numeric AS total_m,
             COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN fr.length_m ELSE 0 END),0)::numeric AS total_kg
      FROM fabric_rolls fr
-     WHERE fr.company_id = $1
+     WHERE fr.company_id = $1${classFilterSql(q, 'fr.item_id')}
        AND fr.status NOT IN ('SOLD', 'INACTIVE', 'DAMAGED')
        AND fr.length_m > 0
      GROUP BY 1 ORDER BY 1`,
@@ -1835,7 +1848,7 @@ export async function reportInventoryAging(companyId: string): Promise<UnifiedRe
     title: 'أعمار المخزون',
     subtitle: 'حسب تاريخ إنشاء الثوب',
     generatedAt: nowIso(),
-    filtersApplied: {},
+    filtersApplied: { season: q.season ?? null, patternId: q.patternId ?? null },
     columns: [
       textCol('bucket', 'الفترة'),
       numCol('rolls', 'أتواب'),
@@ -1925,7 +1938,7 @@ export async function reportInventoryRollLevel(
   const pool = getPool();
   const { page, pageSize, offset } = pageParams(q);
   const cnt = await pool.query<{ c: string }>(
-    `SELECT COUNT(*)::int AS c FROM fabric_rolls WHERE company_id = $1`,
+    `SELECT COUNT(*)::int AS c FROM fabric_rolls fr WHERE fr.company_id = $1${classFilterSql(q, 'fr.item_id')}`,
     [companyId],
   );
   const data = await pool.query(
@@ -1941,7 +1954,7 @@ export async function reportInventoryRollLevel(
      JOIN fabric_items fi ON fi.id = fr.item_id AND fi.company_id = fr.company_id
      LEFT JOIN fabric_colors fc ON fc.id = fr.color_id
      JOIN warehouses w ON w.id = fr.warehouse_id
-     WHERE fr.company_id = $1
+     WHERE fr.company_id = $1${classFilterSql(q, 'fr.item_id')}
      ORDER BY fr.created_at DESC
      LIMIT $2 OFFSET $3`,
     [companyId, pageSize, offset],
@@ -2202,7 +2215,7 @@ export async function reportInventoryCuttingEfficiency(): Promise<UnifiedReportP
   });
 }
 
-export async function reportInventoryRemainingLengths(companyId: string): Promise<UnifiedReportPayload> {
+export async function reportInventoryRemainingLengths(companyId: string, q: Record<string, string | undefined> = {}): Promise<UnifiedReportPayload> {
   const pool = getPool();
   const data = await pool.query(
     `SELECT
@@ -2213,7 +2226,7 @@ export async function reportInventoryRemainingLengths(companyId: string): Promis
        COALESCE(SUM(COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg, 0)), 0)::numeric AS remaining_weight_kg
      FROM fabric_rolls fr
      JOIN fabric_items fi ON fi.id = fr.item_id AND fi.company_id = fr.company_id
-     WHERE fr.company_id = $1 AND fr.status NOT IN ('SOLD','INACTIVE','DAMAGED') AND fr.length_m > 0
+     WHERE fr.company_id = $1${classFilterSql(q, 'fr.item_id')} AND fr.status NOT IN ('SOLD','INACTIVE','DAMAGED') AND fr.length_m > 0
      GROUP BY fi.id, fi.name, fi.internal_code
      ORDER BY remaining_m DESC, fi.name
      LIMIT 1000`,
@@ -2232,7 +2245,7 @@ export async function reportInventoryRemainingLengths(companyId: string): Promis
     title: 'الأطوال المتبقية حسب الخامة',
     subtitle: 'مجموع أطوال الكميات المتبقية لكل خامة غير مباعة',
     generatedAt: nowIso(),
-    filtersApplied: {},
+    filtersApplied: { season: q.season ?? null, patternId: q.patternId ?? null },
     columns: [
       textCol('item_name', 'الخامة'),
       textCol('internal_code', 'كود الخامة'),
@@ -2634,5 +2647,81 @@ export async function reportPrintingUnprintedRolls(companyId: string): Promise<U
           : undefined,
       total: data.rows.length,
     },
+  });
+}
+
+/**
+ * المبيعات والمرتجعات وصافي المبيعات حسب الموسم ونمط القماش (داخلي): لكل (موسم، نمط، عملة) المبالغ بالعملة الأصلية بلا جمع عملات،
+ * وكميات الأمتار والياردات والكيلوغرامات منفصلة. الفلاتر: fromDate/toDate/season/patternId، وتؤثر على الإجماليات من الخادم.
+ */
+export async function reportSalesByClassification(
+  companyId: string,
+  q: Record<string, string | undefined> = {},
+): Promise<UnifiedReportPayload> {
+  const pool = getPool();
+  const params: unknown[] = [companyId];
+  const sF = [`si.company_id = $1`, `si.document_status = 'CONFIRMED'`];
+  const rF = [`ri.company_id = $1`, `ri.return_type = 'SALES_RETURN'`, `ri.status = 'CONFIRMED'`];
+  const from = q.fromDate ?? q.dateFrom;
+  const to = q.toDate ?? q.dateTo;
+  if (from) { params.push(from); sF.push(`si.invoice_date >= $${params.length}::date`); rF.push(`ri.return_date >= $${params.length}::date`); }
+  if (to) { params.push(to); sF.push(`si.invoice_date <= $${params.length}::date`); rF.push(`ri.return_date <= $${params.length}::date`); }
+  const sItem = 'COALESCE(sil.fabric_item_id, fr.item_id)';
+  const rItem = 'COALESCE(ril.fabric_item_id, frr.item_id)';
+  const sWhere = sF.join(' AND ') + classFilterSql(q, sItem);
+  const rWhere = rF.join(' AND ') + classFilterSql(q, rItem);
+  const sales = await pool.query<{ season: string; pattern: string | null; cur: string; unit: string; qty: string; amount: string; n: string }>(
+    `SELECT fi.season, fp.name AS pattern, si.currency_code AS cur, sil.unit,
+            COALESCE(SUM(sil.quantity),0)::text AS qty, COALESCE(SUM(sil.line_total),0)::text AS amount, COUNT(DISTINCT si.id)::text AS n
+       FROM sales_invoice_lines sil
+       JOIN sales_invoices si ON si.id = sil.invoice_id AND si.company_id = sil.company_id
+       LEFT JOIN fabric_rolls fr ON fr.id = sil.fabric_roll_id AND fr.company_id = sil.company_id
+       LEFT JOIN fabric_items fi ON fi.id = ${sItem} AND fi.company_id = sil.company_id
+       LEFT JOIN fabric_patterns fp ON fp.id = fi.pattern_id
+      WHERE ${sWhere} GROUP BY 1, 2, 3, 4`, params);
+  const rets = await pool.query<{ season: string; pattern: string | null; cur: string; unit: string; qty: string; amount: string; n: string }>(
+    `SELECT fi.season, fp.name AS pattern, ri.currency_code AS cur, ril.unit,
+            COALESCE(SUM(ril.quantity),0)::text AS qty,
+            COALESCE(SUM(CASE WHEN COALESCE(ri.settlement_type,'CREDIT_BALANCE') = 'NO_FINANCIAL_EFFECT' THEN 0 ELSE ril.line_total END),0)::text AS amount,
+            COUNT(DISTINCT ri.id)::text AS n
+       FROM return_invoice_lines ril
+       JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id
+       LEFT JOIN fabric_rolls frr ON frr.id = ril.fabric_roll_id AND frr.company_id = ril.company_id
+       LEFT JOIN fabric_items fi ON fi.id = ${rItem} AND fi.company_id = ril.company_id
+       LEFT JOIN fabric_patterns fp ON fp.id = fi.pattern_id
+      WHERE ${rWhere} GROUP BY 1, 2, 3, 4`, params);
+  const seasonLabel: Record<string, string> = { SUMMER: 'صيفي', WINTER: 'شتوي', UNCLASSIFIED: 'غير مصنف' };
+  const acc = new Map<string, Record<string, number | string>>();
+  const cell = (season: string | null, pattern: string | null, cur: string) => {
+    const k = `${season ?? 'UNCLASSIFIED'}|${pattern ?? ''}|${cur}`;
+    if (!acc.has(k)) acc.set(k, { season: seasonLabel[season ?? 'UNCLASSIFIED'] ?? 'غير مصنف', pattern: pattern ?? 'غير مصنف', currency_code: cur, gross: 0, ret: 0, m_s: 0, y_s: 0, k_s: 0, m_r: 0, y_r: 0, k_r: 0 });
+    return acc.get(k)!;
+  };
+  const key = (u: string) => (u === 'yard' ? 'y' : u === 'kg' ? 'k' : 'm');
+  for (const r of sales.rows) { const c = cell(r.season, r.pattern, r.cur); c.gross = Number(c.gross) + Number(r.amount); c[`${key(r.unit)}_s`] = Number(c[`${key(r.unit)}_s`]) + Number(r.qty); }
+  for (const r of rets.rows) { const c = cell(r.season, r.pattern, r.cur); c.ret = Number(c.ret) + Number(r.amount); c[`${key(r.unit)}_r`] = Number(c[`${key(r.unit)}_r`]) + Number(r.qty); }
+  const r2 = (n: unknown) => Math.round(Number(n) * 100) / 100;
+  const rows = [...acc.values()].map((v) => ({
+    season: v.season, pattern: v.pattern, currency_code: v.currency_code,
+    gross_amount: r2(v.gross), returns_amount: r2(v.ret), net_amount: r2(Number(v.gross) - Number(v.ret)),
+    meters_sold: r2(v.m_s), meters_returned: r2(v.m_r), net_meters: r2(Number(v.m_s) - Number(v.m_r)),
+    yards_sold: r2(v.y_s), yards_returned: r2(v.y_r), net_yards: r2(Number(v.y_s) - Number(v.y_r)),
+    kg_sold: r2(v.k_s), kg_returned: r2(v.k_r), net_kg: r2(Number(v.k_s) - Number(v.k_r)),
+  })).sort((a, b) => String(a.season).localeCompare(String(b.season), 'ar') || String(a.pattern).localeCompare(String(b.pattern), 'ar') || String(a.currency_code).localeCompare(String(b.currency_code)));
+  return buildReportPayload({
+    key: 'sa_class',
+    title: 'المبيعات حسب الموسم ونمط القماش (داخلي)',
+    subtitle: 'مبيعات ومرتجعات وصافي لكل موسم ونمط، بالعملة الأصلية وبوحدات القياس منفصلة (بلا جمع عملات أو وحدات)',
+    generatedAt: nowIso(),
+    filtersApplied: { fromDate: from ?? null, toDate: to ?? null, season: q.season ?? null, patternId: q.patternId ?? null },
+    columns: [
+      textCol('season', 'الموسم'), textCol('pattern', 'النمط'), textCol('currency_code', 'العملة'),
+      moneyCol('gross_amount', 'إجمالي المبيعات'), moneyCol('returns_amount', 'المرتجعات'), moneyCol('net_amount', 'الصافي'),
+      numCol('meters_sold', 'أمتار مباعة'), numCol('meters_returned', 'أمتار مرتجعة'), numCol('net_meters', 'صافي الأمتار'),
+      numCol('yards_sold', 'ياردات مباعة'), numCol('yards_returned', 'ياردات مرتجعة'), numCol('net_yards', 'صافي الياردات'),
+      numCol('kg_sold', 'كيلوغرام مباع'), numCol('kg_returned', 'كيلوغرام مرتجع'), numCol('net_kg', 'صافي الكيلوغرام'),
+    ],
+    rows: rows as unknown as Record<string, unknown>[],
+    meta: { total: rows.length },
   });
 }

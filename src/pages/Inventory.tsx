@@ -27,6 +27,7 @@ import {
   isMaterialCodeLevelCategory,
 } from '../lib/fabricCategoryLevels';
 import { StockExcelImportModal } from './inventory/StockExcelImportModal';
+import { ClassificationFilter, EMPTY_CLASS_FILTER, type ClassFilter } from '../components/inventory/ClassificationFilter';
 import { restoreAccidentalInteractionLocks } from '../components/NonBlockingToast';
 import {
   displayImportedColorCode,
@@ -757,6 +758,7 @@ export const Inventory = () => {
    const rollsRequestIdRef = useRef(0);
    const [inventoryScope, setInventoryScope] = useState<InventoryScope>('available');
    const [filterWarehouseId, setFilterWarehouseId] = useState('');
+  const [classFilter, setClassFilter] = useState<ClassFilter>(EMPTY_CLASS_FILTER);
    const [sortBy, setSortBy] = useState<InventorySortableField>('created_at');
    const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
    const [materialSort, setMaterialSort] = useState<InventoryMaterialSort>({ field: 'item_name', dir: 'asc' });
@@ -826,6 +828,8 @@ export const Inventory = () => {
             search: requestedSearch || undefined,
             warehouseId: filterWarehouseId || undefined,
             colorId: filterColorId || undefined,
+            season: classFilter.season || undefined,
+            patternId: classFilter.patternId || undefined,
             page: currentPage,
             pageSize: PAGE_SIZE,
           };
@@ -896,7 +900,7 @@ export const Inventory = () => {
       } finally {
         if (requestId === rollsRequestIdRef.current) setLoading(false);
       }
-   }, [debouncedSearch, inventoryScope, filterWarehouseId, filterColorId, sortBy, sortDir, materialSort, selectedMaterialCode]);
+   }, [debouncedSearch, inventoryScope, filterWarehouseId, filterColorId, classFilter, sortBy, sortDir, materialSort, selectedMaterialCode]);
 
   useEffect(() => {
     fetchWarehouses();
@@ -1286,6 +1290,7 @@ return (
               ))}
             </select>
           </div>
+          <ClassificationFilter value={classFilter} onChange={setClassFilter} compact />
           <div className="flex items-center gap-2">
             <span className="text-sm text-slate-600">{t('main.sortLabel')}</span>
             <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-lg p-1">

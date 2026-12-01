@@ -6,6 +6,7 @@ import { getFabricItem, listFabricItems, type ApiFabricItem } from '../../lib/ap
 import { ApiRequestError } from '../../lib/api/client';
 import { lookupCartelaScan, type CartelaColorLookupResult } from '../../lib/api/cartelaColorApi';
 import { InventoryPrintOptionsModal, type InventoryPrintContext } from './InventoryPrintOptionsModal';
+import { ClassificationFilter, EMPTY_CLASS_FILTER, type ClassFilter } from './ClassificationFilter';
 
 type Props = {
   open: boolean;
@@ -67,6 +68,9 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
   const [allStockLoading, setAllStockLoading] = useState(false);
   const [allStockRolls, setAllStockRolls] = useState<FabricRollDto[] | null>(null);
 
+  /** فلتر التصنيف الداخلي (موسم / نمط) للاستعلام — داخلي فقط. */
+  const [classFilter, setClassFilter] = useState<ClassFilter>(EMPTY_CLASS_FILTER);
+
   const openItemDetail = async (fabricItemId: string) => {
     setDetailOpen(true);
     setDetailLoading(true);
@@ -103,8 +107,8 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
     setFocus(null);
     try {
       const [rollsRes, itemsRes, cartelaRes] = await Promise.allSettled([
-        listFabricRolls({ search: value, onlyAvailable: true, pageSize: 500 }),
-        listFabricItems({ search: value, pageSize: 100 }),
+        listFabricRolls({ search: value, onlyAvailable: true, pageSize: 500, season: classFilter.season || undefined, patternId: classFilter.patternId || undefined }),
+        listFabricItems({ search: value, pageSize: 100, season: classFilter.season || undefined, patternId: classFilter.patternId || undefined }),
         lookupCartelaScan(value),
       ]);
       if (requestId !== requestIdRef.current) return;
@@ -120,6 +124,8 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
             variantId: cartelaData.fabric_variant_id || undefined,
             onlyAvailable: true,
             pageSize: 500,
+            season: classFilter.season || undefined,
+            patternId: classFilter.patternId || undefined,
           });
           if (requestId !== requestIdRef.current) return;
           rollRows = linked.data;
@@ -135,7 +141,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
     } finally {
       if (requestId === requestIdRef.current) setLoading(false);
     }
-  }, []);
+  }, [classFilter]);
 
   // بحث فوري بلا زر — نفس نمط لوحة مسح الكارتيلا المعتمد بالمشروع.
   useEffect(() => {
@@ -289,6 +295,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
             <p className="mt-1.5 text-xs text-slate-500">
               {loading ? t('search.searching') : t('search.hint')}
             </p>
+            <div className="mt-2"><ClassificationFilter value={classFilter} onChange={setClassFilter} compact /></div>
           </div>
 
           {cartela && (

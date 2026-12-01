@@ -115,6 +115,7 @@
     "sa2": { "title": "Detaylı Satışlar", "desc": "Müşteri faaliyeti" },
     "sa_item": { "title": "Kaleme Göre Satışlar", "desc": "Bir kumaş seçin: kimin aldığını, kimin iade ettiğini ve tarihlerini görün" },
     "sa_cust": { "title": "Müşteriye Göre Satışlar", "desc": "Müşteri faaliyeti toplulaştırması" },
+    "sa_class": { "title": "Sezon ve Desene Göre Satışlar", "desc": "Satış, iade ve net (dahili)" },
     "sa_agent": { "title": "Temsilciye Göre Satışlar", "desc": "" },
     "sa_color": { "title": "Renge Göre Satışlar", "desc": "" },
     "sa_margins": { "title": "Kâr Marjı Analizi", "desc": "Maliyet ve satış verisi gerektirir" },

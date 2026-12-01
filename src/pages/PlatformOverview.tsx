@@ -3,6 +3,7 @@ import { ArrowLeftRight, Building2, KeyRound, Loader2, RefreshCw, SlidersHorizon
 import { fetchMe, switchCompanyApi } from '../lib/api/authApi';
 import { applyCompanyDefaultLanguage } from '../i18n/applyCompanyLanguage';
 import { fetchOverview } from '../lib/api/managementApi';
+import { ClassificationFilter, classFilterParams, EMPTY_CLASS_FILTER, type ClassFilter } from '../components/inventory/ClassificationFilter';
 import type { Overview, PeriodQuery } from '../lib/api/managementApi';
 import { MetricsDashboard, useDashExtras } from './management/Dashboard';
 import { CustomizeDialog, useDashPrefs } from './management/Customize';
@@ -48,14 +49,15 @@ export function PlatformOverview() {
   const [isPlatform, setIsPlatform] = useState<boolean | null>(null), [currentId, setCurrentId] = useState(''), [switching, setSwitching] = useState('');
   const [period, setPeriod] = useState<PeriodQuery | null>(null), [tab, setTab] = useState<Tab | null>(null), [custom, setCustom] = useState(false);
   const [sel, setSel] = useState<string[] | null>(null);
+  const [classFilter, setClassFilter] = useState<ClassFilter>(EMPTY_CLASS_FILTER);
 
   useEffect(() => { void fetchMe().then((me) => { setIsPlatform(me.isPlatformAdmin); setCurrentId(me.companyId); }).catch(() => setIsPlatform(false)); }, []);
   useEffect(() => { if (loaded && !period) { setPeriod({ period: prefs?.defaultPeriod ?? 'month' }); const t = prefs?.defaultTab as Tab | undefined; setTab(t && TABS.some(([k]) => k === t) ? t : 'overview'); } }, [loaded, period, prefs]);
   const load = useCallback(async () => {
     if (!period || (period.period === 'custom' && !(period.from && period.to))) return;
     setLoading(true); setError('');
-    try { const o = await fetchOverview('owner', period); setData(o); setSel((s) => s ?? o.branches.map((b) => b.id)); } catch (e) { setError(errMsg(e)); } finally { setLoading(false); }
-  }, [period]);
+    try { const o = await fetchOverview('owner', period, classFilterParams(classFilter)); setData(o); setSel((s) => s ?? o.branches.map((b) => b.id)); } catch (e) { setError(errMsg(e)); } finally { setLoading(false); }
+  }, [period, classFilter]);
   useEffect(() => { if (isPlatform && period) void load(); }, [isPlatform, period, load]);
 
   const chosen = useMemo(() => (data?.branches ?? []).filter((b) => (sel ?? []).includes(b.id)), [data, sel]);
@@ -82,6 +84,7 @@ export function PlatformOverview() {
     <div className="cx-tabs cx-noprint space-y-2">
       <div className="cx-hscroll">{TABS.map(([k, l]) => <button key={k} type="button" aria-pressed={tab === k} className="cx-chip" onClick={() => setTab(k)}>{l}</button>)}</div>
       <PeriodBar value={period} onChange={setPeriod} />
+      {tab === 'overview' && <div className="space-y-1"><ClassificationFilter value={classFilter} onChange={setClassFilter} compact /><p className="cx-muted cx-noprint text-xs">فلتر التصنيف الداخلي يؤثر على مؤشرات الأقمشة فقط (الكميات المباعة، أفضل الأصناف والألوان، المخزون) ولا يمسّ الأرصدة المالية أو الصناديق أو الرواتب أو المصروفات.</p></div>}
       {data && <div className="cx-hscroll items-center"><span className="cx-muted text-xs">الفروع:</span>
         <button type="button" className="cx-chip" aria-pressed={chosen.length === data.branches.length} onClick={() => setSel(data.branches.map((b) => b.id))}>الكل (مقارنة)</button>
         {data.branches.map((b) => <button key={b.id} type="button" className="cx-chip" aria-pressed={(sel ?? []).includes(b.id)} onClick={() => setSel((s) => { const cur = s ?? []; const next = cur.includes(b.id) ? cur.filter((x) => x !== b.id) : [...cur, b.id]; return next.length ? next : cur; })}>{b.name}</button>)}</div>}
