@@ -29,6 +29,8 @@ const stockRow = z.object({
   purchaseInvoiceNo: z.string().trim().max(64).optional().default(''),
   season: z.enum(['SUMMER', 'WINTER', 'UNCLASSIFIED']).optional(),
   seasonOverwrite: z.boolean().optional(),
+  patternId: z.string().uuid().optional(),
+  patternOverwrite: z.boolean().optional(),
 });
 
 const importBody = z.object({

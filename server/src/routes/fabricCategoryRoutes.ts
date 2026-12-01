@@ -318,6 +318,51 @@ const ensureCategory = async (
     return reply.send({ ok: true, data: rows.rows });
   });
 
+  /**
+   * فهرس التصنيف الداخلي لشجرة التصنيفات (للتصفية بالموسم والنمط دون تغيير المستويات الأربعة): لكل عقدة اسم خامة (مستوى 1)
+   * أو كود خامة (مستوى 2) الخامات (name+code) المطابقة وموسمها ونمطها. العقد تحت الكود ترث تصنيفه بالواجهة. فلتر الموسم/النمط
+   * يُحسب هنا فتعود معرّفات العقد المقبولة، ولا شيء يُكتب.
+   */
+  app.get('/classification', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const q = req.query as Record<string, string>;
+    const season = ['SUMMER', 'WINTER', 'UNCLASSIFIED'].includes(q.season ?? '') ? q.season : '';
+    const patternId = q.patternId === 'none' || /^[0-9a-f-]{36}$/i.test(q.patternId ?? '') ? q.patternId : '';
+    const pool = getPool();
+    const cats = (await pool.query<{ id: string; parent_id: string | null; code: string; name: string }>(
+      `SELECT id,parent_id,code,name FROM fabric_categories WHERE company_id=$1`, [companyId])).rows;
+    const items = (await pool.query<{ id: string; name: string; internal_code: string; supplier_code: string | null; design_code: string | null; season: string; pattern_id: string | null }>(
+      `SELECT id,name,internal_code,supplier_code,design_code,season,pattern_id FROM fabric_items WHERE company_id=$1`, [companyId])).rows;
+    const norm = (v: unknown) => String(v ?? '').trim().toLowerCase();
+    const byName = new Map<string, typeof items>();
+    for (const it of items) { const k = norm(it.name); byName.set(k, [...(byName.get(k) ?? []), it]); }
+    const byId = new Map(cats.map((c) => [c.id, c]));
+    const info: Record<string, { itemIds: string[]; season: string | 'MIXED'; patternId: string | null | 'MIXED' }> = {};
+    const summarize = (list: typeof items) => ({
+      itemIds: list.map((x) => x.id),
+      season: new Set(list.map((x) => x.season)).size === 1 ? list[0].season : 'MIXED',
+      patternId: new Set(list.map((x) => x.pattern_id ?? '')).size === 1 ? (list[0].pattern_id ?? null) : 'MIXED',
+    });
+    for (const c of cats) {
+      if (!c.parent_id) {
+        const list = byName.get(norm(c.name)) ?? [];
+        if (list.length) info[c.id] = summarize(list);
+      } else {
+        const parent = byId.get(c.parent_id);
+        if (parent && !parent.parent_id) {
+          const names = byName.get(norm(parent.name)) ?? [];
+          const codes = [norm(c.name), norm(c.code)].filter(Boolean);
+          const list = names.filter((x) => codes.some((cd) => cd === norm(x.internal_code) || cd === norm(x.supplier_code) || cd === norm(x.design_code)));
+          if (list.length) info[c.id] = summarize(list);
+        }
+      }
+    }
+    const matches = (v: { season: string; patternId: string | null | 'MIXED' }) =>
+      (!season || v.season === season) && (!patternId || (patternId === 'none' ? v.patternId === null : v.patternId === patternId));
+    const filtered = !season && !patternId ? null : Object.entries(info).filter(([, v]) => matches(v)).map(([id]) => id);
+    return reply.send({ ok: true, data: { info, matchedIds: filtered } });
+  });
+
   app.get('/tree', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
     const pool = getPool();

@@ -107,6 +107,65 @@ test('fabric season: set single/bulk, filters, summary (value gated), import rul
     await applyImportSeason(cl, co, a, { itemName: 'x', quantity: 1, season: 'UNCLASSIFIED', seasonOverwrite: true });
     assert.equal((await q('SELECT season FROM fabric_items WHERE id=$1', [a]))[0].season, 'SUMMER', 'غير مصنف لا يمحو تصنيفاً');
 
+    // ───── نمط القماش: محور مستقل ─────
+    const pats = (await call('GET', '/api/fabric/patterns', tok)).json().data as Array<{ id: string; name: string }>;
+    assert.deepEqual(pats.map((x) => x.name), ['سادة', 'مقلم', 'كارو', 'منقوش'], 'أنماط افتراضية');
+    const [plainP, stripe, check] = [pats[0].id, pats[1].id, pats[2].id];
+    // إضافة نمط جديد بلا تعديل برمجي + منع التكرار
+    const dotted = await call('POST', '/api/fabric/patterns', tok, { name: 'نقاط' });
+    assert.equal(dotted.statusCode, 201, dotted.body);
+    assert.equal((await call('POST', '/api/fabric/patterns', tok, { name: 'نقاط' })).statusCode, 409);
+    // تصنيف النمط دون المساس بالموسم، ثم الموسم دون المساس بالنمط
+    const seasonOf = async (id: string) => (await q('SELECT season, pattern_id FROM fabric_items WHERE id=$1', [id]))[0];
+    assert.equal((await call('PATCH', '/api/fabric/items/classify', tok, { ids: [a, b], patternId: stripe })).statusCode, 200);
+    assert.equal((await seasonOf(a)).season, 'SUMMER'); assert.equal((await seasonOf(a)).pattern_id, stripe);
+    assert.equal((await call('PATCH', '/api/fabric/items/classify', tok, { ids: [a], season: 'WINTER' })).statusCode, 200);
+    assert.equal((await seasonOf(a)).pattern_id, stripe, 'تعديل الموسم لا يغيّر النمط');
+    assert.equal((await call('PATCH', '/api/fabric/items/classify', tok, { ids: [a], season: 'SUMMER', patternId: check })).statusCode, 200);
+    assert.equal((await seasonOf(a)).season, 'SUMMER');
+    assert.equal((await call('PATCH', '/api/fabric/items/classify', tok, { ids: [b], patternId: null })).statusCode, 200);
+    assert.equal((await seasonOf(b)).pattern_id, null, 'null = غير مصنف');
+    assert.equal((await seasonOf(b)).season, 'WINTER', 'تعديل النمط لا يغيّر الموسم');
+    assert.equal((await call('PATCH', '/api/fabric/items/classify', tok, { ids: [a] })).statusCode, 400, 'يجب إرسال محور واحد على الأقل');
+
+    // فلترة بالمحورين معاً أو منفردين: الخامات الصيفية الكارو = a فقط
+    assert.deepEqual((await list(`?season=SUMMER&patternId=${check}`)).map((x) => x.id), [a]);
+    assert.deepEqual((await list(`?patternId=${check}`)).map((x) => x.id), [a]);
+    const winterNone = (await list('?season=WINTER&patternId=none')).map((x) => x.id);
+    assert.ok(winterNone.includes(b) && winterNone.length === 3, 'الشتوية بلا نمط: b + c + الجديدة');
+    assert.equal((await list('')).length, 4, 'بلا فلتر: كل الخامات بلا تكرار تعريفات');
+    const rollsF = (await call('GET', `/api/inventory/rolls?season=SUMMER&patternId=${check}`, tok)).json();
+    assert.equal(rollsF.total, 1);
+    assert.ok(!('pattern_id' in rollsF.data[0]) && !('season' in rollsF.data[0]), 'لا تسرب للتصنيف ضمن بيانات التوب');
+
+    // إجماليات بحسب الفلاتر مع فصل الأمتار عن الكيلوغرامات والقيمة بالصلاحية
+    const cs = (await call('GET', `/api/fabric/items/classification-summary?season=SUMMER&patternId=${check}`, tok)).json().data;
+    assert.equal(cs.bySeason[0].key, 'SUMMER'); assert.equal(cs.bySeason[0].meters, 100); assert.equal(cs.bySeason[0].kg, 20);
+    assert.equal((await call('GET', '/api/fabric/items/classification-summary', plainTok)).json().data.bySeason.every((x: { value?: unknown }) => x.value === undefined), true);
+
+    // شجرة التصنيفات: عقد الاسم/الكود المطابقة بحسب الفلاتر (المستويات الأربعة كما هي)
+    const l1 = randomUUID(), l2 = randomUUID(), l3 = randomUUID();
+    await q("INSERT INTO fabric_categories(id,company_id,code,name) VALUES ($1,$2,'','خامة أ')", [l1, co]);
+    await q("INSERT INTO fabric_categories(id,company_id,code,name,parent_id) VALUES ($1,$2,'','A1',$3)", [l2, co, l1]);
+    await q("INSERT INTO fabric_categories(id,company_id,code,name,parent_id) VALUES ($1,$2,'C1','أحمر',$3)", [l3, co, l2]);
+    const tree = (await call('GET', `/api/fabric/categories/classification?season=SUMMER&patternId=${check}`, tok)).json().data;
+    assert.ok(tree.matchedIds.includes(l2), 'كود الخامة المطابق يظهر');
+    assert.equal(tree.info[l2].season, 'SUMMER'); assert.equal(tree.info[l2].patternId, check); assert.deepEqual(tree.info[l2].itemIds, [a]);
+    const treeNone = (await call('GET', `/api/fabric/categories/classification?season=WINTER&patternId=${check}`, tok)).json().data;
+    assert.ok(!treeNone.matchedIds.includes(l2));
+
+    // الاستيراد: النمط للجديد/غير المصنف، ولا يتغير الموجود إلا بتأكيد
+    await applyImportSeason(cl, co, b, { itemName: 'x', quantity: 1, patternId: plainP });
+    assert.equal((await seasonOf(b)).pattern_id, plainP, 'غير مصنف ← يُحدَّد');
+    await applyImportSeason(cl, co, b, { itemName: 'x', quantity: 1, patternId: stripe });
+    assert.equal((await seasonOf(b)).pattern_id, plainP, 'مصنف: لا تغيير بلا تأكيد');
+    await applyImportSeason(cl, co, b, { itemName: 'x', quantity: 1, patternId: stripe, patternOverwrite: true });
+    assert.equal((await seasonOf(b)).pattern_id, stripe);
+    assert.equal(Number((await q('SELECT count(*)::int AS n FROM fabric_items WHERE company_id=$1', [co]))[0].n), 4, 'لا تعريفات مكررة');
+    assert.equal(Number((await q('SELECT count(*)::int AS n FROM fabric_rolls WHERE company_id=$1', [co]))[0].n), 2, 'لا أتواب مكررة');
+    assert.equal(Number((await q('SELECT count(*)::int AS n FROM inventory_movements WHERE company_id=$1', [co]).catch(() => [{ n: 0 }]))[0].n), 0, 'لا حركات مخزنية');
+    assert.equal(Number((await q('SELECT count(*)::int AS n FROM journal_entries WHERE company_id=$1', [co]))[0].n), 0, 'لا قيود');
+
     await app.close();
   } finally {
     setPoolOverrideForTests(null as never);

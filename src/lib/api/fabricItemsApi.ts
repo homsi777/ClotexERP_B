@@ -17,8 +17,10 @@ export interface ApiFabricItem {
    * ART CODE / DESIGN NO بالكارتيله المرتبطة بهذه الخامة. */
   design_code?: string;
   design_no?: string;
-  /** الموسم (داخلي فقط). */
+  /** الموسم ونمط القماش (داخليان فقط). */
   season?: 'SUMMER' | 'WINTER' | 'UNCLASSIFIED';
+  pattern_id?: string | null;
+  pattern_name?: string | null;
   /** مواصفات الكارتيله المحفوظة على الخامة نفسها — تُسحَب تلقائياً عند إنشاء
    * كارتيله لنفس الخامة بدل تكرار إدخالها يدوياً. موجودة فقط باستجابة GET /:id. */
   composition_lines?: unknown[];
@@ -48,6 +50,8 @@ export interface FabricItemPayload {
   design_no?: string;
   /** الموسم (داخلي): غير المُرسَل = لا تغيير عند التعديل، وغير مصنف عند الإنشاء. */
   season?: 'SUMMER' | 'WINTER' | 'UNCLASSIFIED';
+  /** نمط القماش (داخلي): غير المُرسَل = لا تغيير، null = غير مصنف. */
+  pattern_id?: string | null;
   /** اختياري بالكامل — بدون هذا الحقل لا تتغيّر التركيبة الحالية المحفوظة. */
   composition_lines?: Array<{ percent: number; fiberTypeId: string | null; fiberName: string }>;
 }
@@ -72,6 +76,8 @@ export interface FabricItemsListParams {
   fabricType?: string;
   unit?: string;
   season?: 'SUMMER' | 'WINTER' | 'UNCLASSIFIED';
+  /** معرّف النمط أو none لغير المصنف. */
+  patternId?: string;
   page?: number;
   pageSize?: number;
 }
@@ -92,6 +98,7 @@ export async function listFabricItems(params: FabricItemsListParams = {}): Promi
   if (params.fabricType) q.set('fabricType', params.fabricType);
   if (params.unit) q.set('unit', params.unit);
   if (params.season) q.set('season', params.season);
+  if (params.patternId) q.set('patternId', params.patternId);
   if (params.page) q.set('page', String(params.page));
   if (params.pageSize) q.set('pageSize', String(params.pageSize));
   const qs = q.toString() ? `?${q}` : '';

@@ -12,6 +12,7 @@ import { customerRoutes } from './routes/customerRoutes.js';
 import { customerLegacyImportRoutes } from './routes/customerLegacyImportRoutes.js';
 import { fabricCategoryRoutes } from './routes/fabricCategoryRoutes.js';
 import { fabricColorRoutes } from './routes/fabricColorRoutes.js';
+import { fabricPatternRoutes } from './routes/fabricPatternRoutes.js';
 import { fabricItemRoutes } from './routes/fabricItemRoutes.js';
 import { fabricRollRoutes } from './routes/fabricRollRoutes.js';
 import { yarnLotRoutes } from './routes/yarnLotRoutes.js';
@@ -162,6 +163,7 @@ export async function buildApp() {
   await app.register(fabricCategoryRoutes, { prefix: '/api/fabric/categories' });
   await app.register(fabricItemRoutes, { prefix: '/api/fabric/items' });
   await app.register(fabricColorRoutes, { prefix: '/api/fabric/colors' });
+  await app.register(fabricPatternRoutes, { prefix: '/api/fabric/patterns' });
   await app.register(fabricVariantRoutes, { prefix: '/api/fabric/variants' });
   await app.register(fabricClassificationRoutes, { prefix: '/api/inventory/fabric-classification' });
 

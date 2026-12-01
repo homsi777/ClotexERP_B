@@ -24,6 +24,8 @@ export interface StockImportRow {
   /** الموسم المختار بمعاينة الاستيراد (داخلي) وتأكيد تغيير الموجود المصنَّف. */
   season?: 'SUMMER' | 'WINTER' | 'UNCLASSIFIED';
   seasonOverwrite?: boolean;
+  patternId?: string;
+  patternOverwrite?: boolean;
 }
 
 export interface StockImportPayload {

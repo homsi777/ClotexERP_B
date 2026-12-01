@@ -43,6 +43,9 @@ export interface StockImportJobRow {
   season?: 'SUMMER' | 'WINTER' | 'UNCLASSIFIED';
   /** تأكيد صريح لتغيير موسم خامة موجودة ومصنَّفة مسبقاً. */
   seasonOverwrite?: boolean;
+  /** نمط القماش المختار بالمعاينة (داخلي) وتأكيد تغيير النمط الموجود. */
+  patternId?: string | null;
+  patternOverwrite?: boolean;
 }
 
 export interface StartStockImportBatchParams {
@@ -282,6 +285,8 @@ function parseRowPayload(payload: unknown): StockImportJobRow {
     purchaseInvoiceNo: String(row.purchaseInvoiceNo ?? '').trim(),
     season: row.season === 'SUMMER' || row.season === 'WINTER' || row.season === 'UNCLASSIFIED' ? row.season : undefined,
     seasonOverwrite: row.seasonOverwrite === true,
+    patternId: typeof row.patternId === 'string' && /^[0-9a-f-]{36}$/i.test(row.patternId) ? row.patternId : undefined,
+    patternOverwrite: row.patternOverwrite === true,
   };
 }
 
@@ -290,12 +295,22 @@ function parseRowPayload(payload: unknown): StockImportJobRow {
  * صريح (seasonOverwrite). عمود الموسم فقط — بلا حركات أو قيود أو تغيير بالأكواد/الأرصدة.
  */
 export async function applyImportSeason(client: PoolClient, companyId: string, itemId: string, row: StockImportJobRow): Promise<void> {
-  if (row.season !== 'SUMMER' && row.season !== 'WINTER') return;
-  await client.query(
-    `UPDATE fabric_items SET season = $3, updated_at = now()
-      WHERE id = $1 AND company_id = $2 AND season <> $3 AND (season = 'UNCLASSIFIED' OR $4::boolean)`,
-    [itemId, companyId, row.season, row.seasonOverwrite === true],
-  );
+  if (row.season === 'SUMMER' || row.season === 'WINTER') {
+    await client.query(
+      `UPDATE fabric_items SET season = $3, updated_at = now()
+        WHERE id = $1 AND company_id = $2 AND season <> $3 AND (season = 'UNCLASSIFIED' OR $4::boolean)`,
+      [itemId, companyId, row.season, row.seasonOverwrite === true],
+    );
+  }
+  // النمط محور مستقل: يُحدَّد للجديدة وغير المصنفة، ولا يتغير الموجود إلا بتأكيد صريح (patternOverwrite)
+  if (row.patternId) {
+    await client.query(
+      `UPDATE fabric_items SET pattern_id = $3::uuid, updated_at = now()
+        WHERE id = $1 AND company_id = $2 AND pattern_id IS DISTINCT FROM $3::uuid AND (pattern_id IS NULL OR $4::boolean)
+          AND EXISTS (SELECT 1 FROM fabric_patterns p WHERE p.id = $3::uuid AND p.company_id = $2)`,
+      [itemId, companyId, row.patternId, row.patternOverwrite === true],
+    );
+  }
 }
 
 export interface PreparedRow {

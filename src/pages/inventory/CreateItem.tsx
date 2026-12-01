@@ -15,7 +15,7 @@ import { useElectronSettings } from '../../lib/electron/useElectronSettings';
 import type { AdHocLabelInput } from '../../components/labels/LabelCard';
 import { ApiRequestError, getApiBaseUrl, getStoredToken } from '../../lib/api/client';
 import { createFabricItem, listFabricItems, updateFabricItem } from '../../lib/api/fabricItemsApi';
-import { SEASON_LABELS, SEASON_ORDER, type FabricSeason } from '../../lib/api/seasonApi';
+import { listPatterns, SEASON_LABELS, SEASON_ORDER, type FabricPattern, type FabricSeason } from '../../lib/api/seasonApi';
 import {
   createItemEditFailureMessage,
   resolveFabricItemForCreateItemEdit,
@@ -312,6 +312,9 @@ const CreateItemForm = ({ receiptJobId }: { receiptJobId?: string }) => {
   const [draftRolls, setDraftRolls] = useState<DraftRoll[]>([]);
   // موسم أي تعريف خامة/كود جديد يُنشأ بهذا الإدخال (داخلي). الأكواد المعرَّفة مسبقاً تحتفظ بموسمها ولا يُسأل عنها.
   const [newItemSeason, setNewItemSeason] = useState<FabricSeason>('UNCLASSIFIED');
+  const [newItemPatternId, setNewItemPatternId] = useState<string | null>(null);
+  const [fabricPatterns, setFabricPatterns] = useState<FabricPattern[]>([]);
+  useEffect(() => { void listPatterns().then(setFabricPatterns).catch(() => setFabricPatterns([])); }, []);
   const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
   const [retainEntryFields, setRetainEntryFields] = useState(
     () => localStorage.getItem(RETAIN_ENTRY_FIELDS_KEY) !== 'false',
@@ -630,6 +633,7 @@ const CreateItemForm = ({ receiptJobId }: { receiptJobId?: string }) => {
               notes: draft.imageUrl ? 'تم إرفاق صورة للمادة في واجهة النظام.' : '',
               category_id: selectedMaterialName?.id ?? null,
               season: newItemSeason,
+              pattern_id: newItemPatternId,
             });
           } catch (error2) {
             if (!(error2 instanceof ApiRequestError && error2.statusCode === 409)) throw error2;
@@ -678,6 +682,7 @@ const CreateItemForm = ({ receiptJobId }: { receiptJobId?: string }) => {
             notes: draft.imageUrl ? 'تم إرفاق صورة للمادة في واجهة النظام.' : '',
             category_id: selectedMaterialName?.id ?? null,
             season: newItemSeason,
+            pattern_id: newItemPatternId,
           });
         } catch (error) {
           if (!(error instanceof ApiRequestError && error.statusCode === 409)) throw error;
@@ -1619,6 +1624,12 @@ const CreateItemForm = ({ receiptJobId }: { receiptJobId?: string }) => {
                       <select value={newItemSeason} onChange={(e) => setNewItemSeason(e.target.value as FabricSeason)}
                         className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs">
                         {SEASON_ORDER.map((s) => <option key={s} value={s}>{SEASON_LABELS[s]}</option>)}
+                      </select>
+                      <span className="mr-2">النمط</span>
+                      <select value={newItemPatternId ?? ''} onChange={(e) => setNewItemPatternId(e.target.value || null)}
+                        className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs">
+                        <option value="">غير مصنف</option>
+                        {fabricPatterns.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                       </select>
                     </label>
                   )}
