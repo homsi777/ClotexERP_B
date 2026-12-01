@@ -48,7 +48,7 @@ const qs=(p:PeriodQuery,extra:Record<string,string|undefined>={})=>{
 };
 export type Scope='owner'|'branch';
 const base=(s:Scope)=>s==='owner'?'/api/platform':'/api/management';
-export const fetchOverview=async(s:Scope,p:PeriodQuery)=>(await apiFetch<{ok:boolean;data:Overview}>(`${base(s)}/overview${qs(p)}`)).data;
+export const fetchOverview=async(s:Scope,p:PeriodQuery,cls:{season?:string;patternId?:string}={})=>(await apiFetch<{ok:boolean;data:Overview}>(`${base(s)}/overview${qs(p,cls)}`)).data;
 export const fetchAlerts=async(status?:string)=>(await apiFetch<{ok:boolean;data:{types:AlertType[];alerts:AlertRow[]}}>(`/api/management/alerts${status?`?status=${status}`:''}`)).data;
 export const alertAction=(body:{key:string;action:'ack'|'snooze'|'assign'|'reopen'|'note';until?:string;assigneeUserId?:string|null;note?:string})=>apiFetch<{ok:boolean}>('/api/management/alerts/action',{method:'POST',body:JSON.stringify(body)});
 export const fetchAlertSettings=async()=>(await apiFetch<{ok:boolean;data:{settings:AlertSettings;types:AlertType[]}}>('/api/management/alert-settings')).data;

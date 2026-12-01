@@ -25,8 +25,11 @@ export async function getStocktake(id: string): Promise<StocktakeSummary> {
 export async function scanStocktake(id: string, barcodes: string[]): Promise<{ results: StocktakeScanResult[]; summary: StocktakeSummary }> {
   return (await apiFetch<{ ok: boolean; data: { results: StocktakeScanResult[]; summary: StocktakeSummary } }>(`/api/stocktake/${id}/scan`, json({ barcodes }))).data;
 }
-export async function getStocktakeReport(id: string): Promise<StocktakeReport> {
-  return (await apiFetch<{ ok: boolean; data: StocktakeReport }>(`/api/stocktake/${id}/report`)).data;
+export async function getStocktakeReport(id: string, cls: { season?: string; patternId?: string } = {}): Promise<StocktakeReport> {
+  const q = new URLSearchParams();
+  if (cls.season) q.set('season', cls.season);
+  if (cls.patternId) q.set('patternId', cls.patternId);
+  return (await apiFetch<{ ok: boolean; data: StocktakeReport }>(`/api/stocktake/${id}/report${q.toString() ? `?${q}` : ''}`)).data;
 }
 export async function closeStocktake(id: string): Promise<void> {
   await apiFetch(`/api/stocktake/${id}/close`, json({}));

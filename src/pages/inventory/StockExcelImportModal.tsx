@@ -24,6 +24,7 @@ import {
   type StockImportRow,
 } from '../../lib/api/stockImportApi';
 import { ApiRequestError, getApiBaseUrl } from '../../lib/api/client';
+import { SeasonImportPanel, seasonGroupKey, type ImportClass } from './SeasonImportPanel';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -175,6 +176,10 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
   const [selectedSupplierId, setSelectedSupplierId] = useState<string>('');
   const [supLoading, setSupLoading] = useState(false);
   const [ignorePrices, setIgnorePrices] = useState(true);
+  // تصنيف الموسم (داخلي) لكل خامة/كود — يُرسَل مع الصفوف دون أي عمود إضافي بالملف
+  const [seasonByGroup, setSeasonByGroup] = useState<Record<string, ImportClass>>({});
+  const [seasonOverwrite, setSeasonOverwrite] = useState(false);
+  const [seasonConflicts, setSeasonConflicts] = useState(0);
   const [sourceType, setSourceType] = useState<'OPENING_STOCK' | 'DIRECT_STOCK_IMPORT' | 'PURCHASE_INVOICE'>('OPENING_STOCK');
 
   // Import flow state
@@ -360,7 +365,15 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
           importLayout: activeSheet.importLayout,
         },
         sourceLabel: (preview ? `${preview.fileName} · ${activeSheet.sheetName}` : activeSheet.sheetName).slice(0, 110),
-        rows: importableRows,
+        rows: importableRows.map((r) => {
+          const c = seasonByGroup[seasonGroupKey(r.itemName, r.itemCode)];
+          if (!c) return r;
+          return {
+            ...r,
+            ...(c.season !== 'UNCLASSIFIED' ? { season: c.season, seasonOverwrite } : {}),
+            ...(c.patternId ? { patternId: c.patternId, patternOverwrite: seasonOverwrite } : {}),
+          };
+        }),
       } satisfies {
         warehouseId?: string;
         supplierId?: string;
@@ -438,7 +451,7 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
       setImportProgress(null);
       setImporting(false);
     }
-  }, [activeSheet, importableRows, importing, onImported, preview, readImportStatus, selectedSupplierId, selectedWarehouseId, sourceType, t]);
+  }, [activeSheet, importableRows, importing, onImported, preview, readImportStatus, seasonByGroup, seasonOverwrite, selectedSupplierId, selectedWarehouseId, sourceType, t]);
 
   if (!open) return null;
 
@@ -626,6 +639,17 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
 
           {preview && activeSheet && (
             <>
+              {importAllowed && (
+                <SeasonImportPanel
+                  rows={importableRows}
+                  value={seasonByGroup}
+                  onChange={setSeasonByGroup}
+                  overwrite={seasonOverwrite}
+                  onOverwriteChange={setSeasonOverwrite}
+                  onConflictsChange={setSeasonConflicts}
+                />
+              )}
+
               {/* Warehouse target selector */}
               <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
                 <div className="flex items-center justify-between flex-wrap gap-3">

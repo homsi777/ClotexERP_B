@@ -15,6 +15,7 @@ import { useElectronSettings } from '../../lib/electron/useElectronSettings';
 import type { AdHocLabelInput } from '../../components/labels/LabelCard';
 import { ApiRequestError, getApiBaseUrl, getStoredToken } from '../../lib/api/client';
 import { createFabricItem, listFabricItems, updateFabricItem } from '../../lib/api/fabricItemsApi';
+import { listPatterns, SEASON_LABELS, SEASON_ORDER, type FabricPattern, type FabricSeason } from '../../lib/api/seasonApi';
 import {
   createItemEditFailureMessage,
   resolveFabricItemForCreateItemEdit,
@@ -309,6 +310,27 @@ const CreateItemForm = ({ receiptJobId }: { receiptJobId?: string }) => {
   const [sessionRollIds, setSessionRollIds] = useState<string[]>([]);
   const [printWarning, setPrintWarning] = useState('');
   const [draftRolls, setDraftRolls] = useState<DraftRoll[]>([]);
+  // موسم أي تعريف خامة/كود جديد يُنشأ بهذا الإدخال (داخلي). الأكواد المعرَّفة مسبقاً تحتفظ بموسمها ولا يُسأل عنها.
+  const [newItemSeason, setNewItemSeason] = useState<FabricSeason>('UNCLASSIFIED');
+  const [newItemPatternId, setNewItemPatternId] = useState<string | null>(null);
+  const [fabricPatterns, setFabricPatterns] = useState<FabricPattern[]>([]);
+  useEffect(() => { void listPatterns().then(setFabricPatterns).catch(() => setFabricPatterns([])); }, []);
+  // كود معرَّف مسبقاً (خامة + كود): يُستخدم تصنيفه الحالي تلقائياً دون سؤال في كل إدخال أو توب
+  const [existingClass, setExistingClass] = useState<{ season: FabricSeason; patternName: string | null } | null>(null);
+  useEffect(() => {
+    const nm = name.trim();
+    if (!nm) { setExistingClass(null); return; }
+    const code = getCategoryCode(findCategoryById(categoryApiTree, catL2Id), nm);
+    let alive = true;
+    const timer = window.setTimeout(() => {
+      void listFabricItems({ search: code || nm, pageSize: 50 }).then((res) => {
+        if (!alive) return;
+        const hit = res.data.find((it) => sameText(it.name, nm) && sameText(it.internal_code, code));
+        setExistingClass(hit ? { season: (hit.season ?? 'UNCLASSIFIED') as FabricSeason, patternName: hit.pattern_name ?? null } : null);
+      }).catch(() => { if (alive) setExistingClass(null); });
+    }, 400);
+    return () => { alive = false; window.clearTimeout(timer); };
+  }, [name, catL2Id, categoryApiTree]);
   const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
   const [retainEntryFields, setRetainEntryFields] = useState(
     () => localStorage.getItem(RETAIN_ENTRY_FIELDS_KEY) !== 'false',
@@ -626,6 +648,8 @@ const CreateItemForm = ({ receiptJobId }: { receiptJobId?: string }) => {
               unit: 'meter',
               notes: draft.imageUrl ? 'تم إرفاق صورة للمادة في واجهة النظام.' : '',
               category_id: selectedMaterialName?.id ?? null,
+              season: newItemSeason,
+              pattern_id: newItemPatternId,
             });
           } catch (error2) {
             if (!(error2 instanceof ApiRequestError && error2.statusCode === 409)) throw error2;
@@ -673,6 +697,8 @@ const CreateItemForm = ({ receiptJobId }: { receiptJobId?: string }) => {
             unit: 'meter',
             notes: draft.imageUrl ? 'تم إرفاق صورة للمادة في واجهة النظام.' : '',
             category_id: selectedMaterialName?.id ?? null,
+            season: newItemSeason,
+            pattern_id: newItemPatternId,
           });
         } catch (error) {
           if (!(error instanceof ApiRequestError && error.statusCode === 409)) throw error;
@@ -1608,6 +1634,26 @@ const CreateItemForm = ({ receiptJobId }: { receiptJobId?: string }) => {
                     placeholder={t('form.materialNamePlaceholder')} 
                     className="w-full p-3 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition shadow-sm" 
                   />
+                  {!isEditMode && existingClass && (
+                    <p className="text-xs font-bold text-slate-500">
+                      التصنيف الحالي لهذا الكود (يُستخدم تلقائياً): {SEASON_LABELS[existingClass.season]}{existingClass.patternName ? ` · ${existingClass.patternName}` : ''}
+                    </p>
+                  )}
+                  {!isEditMode && !existingClass && (
+                    <label className="flex items-center gap-2 text-xs font-bold text-slate-600">
+                      الموسم (للتعريف الجديد فقط)
+                      <select value={newItemSeason} onChange={(e) => setNewItemSeason(e.target.value as FabricSeason)}
+                        className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs">
+                        {SEASON_ORDER.map((s) => <option key={s} value={s}>{SEASON_LABELS[s]}</option>)}
+                      </select>
+                      <span className="mr-2">النمط</span>
+                      <select value={newItemPatternId ?? ''} onChange={(e) => setNewItemPatternId(e.target.value || null)}
+                        className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs">
+                        <option value="">غير مصنف</option>
+                        {fabricPatterns.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                      </select>
+                    </label>
+                  )}
                   {!isEditMode && name.trim() && !catL1Id && materialNameSuggestions.length > 0 ? (
                     <div className="rounded-lg border border-indigo-100 bg-indigo-50/60 p-2 space-y-1">
                       {materialNameSuggestions.map((category) => (

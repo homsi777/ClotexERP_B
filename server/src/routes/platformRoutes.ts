@@ -4,7 +4,7 @@ import { getPool } from '../db/pool.js';
 import { authenticateRequest, requirePlatformAdmin } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
-import { getPlatformOverview, periodFromQuery } from '../services/platformOverviewService.js';
+import { classFromQuery, getPlatformOverview, periodFromQuery } from '../services/platformOverviewService.js';
 import { applyBulkCost, applyCostImport, branchesValuation, canSeeAdminCost, effectiveFx, getAnalysisFx, listCostBatches, previewCostImport, setAnalysisFx, setDefaultCosts, listCostGroups, listCostRolls, listDelegates, parseAnalysisFx, previewBulkCost, profitability, rateHistory, setDefaultSellingPrices, setDelegates, setRates, stockCostTable, stockValuation, type PricingStatus, type ProfitDimension } from '../services/adminCostService.js';
 import { ALERT_TYPES, actOnAlert, branchSummary, getAlertSettings, listAlerts, listPendingDecisions, liquidityForecast, saveAlertSettings, syncAlerts } from '../services/alertCenterService.js';
 import { getBranchAnalytics } from '../services/managementAnalyticsService.js';
@@ -28,7 +28,7 @@ export const platformRoutes: FastifyPluginAsync = async (app) => {
   app.addHook('preHandler', authenticateRequest);
 
   app.get('/overview', { preHandler: ownerOnly }, async (req, reply) => {
-    try { return { ok: true, data: await getPlatformOverview(getPool(), periodFromQuery(req.query as Record<string, string>)) }; }
+    try { return { ok: true, data: await getPlatformOverview(getPool(), periodFromQuery(req.query as Record<string, string>), classFromQuery(req.query as Record<string, string>)) }; }
     catch (e) { return handle(reply, e); }
   });
 

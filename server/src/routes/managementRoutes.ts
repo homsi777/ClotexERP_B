@@ -4,7 +4,7 @@ import { getPool } from '../db/pool.js';
 import { authenticateRequest } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
-import { getBranchOverview, periodFromQuery } from '../services/platformOverviewService.js';
+import { classFromQuery, getBranchOverview, periodFromQuery } from '../services/platformOverviewService.js';
 import { ALERT_TYPES, actOnAlert, branchSummary, getAlertSettings, listAlerts, listPendingDecisions, liquidityForecast, saveAlertSettings, syncAlerts, type AlertStatus } from '../services/alertCenterService.js';
 import { getPrefs, parsePrefs, resetPrefs, savePrefs } from '../services/dashboardPrefsService.js';
 import { getBranchAnalytics } from '../services/managementAnalyticsService.js';
@@ -39,7 +39,7 @@ export const managementRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.get('/overview', async (req, reply) => {
-    try { return { ok: true, data: await getBranchOverview(getPool(), req.user!.companyId, periodFromQuery(req.query as Record<string, string>)) }; }
+    try { return { ok: true, data: await getBranchOverview(getPool(), req.user!.companyId, periodFromQuery(req.query as Record<string, string>), classFromQuery(req.query as Record<string, string>)) }; }
     catch (e) { return handle(reply, e); }
   });
 
