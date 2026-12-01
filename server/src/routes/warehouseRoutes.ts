@@ -19,7 +19,77 @@ const locationBody = z.object({
   name: z.string().min(1, 'الاسم مطلوب'),
 });
 
+/** جداول تُعدّ «إعدادات» تُحذف مع المستودع الفارغ (لا تاريخ فيها)، وما سواها يمنع الحذف إن وُجد مرجع. */
+const CONFIG_TABLES = new Set(['user_warehouses', 'warehouse_locations']);
+const TABLE_LABEL: Record<string, string> = {
+  fabric_rolls: 'أتواب', inventory_movements: 'حركات مخزون', inventory_transfers: 'مناقلات', sales_invoices: 'فواتير بيع',
+  purchase_invoices: 'فواتير شراء', return_invoices: 'مرتجعات', stocktake_sessions: 'جلسات جرد', roll_cut_log: 'قص أتواب',
+  intake_operations: 'عمليات إدخال', inventory_waste: 'إهلاكات', warehouse_zones: 'عنابر',
+};
+
+/**
+ * استخدام المستودع: يعدّ كل المراجع إليه عبر المفاتيح الأجنبية بالكتالوج (فلا يفوتنا جدول جديد). المستودع «فارغ» إن لم
+ * يرجع إليه أي سجل تاريخي (أتواب/حركات/مناقلات/فواتير…). الحذف يُسمح به لهذا فقط، وإلا يُخفى بلا حذف أي بيانات.
+ */
+async function warehouseUsage(db: { query: (sql: string, p?: unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }> }, id: string) {
+  const fks = await db.query(
+    `SELECT con.conrelid::regclass::text AS tbl, att.attname AS col
+       FROM pg_constraint con JOIN pg_attribute att ON att.attrelid = con.conrelid AND att.attnum = ANY(con.conkey)
+      WHERE con.contype = 'f' AND con.confrelid = 'warehouses'::regclass AND array_length(con.conkey, 1) = 1`);
+  const refs: Array<{ table: string; label: string; count: number }> = [];
+  for (const f of fks.rows as Array<{ tbl: string; col: string }>) {
+    const bare = f.tbl.replace(/^.*\./, '').replace(/"/g, '');
+    if (CONFIG_TABLES.has(bare)) continue;
+    const col = f.col.replace(/"/g, '""');
+    const r = await db.query(`SELECT count(*)::int AS n FROM ${f.tbl} WHERE "${col}" = $1`, [id]);
+    const n = Number(r.rows[0]?.n ?? 0);
+    if (n > 0) refs.push({ table: bare, label: TABLE_LABEL[bare] ?? bare, count: n });
+  }
+  const total = refs.reduce((s, x) => s + x.count, 0);
+  return { refs, total, canDelete: total === 0 };
+}
+
 export const warehouseRoutes: FastifyPluginAsync = async (app) => {
+  app.get('/:id/usage', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const { id } = req.params as { id: string };
+    const pool = getPool();
+    const wh = await pool.query('SELECT id FROM warehouses WHERE id=$1 AND company_id=$2', [id, companyId]);
+    if (!wh.rows.length || !warehouseAllowed(req.user!.warehouseIds, id)) return sendError(reply, 404, 'المستودع غير موجود', 'NOT_FOUND');
+    return reply.send({ ok: true, data: await warehouseUsage(pool as never, id) });
+  });
+
+  /** حذف نهائي للمستودع الفارغ فقط؛ لمن له بضائع/حركات يُرفض (409) مع تفاصيل، والإخفاء عبر toggle-status. */
+  app.delete('/:id', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId, sub: userId } = req.user!;
+    const { id } = req.params as { id: string };
+    const pool = getPool();
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const wh = await client.query('SELECT id, code, name FROM warehouses WHERE id=$1 AND company_id=$2 FOR UPDATE', [id, companyId]);
+      if (!wh.rows.length || !warehouseAllowed(req.user!.warehouseIds, id)) { await client.query('ROLLBACK'); return sendError(reply, 404, 'المستودع غير موجود', 'NOT_FOUND'); }
+      const usage = await warehouseUsage(client as never, id);
+      if (!usage.canDelete) {
+        await client.query('ROLLBACK');
+        return reply.status(409).send({ ok: false, code: 'HAS_HISTORY', message: 'المستودع له بضائع أو حركات ولا يمكن حذفه — يُخفى بدلاً من ذلك', usage });
+      }
+      await client.query('DELETE FROM user_warehouses WHERE warehouse_id=$1', [id]);
+      await client.query('DELETE FROM warehouse_locations WHERE warehouse_id=$1', [id]);
+      await client.query('DELETE FROM warehouses WHERE id=$1 AND company_id=$2', [id, companyId]);
+      await client.query(`INSERT INTO audit_logs(company_id,user_id,action,entity_type,entity_id,details) VALUES($1,$2,'WAREHOUSE_DELETED','warehouse',$3,$4::jsonb)`,
+        [companyId, userId, id, JSON.stringify({ code: wh.rows[0].code, name: wh.rows[0].name })]);
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data: { id, deleted: true } });
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      if ((e as { code?: string }).code === '23503') return reply.status(409).send({ ok: false, code: 'HAS_HISTORY', message: 'المستودع مرتبط ببيانات ولا يمكن حذفه — يُخفى بدلاً من ذلك' });
+      throw e;
+    } finally {
+      client.release();
+    }
+  });
+
   // ===== Warehouses =====
   app.get('/', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
