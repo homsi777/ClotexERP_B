@@ -314,6 +314,17 @@ export async function reportSalesByItem(
     filters.push(`COALESCE(sil.fabric_item_id, fr.item_id) = $${p++}::uuid`);
     params.push(q.fabricItemId || q.itemId);
   }
+  // تصنيف داخلي (موسم / نمط القماش): تقرير داخلي فقط، مستقل أو معاً
+  if (q.season === 'SUMMER' || q.season === 'WINTER' || q.season === 'UNCLASSIFIED') {
+    filters.push(`fi.season = $${p++}`);
+    params.push(q.season);
+  }
+  if (q.patternId === 'none') {
+    filters.push(`fi.pattern_id IS NULL`);
+  } else if (isUuidLike(q.patternId)) {
+    filters.push(`fi.pattern_id = $${p++}::uuid`);
+    params.push(q.patternId);
+  }
   if (q.materialCode?.trim()) {
     filters.push(`fi.internal_code ILIKE $${p++}`);
     params.push(`%${q.materialCode.trim()}%`);
