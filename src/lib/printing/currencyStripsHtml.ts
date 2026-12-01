@@ -35,7 +35,9 @@ export function renderCurrencyStripsHtml(
   labels: CurrencyStripsLabels,
   locale = 'ar',
 ): string {
+  // عملة واحدة بلا تحويل مطلوب: لا حاجة لملخص منفصل (الكشف نفسه بعملة واحدة)
   if (!strips.length) return '';
+  if (strips.length < 2 && !strips.some((s) => s.conversion || s.missingRate)) return '';
   const rows = strips
     .map((s) => {
       const side = s.closingBalance >= 0 ? labels.debitSide : labels.creditSide;

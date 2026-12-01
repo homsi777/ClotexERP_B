@@ -2,6 +2,7 @@ import type { PoolClient } from 'pg';
 import { createSalesInvoice } from './salesInvoiceService.js';
 import { postManualJournal } from './glPostingService.js';
 import { postCustomerOpeningBalance } from './customerOpeningBalanceService.js';
+import { getExchangeRateToUsdTx } from './exchangeRateService.js';
 import { ensureCompanyOpeningBalanceGlAccount, getGlAccountIdByKey, GL_KEYS } from './glCoaService.js';
 import { todayYmd } from '../utils/businessDate.js';
 
@@ -48,7 +49,8 @@ export type ImportLegacyStatementInput = {
   customerId: string;
   fileName: string;
   currencyCode: string;
-  exchangeRateToUsd: number;
+  /** اختياري: بلا قيمة يُستخدم السعر المخزَّن للفرع، وإلا 1 (المكافئ بالدولار غير دقيق) مع تنبيه بالنتيجة. */
+  exchangeRateToUsd?: number;
   rows: LegacyImportRowInput[];
   openingBalanceDebit?: number;
   openingBalanceCredit?: number;
@@ -58,6 +60,8 @@ export type ImportLegacyStatementResult = {
   invoicesCreated: number;
   journalEntriesCreated: number;
   openingBalancePosted: boolean;
+  /** مصدر سعر الصرف المستخدم للمكافئ بالدولار فقط. */
+  rateSource?: 'PROVIDED' | 'STORED' | 'UNKNOWN';
   skipped: string[];
 };
 
@@ -136,11 +140,16 @@ export async function importLegacyStatementAsRealRecords(
 ): Promise<ImportLegacyStatementResult> {
   if (!input.fileName.trim()) fail('اسم الملف مطلوب', 'VALIDATION');
   if (!input.rows.length) fail('لا توجد صفوف للاستيراد', 'VALIDATION');
-  if (!(input.exchangeRateToUsd > 0)) fail('سعر الصرف يجب أن يكون أكبر من صفر', 'VALIDATION');
-
   const customerName = await assertCustomerBelongsToCompany(client, input.companyId, input.customerId);
   const currencyCode = input.currencyCode.trim().toUpperCase();
-  const rate = input.exchangeRateToUsd;
+  // سعر الصرف اختياري: المُدخَل ← المخزَّن للفرع ← 1. الكشف والقيود تبقى بالعملة الأصلية دائماً.
+  let rateSource: 'PROVIDED' | 'STORED' | 'UNKNOWN' = 'PROVIDED';
+  let rate = Number(input.exchangeRateToUsd) > 0 ? Number(input.exchangeRateToUsd) : 0;
+  if (currencyCode === 'USD') { rate = 1; rateSource = 'PROVIDED'; }
+  else if (!(rate > 0)) {
+    const stored = await getExchangeRateToUsdTx(client, input.companyId, currencyCode);
+    if (stored && stored > 0) { rate = stored; rateSource = 'STORED'; } else { rate = 1; rateSource = 'UNKNOWN'; }
+  }
 
   const legacyImportKey = `${input.customerId}:${input.fileName.trim()}`;
   if (await alreadyImported(client, input.companyId, legacyImportKey)) {
@@ -242,16 +251,15 @@ export async function importLegacyStatementAsRealRecords(
     const partyType = isPurchaseSide ? 'SUPPLIER' : 'CUSTOMER';
     const partyId = isPurchaseSide ? await supplierId() : input.customerId;
 
-    const usdDebit = round2(headerDebit / rate);
-    const usdCredit = round2(headerCredit / rate);
+    // القيد بالعملة الأصلية (لا تحويل للدولار): فلا تظهر عملة ثانية بكشف الحساب لملف بعملة واحدة
+    const usdDebit = round2(headerDebit);
+    const usdCredit = round2(headerCredit);
     if (usdDebit <= 0 && usdCredit <= 0) {
       skipped.push(`${docType || 'قيد'} ${docNo} (صف ${group.header.rowIndex}): بلا قيمة`);
       continue;
     }
 
-    const description = `${docType || 'قيد مستورد'} ${docNo} — مستورد من ${input.fileName} (الأصل: ${round2(
-      headerDebit || headerCredit,
-    )} ${currencyCode} @ سعر الصرف ${rate})`;
+    const description = `${docType || 'قيد مستورد'} ${docNo} — مستورد من ${input.fileName}`;
 
     try {
       await postManualJournal(client, {
@@ -260,8 +268,8 @@ export async function importLegacyStatementAsRealRecords(
         description,
         userId: input.userId,
         lines: [
-          { glAccountId: partyAccountId, partyType, partyId, debit: usdDebit, credit: usdCredit, description },
-          { glAccountId: clearingId, debit: usdCredit, credit: usdDebit, description },
+          { glAccountId: partyAccountId, partyType, partyId, debit: usdDebit, credit: usdCredit, description, currencyCode },
+          { glAccountId: clearingId, debit: usdCredit, credit: usdDebit, description, currencyCode },
         ],
       });
       journalEntriesCreated++;
@@ -286,7 +294,6 @@ export async function importLegacyStatementAsRealRecords(
         asOfDate: todayYmd(),
         description: `رصيد افتتاحي من استيراد كشف حساب: ${input.fileName}`,
         currencyCode,
-        exchangeRateToUsd: rate,
       });
       openingBalancePosted = true;
     } catch (err) {
@@ -294,5 +301,5 @@ export async function importLegacyStatementAsRealRecords(
     }
   }
 
-  return { invoicesCreated, journalEntriesCreated, openingBalancePosted, skipped };
+  return { invoicesCreated, journalEntriesCreated, openingBalancePosted, skipped, rateSource };
 }

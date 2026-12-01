@@ -36,7 +36,8 @@ const rowSchema = z.object({
 const importBody = z.object({
   fileName: z.string().min(1, 'اسم الملف مطلوب'),
   currencyCode: z.string().min(1, 'العملة مطلوبة'),
-  exchangeRateToUsd: z.coerce.number().positive('سعر الصرف يجب أن يكون أكبر من صفر'),
+  // اختياري: بلا سعر يُستخدم سعر الفرع المخزَّن (إن وُجد) للمكافئ بالدولار فقط؛ الأرصدة والقيود تبقى بالعملة الأصلية
+  exchangeRateToUsd: z.coerce.number().positive('سعر الصرف يجب أن يكون أكبر من صفر').optional(),
   openingBalanceDebit: z.coerce.number().optional(),
   openingBalanceCredit: z.coerce.number().optional(),
   rows: z.array(rowSchema).min(1, 'لا توجد صفوف للاستيراد'),

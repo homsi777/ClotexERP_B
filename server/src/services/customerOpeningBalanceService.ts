@@ -29,9 +29,9 @@ export type PostCustomerOpeningBalanceInput = {
   direction: OpeningBalanceDirection;
   asOfDate: string;
   description?: string | null;
-  /** عملة `amount` الأصلية — افتراضياً دولار (بلا تحويل، توافق خلفي كامل). */
+  /** عملة `amount` الأصلية — افتراضياً دولار. يُرحَّل القيد بهذه العملة نفسها بلا تحويل. */
   currencyCode?: string;
-  /** سعر الصرف مقابل الدولار — إلزامي إن كانت `currencyCode` غير USD. */
+  /** (مُهمَل) لم يعد مطلوباً: القيد بالعملة الأصلية. */
   exchangeRateToUsd?: number;
 };
 
@@ -53,9 +53,8 @@ export async function postCustomerOpeningBalance(
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.asOfDate)) fail('تاريخ غير صالح', 'VALIDATION');
 
   const currencyCode = (input.currencyCode?.trim() || 'USD').toUpperCase();
-  const exchangeRateToUsd = currencyCode === 'USD' ? 1 : input.exchangeRateToUsd;
-  if (!exchangeRateToUsd || !(exchangeRateToUsd > 0)) fail('سعر الصرف يجب أن يكون أكبر من صفر', 'VALIDATION');
-  const amount = round2(originalAmount / exchangeRateToUsd);
+  // الرصيد يُرحَّل بعملته الأصلية (بلا تحويل للدولار) كي لا تظهر عملة ثانية بكشف الحساب
+  const amount = originalAmount;
 
   const customerRow = await client.query(`SELECT id, name FROM customers WHERE id = $1 AND company_id = $2`, [
     input.customerId,
@@ -79,8 +78,7 @@ export async function postCustomerOpeningBalance(
   const entryNo = await generateSequentialDocumentNo(client, input.companyId, 'ACCOUNT_STATEMENT');
 
   const baseDescription = input.description?.trim() || `رصيد افتتاحي للعميل ${customerName}`;
-  const description =
-    currencyCode === 'USD' ? baseDescription : `${baseDescription} (الأصل: ${originalAmount} ${currencyCode} @ سعر الصرف ${exchangeRateToUsd})`;
+  const description = baseDescription;
   const arDebit = input.direction === 'DEBIT' ? amount : 0;
   const arCredit = input.direction === 'CREDIT' ? amount : 0;
   const equityDebit = input.direction === 'CREDIT' ? amount : 0;
@@ -96,13 +94,13 @@ export async function postCustomerOpeningBalance(
 
   await client.query(
     `INSERT INTO journal_lines (company_id, entry_id, line_no, gl_account_id, party_type, party_id, description, debit, credit, currency_code)
-     VALUES ($1,$2,1,$3,'CUSTOMER',$4,$5,$6,$7,'USD')`,
-    [input.companyId, entryId, arId, input.customerId, description, arDebit, arCredit],
+     VALUES ($1,$2,1,$3,'CUSTOMER',$4,$5,$6,$7,$8)`,
+    [input.companyId, entryId, arId, input.customerId, description, arDebit, arCredit, currencyCode],
   );
   await client.query(
     `INSERT INTO journal_lines (company_id, entry_id, line_no, gl_account_id, description, debit, credit, currency_code)
-     VALUES ($1,$2,2,$3,$4,$5,$6,'USD')`,
-    [input.companyId, entryId, equityId, description, equityDebit, equityCredit],
+     VALUES ($1,$2,2,$3,$4,$5,$6,$7)`,
+    [input.companyId, entryId, equityId, description, equityDebit, equityCredit, currencyCode],
   );
 
   return { journalEntryId: entryId, entryNo };

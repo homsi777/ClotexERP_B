@@ -23,6 +23,8 @@ export const CurrencyStripsPanel: React.FC<Props> = ({ strips, loading, error, i
   const debitSide = isSupplier ? t('accountStatement.creditToSupplier') : t('accountStatement.totalDebit');
   const creditSide = isSupplier ? t('accountStatement.debitToUs') : t('accountStatement.totalCredit');
 
+  // عملة واحدة بلا تحويل: لا يظهر الملخص المنفصل (يظهر عند وجود أكثر من عملة أو معادلة/تنبيه سعر)
+  if (!loading && !error && strips.length < 2 && !strips.some((s) => s.conversion || s.missingRate)) return null;
   return (
     <div className="p-6 border-b border-slate-200 bg-white" data-testid="currency-strips">
       <h4 className="text-lg font-bold text-slate-900 mb-3">{k('title')}</h4>
