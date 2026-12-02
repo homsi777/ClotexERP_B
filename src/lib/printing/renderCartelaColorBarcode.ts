@@ -280,3 +280,80 @@ export function buildCartelaColorStickersBatchHtml(
   );
   return buildCartelaColorStripRowsHtml(rows, settings);
 }
+
+
+// ───────────────────────────── ستيكر جرد الألوان (نفس قالب الشريط ذي الثلاثة ستيكرات) ─────────────────────────────
+
+/** خلية جرد لون: كود اللون المختصر + إجمالي المتوفر + رمز الوحدة. بلا باركود ولا أي معلومة أخرى. */
+export type CartelaColorInventoryCell = { code: string; quantity: number; unit: 'm' | 'kg' };
+
+const fmtQty = (n: number) => (Math.round(n * 100) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false });
+
+/** حجم خط الكمية (pt): كبير وعريض لكن ضمن عرض الخلية (تصغير تدريجي للأرقام الطويلة) وبحد أقصى بالنسبة لارتفاعها. */
+export function inventoryQtyFontPt(text: string, cellWidthMm: number, cellHeightMm: number): number {
+  const availMm = Math.max(6, cellWidthMm - 1.2);
+  const chars = Math.max(3, text.length + 1.2); // + رمز الوحدة
+  const byWidthMm = availMm / (chars * 0.6);
+  const byHeightMm = (cellHeightMm * 0.52) / 1.05;
+  const mm = Math.min(byWidthMm, byHeightMm);
+  return Math.max(6, Math.round(mm * 2.835 * 10) / 10);
+}
+
+function buildInventoryCellInner(cell: CartelaColorInventoryCell | null, settings: CartelaColorPrintSettings): string {
+  if (!cell || !String(cell.code ?? '').trim()) return `<div class="cell cell-empty"></div>`;
+  const qty = fmtQty(cell.quantity);
+  const qtyPt = inventoryQtyFontPt(qty, settings.cellWidthMm, settings.cellHeightMm);
+  const codePt = Math.max(4.5, Math.round(settings.codeFontPt * 0.85 * 10) / 10);
+  return `<div class="cell cell-inv">
+    <div class="inv-code" dir="ltr" style="font-size:${codePt}pt">${esc(cell.code)}</div>
+    <div class="inv-qty" dir="ltr"><span class="inv-unit" style="font-size:${Math.max(4.5, Math.round(qtyPt * 0.42 * 10) / 10)}pt">${esc(cell.unit)}</span><span class="inv-num" style="font-size:${qtyPt}pt">${esc(qty)}</span></div>
+  </div>`;
+}
+
+const INVENTORY_EXTRA_CSS = `
+    .cell-inv { gap: 0.2mm; padding: 0 0.4mm; }
+    .inv-code { font-weight: 700; line-height: 1; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #000; }
+    .inv-qty { display: flex; align-items: baseline; justify-content: center; gap: 0.5mm; line-height: 1; max-width: 100%; white-space: nowrap; color: #000; }
+    .inv-num { font-weight: 900; letter-spacing: 0; }
+    .inv-unit { font-weight: 700; }
+`;
+
+/** صفوف جرد الألوان بنفس شريط ثلاثة ستيكرات: الخانات الزائدة بالصف الأخير تبقى فارغة، وبنفس إعدادات الطباعة المحفوظة. */
+export function buildCartelaColorInventoryRowsHtml(
+  rows: Array<Array<CartelaColorInventoryCell | null>>,
+  settings: CartelaColorPrintSettings = DEFAULT_CARTELA_COLOR_PRINT_SETTINGS,
+): string {
+  const pageWidthMm = stripPageWidthMm(settings);
+  const pageHeightMm = stripPageHeightMm(settings);
+  const strips = rows
+    .map((row) => {
+      const cells = Array.from({ length: 3 }, (_, index) => row[index] ?? null);
+      return `<main class="strip">${cells.map((c) => buildInventoryCellInner(c, settings)).join('')}</main>`;
+    })
+    .join('\n');
+  return `<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8" />
+  <style>${buildStripCss(settings, pageWidthMm, pageHeightMm)}${INVENTORY_EXTRA_CSS}</style>
+</head>
+<body>
+  ${strips || '<main class="strip"></main>'}
+</body>
+</html>`;
+}
+
+export function buildCartelaColorInventoryPreviewHtml(
+  rows: Array<Array<CartelaColorInventoryCell | null>>,
+  settings: CartelaColorPrintSettings = DEFAULT_CARTELA_COLOR_PRINT_SETTINGS,
+): string {
+  const preview = `
+    <style id="cartela-color-inventory-preview">
+      @media screen {
+        html, body { margin: 0 !important; padding: 8px !important; background: #f1f5f9 !important; }
+        .strip { background: #fff; border: 1px dashed #cbd5e1; margin-bottom: 8px; box-shadow: 0 1px 2px rgba(15,23,42,0.08); }
+        .cell:not(.cell-empty) { outline: 1px dotted #e2e8f0; }
+      }
+    </style>`;
+  return buildCartelaColorInventoryRowsHtml(rows, settings).replace('</head>', `${preview}</head>`);
+}

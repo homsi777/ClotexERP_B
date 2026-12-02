@@ -7,6 +7,7 @@ import { ApiRequestError } from '../../lib/api/client';
 import { lookupCartelaScan, type CartelaColorLookupResult } from '../../lib/api/cartelaColorApi';
 import { InventoryPrintOptionsModal, type InventoryPrintContext } from './InventoryPrintOptionsModal';
 import { ClassificationFilter, EMPTY_CLASS_FILTER, type ClassFilter } from './ClassificationFilter';
+import { ColorInventoryStickersModal } from './ColorInventoryStickersModal';
 
 type Props = {
   open: boolean;
@@ -52,6 +53,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
   const [rolls, setRolls] = useState<FabricRollDto[]>([]);
+  const [colorStickersOpen, setColorStickersOpen] = useState(false);
   const [items, setItems] = useState<ApiFabricItem[]>([]);
   const [cartela, setCartela] = useState<CartelaColorLookupResult | null>(null);
   /** تصفية داخلية بنفس البطاقة (كود أو لون) — لا انتقال لأي شاشة. */
@@ -259,6 +261,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
       aria-modal="true"
     >
     {printCtx && <InventoryPrintOptionsModal ctx={printCtx} onClose={() => setPrintCtx(null)} />}
+    {colorStickersOpen && <ColorInventoryStickersModal rolls={visibleRolls} onClose={() => setColorStickersOpen(false)} />}
       <div className="my-6 w-full max-w-3xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
         <div className="flex items-start justify-between gap-3 border-b border-slate-200 bg-emerald-50 p-4">
           <div className="flex items-start gap-2">
@@ -407,6 +410,16 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
                   >
                     <Printer className="h-3.5 w-3.5" />
                     {t('material.print')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setColorStickersOpen(true)}
+                    disabled={visibleRolls.length === 0}
+                    data-testid="inquiry-color-inventory-stickers"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-700 bg-white px-3 py-1.5 text-xs font-bold text-emerald-800 transition hover:bg-emerald-50 disabled:opacity-50"
+                  >
+                    <Palette className="h-3.5 w-3.5" />
+                    طباعة ستيكر جرد الألوان
                   </button>
                 </div>
               </div>
