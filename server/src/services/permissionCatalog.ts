@@ -72,6 +72,7 @@ export const PERMISSION_MODULES: PermissionModule[] = [
 
   { code: 'customers', name: 'العملاء', group: 'sales', actions: ['view', 'create', 'edit', 'delete', 'print', 'export', 'costView'], prefixes: ['/api/customers', '/api/customer-discounts', '/api/party-logs', '/api/reports/customers', '/api/reports/parties'], openRoots: ['/api/customers'], legacyAny: ['customers.view', 'customers.manage'],
     legacy: { view: W('customers.view'), create: W('customers.manage'), edit: W('customers.manage'), delete: W('customers.manage') } },
+  { code: 'customers.finance', name: 'عرض المعلومات المالية للعملاء (الأرصدة والمدفوعات في السجل وملف العميل والطباعة والتصدير)', group: 'sales', financial: true, actions: ['view'], prefixes: [], needsView: ['customers'] },
   { code: 'customers.balances', name: 'أرصدة العملاء ومتابعة التحصيل', group: 'sales', financial: true, actions: ['view', 'edit', 'print', 'export'], prefixes: ['/api/party-balances/customers'], needsView: ['customers'] },
   { code: 'orders', name: 'أوردرات العملاء', group: 'sales', actions: ['view', 'create', 'edit', 'delete', 'approve', 'print', 'export', 'price'], prefixes: ['/api/customer-orders'],
     needsView: ['customers', 'inventory.items'], legacy: { price: W('orders.price') } },

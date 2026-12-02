@@ -9,7 +9,7 @@ export type PartyKind = 'CUSTOMER' | 'SUPPLIER';
  * المرتجع والحسم والقيود اليدوية…)، لكن مجمَّعة لكل طرف ولكل عملة على حدة دون أي تحويل.
  * اختبار مطابقة يقارن كل رصيد هنا بكشف الحساب نفسه.
  */
-const CUSTOMER_LEDGER = `
+export const CUSTOMER_LEDGER = `
   SELECT si.customer_id AS party_id, si.invoice_date AS row_date, 'INVOICE' AS kind, si.currency_code, si.total_amount AS debit, 0::numeric AS credit
     FROM sales_invoices si WHERE si.company_id=$1 AND si.document_status='CONFIRMED'
   UNION ALL
@@ -33,7 +33,7 @@ const CUSTOMER_LEDGER = `
   SELECT cd.customer_id, cd.discount_date, 'DISCOUNT', cd.currency_code, 0::numeric, cd.amount
     FROM customer_discounts cd WHERE cd.company_id=$1 AND cd.status='CONFIRMED'
   UNION ALL
-  SELECT jl.party_id, je.entry_date, 'JOURNAL', jl.currency_code, jl.debit, jl.credit
+  SELECT jl.party_id, je.entry_date, CASE WHEN je.source_type='OPENING' THEN 'OPENING' ELSE 'JOURNAL' END, jl.currency_code, jl.debit, jl.credit
     FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id AND je.company_id = jl.company_id
    WHERE jl.company_id=$1 AND jl.party_type='CUSTOMER' AND je.status='POSTED' AND je.source_type IN ('MANUAL','OPENING','SYSTEM')`;
 
