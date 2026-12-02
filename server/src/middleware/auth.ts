@@ -226,6 +226,17 @@ export function canSeeFinance(user: JwtPayload | undefined, moduleCode: string):
 }
 
 /**
+ * «عرض المعلومات المالية للعملاء» (الأرصدة/المدفوعات بالسجل وملف العميل والطباعة والتصدير): المدير دائماً؛ بوضع «مخصّص» من مُنح الصلاحية صراحةً؛
+ * وبوضع الدور المحاسب والمدير التشغيلي فقط (أمين المستودع وغيره بلا رؤية). مستقلة عن «رؤية الأمور المالية» العامة للعملاء.
+ */
+export function canSeeCustomerFinance(user: JwtPayload | undefined): boolean {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  if (user.customPerms) return (user.matrix ?? []).includes('p:customers.finance.view');
+  return user.role === 'accountant' || user.role === 'manager';
+}
+
+/**
  * حارس مسارات التعديل: مسموح لمن يملك التعديل المباشر، أو لمن معه إذن معتمد (ترويسة x-edit-request) لهذا العنصر.
  * الإذن يُستهلك تلقائياً بعد نجاح الطلب (hook بالتطبيق). يرجع false بعد إرسال 403 برمز EDIT_APPROVAL_REQUIRED.
  */

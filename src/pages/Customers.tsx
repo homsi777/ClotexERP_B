@@ -5,7 +5,7 @@ let lastCustomersSearchTerm = '';
 import { useTranslation } from 'react-i18next';
 import i18n from '../i18n/config';
 import { arAccountingCreditSide, arAccountingDebitSide } from '../lib/i18n/arTerminology';
-import { Calendar, Check, Download, FileUp, Loader2, Pencil, Plus, Printer, RefreshCw, Search, Send, Trash2, X } from 'lucide-react';
+import { Calendar, Check, Download, FileText, FileUp, Loader2, Pencil, Plus, Printer, RefreshCw, Search, Send, Tags, Trash2, X } from 'lucide-react';
 import {
   type ApiCustomer,
   type CustomerPayload,
@@ -13,6 +13,9 @@ import {
   createCustomer,
   deleteCustomerAccount,
   listCustomers,
+  listCustomerCategories,
+  type CustomerCategoriesResult,
+  type CustomerCurrencyFinance,
   listSalesReps,
   createSalesRep,
   type SalesRepCandidate,
@@ -26,7 +29,7 @@ import { focusNextFormControl } from '../lib/forms/enterNavigation';
 import { useNavigate } from 'react-router-dom';
 import { getCustomerStatement } from '../lib/api/partyStatementsApi';
 import { fetchMe, type AuthUser } from '../lib/api/authApi';
-import { canEditDirectUser, canSeeFinanceUser } from '../lib/priceAccess';
+import { canEditDirectUser, canSeeCustomerFinanceUser, canSeeFinanceUser } from '../lib/priceAccess';
 import { EditRequestBar } from '../components/EditRequestBar';
 import { exportPdfFromHtmlString } from '../lib/pdfExport';
 import { buildTelegramCustomerAccountStatementHtml } from '../lib/printing/telegramDocumentHtml';
@@ -38,10 +41,15 @@ import { CustomerOpeningImportModal } from '../components/customers/CustomerOpen
 import { A4PreviewModal } from '../components/printing/A4PreviewModal';
 import { sendTelegramAccountStatementPdf } from '../lib/telegramStatement';
 import { todayYmd } from '../lib/businessDate';
+import { WhatsAppButton } from '../components/customers/WhatsAppButton';
+import { CustomerCategoriesModal } from '../components/customers/CustomerCategoriesModal';
+import { CustomerBulkClassifyModal } from '../components/customers/CustomerBulkClassifyModal';
+import { CustomerRegisterPrintModal } from '../components/customers/CustomerRegisterPrintModal';
+import { CustomerFileModal } from '../components/customers/CustomerFileModal';
 
 const emptyForm = (): CustomerPayload => ({
   name: '', code: '', phone: '', email: '', address: '', notes: '',
-  telegramChatId: '', telegramEnabled: false, telegramLabel: '',
+  telegramChatId: '', telegramEnabled: false, telegramLabel: '', categoryIds: [],
 });
 
 export const Customers = () => {
@@ -56,6 +64,17 @@ export const Customers = () => {
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [salesReps, setSalesReps] = useState<SalesRepCandidate[]>([]);
   const [repFilter, setRepFilter] = useState('');
+  const [catFilter, setCatFilter] = useState<string[]>([]);
+  const [debtorOnly, setDebtorOnly] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [catsData, setCatsData] = useState<CustomerCategoriesResult | null>(null);
+  const [catsModalOpen, setCatsModalOpen] = useState(false);
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [printOpen, setPrintOpen] = useState(false);
+  const [fileTarget, setFileTarget] = useState<ApiCustomer | null>(null);
+  const [financeTotals, setFinanceTotals] = useState<Array<CustomerCurrencyFinance & { customers: number }> | undefined>(undefined);
+  const loadCats = useCallback(() => { void listCustomerCategories().then(setCatsData).catch(() => setCatsData(null)); }, []);
+  useEffect(() => { loadCats(); }, [loadCats]);
   useEffect(() => { void listSalesReps().then(setSalesReps).catch(() => setSalesReps([])); }, []);
   const [page, setPage] = useState(1);
   const pageSize = 20;
@@ -72,14 +91,13 @@ export const Customers = () => {
   const [me, setMe] = useState<AuthUser | null>(null);
   useEffect(() => { void fetchMe().then(setMe).catch(() => setMe(null)); }, []);
   const showFinance = canSeeFinanceUser(me, 'customers');
+  // «عرض المعلومات المالية للعملاء»: صلاحية مستقلة (الخادم لا يرسل المالية لغير المخوَّل أصلاً)
+  const canFin = canSeeCustomerFinanceUser(me);
   const editDirect = canEditDirectUser(me, 'customers');
   const [editAllowed, setEditAllowed] = useState(false);
   const [form, setForm] = useState<CustomerPayload>(emptyForm());
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [summaryByCustomerId, setSummaryByCustomerId] = useState<
-    Record<string, { debit: number; credit: number; total: number; remaining: number; currency: string }>
-  >({});
   const [telegramSelectedIds, setTelegramSelectedIds] = useState<Set<string>>(new Set());
   const [telegramCustomers, setTelegramCustomers] = useState<ApiCustomer[]>([]);
   const [telegramSearch, setTelegramSearch] = useState('');
@@ -105,47 +123,20 @@ export const Customers = () => {
         search: search || undefined,
         status: statusFilter === 'all' ? undefined : statusFilter,
         salesRepId: repFilter || undefined,
+        categoryIds: catFilter.length ? catFilter : undefined,
+        debtor: debtorOnly && canFin,
+        finance: canFin,
         page, pageSize,
       });
       setCustomers(res.data);
       setTotal(res.total);
+      setFinanceTotals(res.financeTotals);
     } catch (e) {
       setError(e instanceof Error ? e.message : t('errors.loadFailed'));
     } finally { setLoading(false); }
-  }, [search, statusFilter, repFilter, page]);
+  }, [search, statusFilter, repFilter, catFilter, debtorOnly, canFin, page]);
 
   useEffect(() => { load(); }, [load]);
-
-  useEffect(() => {
-    const ids = showFinance ? customers.map((c) => c.id) : [];
-    if (!ids.length) {
-      setSummaryByCustomerId({});
-      return;
-    }
-    let cancelled = false;
-    void (async () => {
-      const pairs = await Promise.all(
-        ids.map(async (id) => {
-          try {
-            const res = await getCustomerStatement(id, {});
-            const debit = Number(res.data.totals.debit || 0);
-            const credit = Number(res.data.totals.credit || 0);
-            const totalAmount = debit;
-            const remaining = debit - credit;
-            const currency = String(res.data.rows[0]?.currency || 'USD');
-            return [id, { debit, credit, total: totalAmount, remaining, currency }] as const;
-          } catch {
-            return [id, { debit: 0, credit: 0, total: 0, remaining: 0, currency: 'USD' }] as const;
-          }
-        }),
-      );
-      if (cancelled) return;
-      setSummaryByCustomerId(Object.fromEntries(pairs));
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [customers]);
 
   const openAdd = () => { setEditTarget(null); setForm(emptyForm()); setSaveError(null); setIsModalOpen(true); };
   const openEdit = (c: ApiCustomer) => {
@@ -162,6 +153,7 @@ export const Customers = () => {
       telegramEnabled: c.telegram_enabled,
       telegramLabel: c.telegram_label || '',
       salesRepId: c.sales_rep_id ?? null,
+      categoryIds: (c.categories ?? []).map((x) => x.id),
     });
     setSaveError(null);
     setIsModalOpen(true);
@@ -174,7 +166,7 @@ export const Customers = () => {
     try {
       if (editTarget) { await updateCustomer(editTarget.id, form); }
       else { await createCustomer(form); }
-      closeModal(); load();
+      closeModal(); load(); loadCats();
     } catch (e) {
       setSaveError(e instanceof Error ? e.message : t('errors.saveFailed'));
     } finally { setSaving(false); }
@@ -243,20 +235,23 @@ export const Customers = () => {
 
   const renderCustomersReminderHtml = () => {
     const rows = customers
-      .map((customer) => {
-        const s = summaryByCustomerId[customer.id] ?? { debit: 0, credit: 0, total: 0, remaining: 0, currency: 'USD' };
-        return `
+      .flatMap((customer) => {
+        const lines = canFin && customer.finance?.length ? customer.finance : [{ currency: '—', previousBalance: 0, ordersValue: 0, payments: 0, remaining: 0 }];
+        return lines.map((x) => {
+          const debit = x.previousBalance + x.ordersValue;
+          return `
           <tr>
             <td>${escapeHtml(customer.code)}</td>
             <td class="customer-name">${escapeHtml(customer.name)}</td>
-            <td>${formatMoney(s.total)}</td>
-            <td>${formatMoney(s.credit)}</td>
-            <td>${formatMoney(s.debit)}</td>
-            <td>${formatMoney(s.remaining)}</td>
-            <td>${escapeHtml(s.currency)}</td>
+            <td>${formatMoney(debit)}</td>
+            <td>${formatMoney(x.payments)}</td>
+            <td>${formatMoney(debit)}</td>
+            <td>${formatMoney(x.remaining)}</td>
+            <td>${escapeHtml(x.currency)}</td>
             <td>${escapeHtml(sanitizePartyNotesForExport(customer.notes))}</td>
           </tr>
         `;
+        });
       })
       .join('');
 
@@ -459,6 +454,84 @@ export const Customers = () => {
       .some((value) => String(value).toLowerCase().includes(q));
   });
 
+  const toggleCatFilter = (id: string) => {
+    setCatFilter((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+    setPage(1);
+  };
+  const toggleSelected = (id: string) =>
+    setSelectedIds((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+
+  const categoryBadges = (c: ApiCustomer) =>
+    (c.categories ?? []).length ? (
+      <div className="flex flex-wrap gap-1">
+        {(c.categories ?? []).map((x) => (
+          <span key={x.id} className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-bold text-indigo-700">{x.name}</span>
+        ))}
+      </div>
+    ) : <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-500">غير مصنف</span>;
+
+  /** قيمة مالية لكل عملة على حدة (سطر لكل عملة، بلا جمع بين العملات). */
+  const financeCol = (c: ApiCustomer, field: keyof Omit<CustomerCurrencyFinance, 'currency'>) =>
+    c.finance?.length ? (
+      <div dir="ltr" className="space-y-0.5 text-right">
+        {c.finance.map((x) => (
+          <div key={x.currency} className="whitespace-nowrap"><span className="mr-1 text-[10px] font-bold text-slate-400">{x.currency}</span>{formatMoney(x[field])}</div>
+        ))}
+      </div>
+    ) : <span className="text-slate-300">—</span>;
+
+  const rowActions = (c: ApiCustomer) => (
+    <div className="flex flex-wrap items-center gap-1">
+      <button onClick={() => setFileTarget(c)} data-testid="customer-file-open" title="ملف العميل"
+        className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2 py-1 text-xs font-bold text-slate-700 transition hover:bg-slate-200">
+        <FileText className="h-3.5 w-3.5" /> الملف
+      </button>
+      {showFinance && <button
+        onClick={() => navigate(`/customers/statement?customerId=${encodeURIComponent(c.id)}`)}
+        title={t('table.statementActionTitle')}
+        className="px-2 py-1 text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition"
+      >
+        {t('table.statementAction')}
+      </button>}
+      <button onClick={() => openEdit(c)} title={t('table.editActionTitle')} className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition">
+        <Pencil className="w-4 h-4" />
+      </button>
+      {editDirect && <button
+        onClick={() => void handleToggle(c.id)}
+        title={c.is_active ? t('table.disableAccountTitle') : t('table.enableAccountTitle')}
+        className={`px-2 py-1 text-xs font-bold rounded-lg transition ${
+          c.is_active ? 'text-amber-700 bg-amber-50 hover:bg-amber-100' : 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100'
+        }`}
+      >
+        {c.is_active ? t('table.disable') : t('table.enable')}
+      </button>}
+      {editDirect && <button
+        type="button"
+        onClick={() => void openDeleteModal(c)}
+        title={t('table.deleteActionTitle')}
+        className="px-2 py-1 text-xs font-bold rounded-lg transition text-rose-700 bg-rose-50 hover:bg-rose-100 inline-flex items-center gap-1"
+      >
+        <Trash2 className="w-3.5 h-3.5" />
+        {t('table.delete')}
+      </button>}
+    </div>
+  );
+
+  const printFilters = {
+    search: search || undefined,
+    status: statusFilter === 'all' ? undefined : statusFilter,
+    salesRepId: repFilter || undefined,
+    categoryIds: catFilter.length ? catFilter : undefined,
+    debtor: debtorOnly && canFin ? true : undefined,
+  };
+  const printFilterLabels: string[] = [
+    ...(search ? [`بحث: ${search}`] : []),
+    ...(statusFilter !== 'all' ? [statusFilter === 'active' ? 'نشط' : 'موقوف'] : []),
+    ...(repFilter ? [`المندوب: ${repFilter === 'none' ? 'بلا مندوب' : salesReps.find((r) => r.id === repFilter)?.full_name ?? ''}`] : []),
+    ...(catFilter.length ? [`التصنيف: ${catFilter.map((id) => (id === 'none' ? 'غير مصنف' : catsData?.categories.find((x) => x.id === id)?.name ?? '')).join('، ')}`] : []),
+    ...(debtorOnly && canFin ? ['عليهم رصيد'] : []),
+  ];
+
   return (
     <div className="max-w-7xl mx-auto space-y-6">
       <A4PreviewModal
@@ -477,7 +550,7 @@ export const Customers = () => {
           <p className="text-slate-500 mt-1">{t('page.subtitle')}</p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
-          <div className="relative">
+          {canFin && <div className="relative">
             <Calendar className="w-4 h-4 text-slate-400 absolute right-3 top-2.5" />
             <DateInput
               value={reminderDate}
@@ -485,20 +558,28 @@ export const Customers = () => {
               className="pr-9 pl-3 py-2 border border-slate-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
               title={t('toolbar.reminderDateTitle')}
             />
-          </div>
-          <button
+          </div>}
+          {canFin && <button
             onClick={() => void handleExportCustomersPdf()}
             className="bg-white border border-slate-200 text-slate-700 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-slate-50 transition"
           >
             <Download className="w-4 h-4" />
             <span>{t('toolbar.exportPdf')}</span>
-          </button>
-          <button
+          </button>}
+          {canFin && <button
             onClick={handlePrintCustomersA4}
             className="bg-white border border-slate-200 text-slate-700 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-slate-50 transition"
           >
             <Printer className="w-4 h-4" />
             <span>{t('toolbar.printA4')}</span>
+          </button>}
+          <button
+            onClick={() => setPrintOpen(true)}
+            data-testid="register-print-open"
+            className="bg-[#4C3890] text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-[#3d2d75] transition"
+          >
+            <Printer className="w-4 h-4" />
+            <span>طباعة / تصدير السجل</span>
           </button>
           <button
             onClick={toggleTelegramSelectionMode}
@@ -577,6 +658,41 @@ export const Customers = () => {
           {telegramStatus && <p className="mt-3 text-sm font-bold text-sky-900">{telegramStatus}</p>}
         </div>
       )}
+
+      <CustomerCategoriesModal open={catsModalOpen} onClose={() => setCatsModalOpen(false)} onChanged={() => { loadCats(); void load(); }} />
+      <CustomerBulkClassifyModal
+        open={bulkOpen}
+        categories={catsData?.categories ?? []}
+        selectedIds={[...selectedIds]}
+        filteredTotal={total}
+        filters={{ search: search || undefined, status: statusFilter === 'all' ? undefined : statusFilter, salesRepId: repFilter || undefined, categoryIds: catFilter.length ? catFilter : undefined }}
+        onClose={() => setBulkOpen(false)}
+        onDone={(r) => {
+          setBulkOpen(false);
+          showToast({ type: 'success', message: `تم تصنيف ${r.changed} عميل (من ${r.matched})` });
+          loadCats(); void load();
+        }}
+      />
+      <CustomerRegisterPrintModal
+        open={printOpen}
+        onClose={() => setPrintOpen(false)}
+        userId={me?.id ?? null}
+        canSeeFinance={canFin}
+        allTotal={catsData?.total ?? total}
+        filteredTotal={total}
+        selectedIds={[...selectedIds]}
+        filters={printFilters}
+        filterLabels={printFilterLabels}
+      />
+      <CustomerFileModal
+        customer={fileTarget}
+        categories={catsData?.categories ?? []}
+        canSeeFinance={canFin}
+        canEdit={editDirect}
+        branchName={me?.companyName ?? ''}
+        onClose={() => setFileTarget(null)}
+        onSaved={() => { setFileTarget(null); loadCats(); void load(); }}
+      />
 
       <CustomerOpeningImportModal open={isOpeningImportOpen} onClose={() => setIsOpeningImportOpen(false)} onImported={() => { void load(); }} />
 
@@ -700,132 +816,205 @@ export const Customers = () => {
         </div>
       )}
 
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="p-4 border-b border-slate-200 flex flex-wrap items-center gap-3">
-          <div className="relative flex-1 min-w-[200px] max-w-md">
-            <Search className="w-4 h-4 text-slate-400 absolute right-3 top-2.5" />
-            <input type="text" placeholder={t('table.searchPlaceholder')} value={search}
-              onChange={e => { setSearch(e.target.value); lastCustomersSearchTerm = e.target.value; setPage(1); }}
-              className="w-full pr-9 pl-4 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-          </div>
-          <select value={statusFilter} onChange={e => { setStatusFilter(e.target.value as typeof statusFilter); setPage(1); }}
-            className="px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
-            <option value="all">{t('table.statusAll')}</option>
-            <option value="active">{t('table.statusActive')}</option>
-            <option value="inactive">{t('table.statusInactive')}</option>
-          </select>
-          <select value={repFilter} onChange={e => { setRepFilter(e.target.value); setPage(1); }} aria-label="مندوب المبيعات"
-            className="px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
-            <option value="">كل المندوبين</option>
-            <option value="none">بلا مندوب</option>
-            {salesReps.map((r) => <option key={r.id} value={r.id}>{r.full_name}</option>)}
-          </select>
+      <div className="space-y-3" data-testid="customers-register">
+        {/* تصنيفات العملاء: مولَّدة تلقائياً من التعريف مع أعداد العملاء (تُجمَع معاً بـ«أي منها» دون تكرار عميل) */}
+        <div className="flex flex-wrap items-center gap-2" data-testid="category-chips">
+          <button
+            type="button"
+            onClick={() => { setCatFilter([]); setPage(1); }}
+            data-testid="chip-all"
+            className={`rounded-full border px-3.5 py-1.5 text-xs font-black transition ${catFilter.length === 0 ? 'border-[#4C3890] bg-[#4C3890] text-white' : 'border-slate-300 bg-white text-slate-700 hover:border-[#4C3890]'}`}
+          >
+            الكل <span className="mr-1 opacity-80">{catsData?.total ?? '…'}</span>
+          </button>
+          {(catsData?.categories ?? []).filter((c) => c.isActive || catFilter.includes(c.id)).map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              onClick={() => toggleCatFilter(c.id)}
+              data-testid={`chip-${c.id}`}
+              className={`rounded-full border px-3.5 py-1.5 text-xs font-black transition ${catFilter.includes(c.id) ? 'border-[#4C3890] bg-[#4C3890] text-white' : 'border-slate-300 bg-white text-slate-700 hover:border-[#4C3890]'}`}
+            >
+              {c.name} <span className="mr-1 opacity-80">{c.count}</span>
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => toggleCatFilter('none')}
+            data-testid="chip-none"
+            className={`rounded-full border px-3.5 py-1.5 text-xs font-black transition ${catFilter.includes('none') ? 'border-slate-700 bg-slate-700 text-white' : 'border-dashed border-slate-400 bg-white text-slate-600 hover:border-slate-700'}`}
+          >
+            غير مصنف <span className="mr-1 opacity-80">{catsData?.unclassified ?? '…'}</span>
+          </button>
+          {editDirect && (
+            <button type="button" onClick={() => setCatsModalOpen(true)} data-testid="manage-categories"
+              className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-100">
+              <Tags className="h-3.5 w-3.5" /> إدارة التصنيفات
+            </button>
+          )}
         </div>
 
-        {error && <div className="m-4 p-3 bg-rose-50 border border-rose-200 rounded-lg text-rose-700 text-sm">{error}</div>}
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-right text-sm">
-            <thead className="bg-slate-50 text-slate-600 font-medium border-b border-slate-200">
-              <tr>
-                {telegramSelectionMode && <th className="px-4 py-3">{t('table.colSelect')}</th>}
-                <th className="px-4 py-3">{t('table.colCode')}</th>
-                <th className="px-4 py-3">{t('table.colName')}</th>
-                {showFinance && <th className="px-4 py-3">{t('table.colTotal')}</th>}
-                {showFinance && <th className="px-4 py-3">{t('table.colCredit')}</th>}
-                {showFinance && <th className="px-4 py-3">{t('table.colDebit')}</th>}
-                {showFinance && <th className="px-4 py-3">{t('table.colRemaining')}</th>}
-                {showFinance && <th className="px-4 py-3">{t('table.colCurrency')}</th>}
-                <th className="px-4 py-3">{t('table.colNotes')}</th>
-                <th className="px-4 py-3">{t('table.colActions')}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {loading ? (
-                <tr><td colSpan={telegramSelectionMode ? 10 : 9} className="px-4 py-8 text-center"><Loader2 className="w-5 h-5 animate-spin mx-auto text-slate-400" /></td></tr>
-              ) : customers.length === 0 ? (
-                <tr><td colSpan={9} className="px-4 py-8 text-center text-slate-400">{t('table.noCustomers')}</td></tr>
-              ) : customers.map(c => (
-                <tr key={c.id} className="hover:bg-slate-50/50">
-                  {(() => {
-                    const s = summaryByCustomerId[c.id] ?? { debit: 0, credit: 0, total: 0, remaining: 0, currency: 'USD' };
-                    return (
-                      <>
-                        {telegramSelectionMode && (
-                          <td className="px-4 py-3">
-                            <input
-                              type="checkbox"
-                              disabled={!hasTelegramLink(c)}
-                              checked={telegramSelectedIds.has(c.id)}
-                              onChange={() => toggleTelegramCustomer(c.id)}
-                              title={hasTelegramLink(c) ? t('table.selectForExportTitle') : t('table.notLinkedTitle')}
-                              className="h-4 w-4 accent-emerald-600 disabled:opacity-30"
-                            />
-                          </td>
-                        )}
-                        <td className="px-4 py-3 font-mono text-xs text-slate-500">{c.code}</td>
-                        <td className="px-4 py-3 font-semibold text-slate-900">{c.name}</td>
-                        {showFinance && <td className="px-4 py-3 text-slate-800 font-semibold">{formatMoney(s.total)}</td>}
-                        {showFinance && <td className="px-4 py-3 text-emerald-700 font-semibold">{formatMoney(s.credit)}</td>}
-                        {showFinance && <td className="px-4 py-3 text-blue-700 font-semibold">{formatMoney(s.debit)}</td>}
-                        {showFinance && <td className="px-4 py-3 text-rose-700 font-semibold">{formatMoney(s.remaining)}</td>}
-                        {showFinance && <td className="px-4 py-3 text-slate-600 font-mono">{s.currency}</td>}
-                        <td className="px-4 py-3 text-slate-600 max-w-[220px] truncate" title={c.notes || ''}>{c.notes || '—'}</td>
-                        <td className="px-4 py-3">
-                          <div className="flex items-center gap-1">
-                            {showFinance && <button
-                              onClick={() => navigate(`/customers/statement?customerId=${encodeURIComponent(c.id)}`)}
-                              title={t('table.statementActionTitle')}
-                              className="px-2 py-1 text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition"
-                            >
-                              {t('table.statementAction')}
-                            </button>}
-                            <button onClick={() => openEdit(c)} title={t('table.editActionTitle')} className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition">
-                              <Pencil className="w-4 h-4" />
-                            </button>
-                            {editDirect && <button
-                              onClick={() => void handleToggle(c.id)}
-                              title={c.is_active ? t('table.disableAccountTitle') : t('table.enableAccountTitle')}
-                              className={`px-2 py-1 text-xs font-bold rounded-lg transition ${
-                                c.is_active
-                                  ? 'text-amber-700 bg-amber-50 hover:bg-amber-100'
-                                  : 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100'
-                              }`}
-                            >
-                              {c.is_active ? t('table.disable') : t('table.enable')}
-                            </button>}
-                            {editDirect && <button
-                              type="button"
-                              onClick={() => void openDeleteModal(c)}
-                              title={t('table.deleteActionTitle')}
-                              className="px-2 py-1 text-xs font-bold rounded-lg transition text-rose-700 bg-rose-50 hover:bg-rose-100 inline-flex items-center gap-1"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                              {t('table.delete')}
-                            </button>}
-                          </div>
-                        </td>
-                      </>
-                    );
-                  })()}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        {totalPages > 1 && (
-          <div className="p-4 border-t border-slate-100 flex items-center justify-between text-sm text-slate-600">
-            <span>{t('pagination.totalCustomers', { count: total })}</span>
-            <div className="flex gap-1">
-              <button onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1}
-                className="px-3 py-1.5 rounded-lg border border-slate-200 disabled:opacity-40 hover:bg-slate-50">{t('pagination.prev')}</button>
-              <span className="px-3 py-1.5">{page} / {totalPages}</span>
-              <button onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page === totalPages}
-                className="px-3 py-1.5 rounded-lg border border-slate-200 disabled:opacity-40 hover:bg-slate-50">{t('pagination.next')}</button>
+        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 bg-slate-50/60 p-3 sm:p-4">
+            <div className="relative min-w-[200px] max-w-md flex-1">
+              <Search className="absolute right-3 top-2.5 h-4 w-4 text-slate-400" />
+              <input type="text" placeholder={t('table.searchPlaceholder')} value={search} data-testid="customers-search"
+                onChange={e => { setSearch(e.target.value); lastCustomersSearchTerm = e.target.value; setPage(1); }}
+                className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-4 pr-9 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
             </div>
+            <select value={statusFilter} onChange={e => { setStatusFilter(e.target.value as typeof statusFilter); setPage(1); }}
+              className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+              <option value="all">{t('table.statusAll')}</option>
+              <option value="active">{t('table.statusActive')}</option>
+              <option value="inactive">{t('table.statusInactive')}</option>
+            </select>
+            <select value={repFilter} onChange={e => { setRepFilter(e.target.value); setPage(1); }} aria-label="مندوب المبيعات"
+              className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+              <option value="">كل المندوبين</option>
+              <option value="none">بلا مندوب</option>
+              {salesReps.map((r) => <option key={r.id} value={r.id}>{r.full_name}</option>)}
+            </select>
+            {canFin && (
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50/60 px-3 py-2 text-xs font-bold text-rose-700" data-testid="debtor-filter">
+                <input type="checkbox" checked={debtorOnly} onChange={(e) => { setDebtorOnly(e.target.checked); setPage(1); }} className="accent-rose-600" />
+                عليهم رصيد (مدينون)
+              </label>
+            )}
+            <span className="mr-auto text-xs font-bold text-slate-500" data-testid="customers-total">{total} عميل</span>
           </div>
-        )}
+
+          {canFin && financeTotals && financeTotals.length > 0 && (
+            <div className="flex flex-wrap gap-2 border-b border-slate-100 bg-amber-50/40 px-4 py-2 text-[11px]" data-testid="finance-totals">
+              <span className="font-black text-amber-800">إجماليات النتيجة:</span>
+              {financeTotals.map((x) => (
+                <span key={x.currency} className="rounded-md bg-white px-2 py-0.5 font-bold text-slate-700 shadow-sm" dir="ltr">
+                  {x.currency} — الطلبات {formatMoney(x.ordersValue)} • المدفوعات {formatMoney(x.payments)} • المتبقي <b className="text-rose-700">{formatMoney(x.remaining)}</b>
+                </span>
+              ))}
+            </div>
+          )}
+
+          {selectedIds.size > 0 && (
+            <div className="flex flex-wrap items-center gap-2 border-b border-indigo-100 bg-indigo-50 px-4 py-2 text-xs" data-testid="selection-bar">
+              <span className="font-black text-indigo-900">{selectedIds.size} عميل محدّد</span>
+              {editDirect && <button onClick={() => setBulkOpen(true)} data-testid="bulk-classify" className="rounded-lg bg-indigo-600 px-3 py-1.5 font-bold text-white hover:bg-indigo-700">تصنيف المحدّدين</button>}
+              <button onClick={() => setPrintOpen(true)} className="rounded-lg border border-indigo-300 bg-white px-3 py-1.5 font-bold text-indigo-700 hover:bg-indigo-50">طباعة المحدّدين</button>
+              <button onClick={() => setSelectedIds(new Set())} className="rounded-lg px-3 py-1.5 font-bold text-slate-600 hover:bg-white">مسح التحديد</button>
+            </div>
+          )}
+
+          {error && <div className="m-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">{error}</div>}
+
+          {/* سطح المكتب: جدول */}
+          <div className="hidden overflow-x-auto md:block">
+            <table className="w-full text-right text-sm" data-testid="customers-table">
+              <thead className="bg-[#4C3890] text-xs font-bold text-white">
+                <tr>
+                  <th className="w-9 px-3 py-3">
+                    <input type="checkbox" aria-label="تحديد الصفحة" checked={customers.length > 0 && customers.every((c) => selectedIds.has(c.id))}
+                      onChange={(e) => setSelectedIds((p) => { const n = new Set(p); customers.forEach((c) => (e.target.checked ? n.add(c.id) : n.delete(c.id))); return n; })} className="accent-amber-400" />
+                  </th>
+                  {telegramSelectionMode && <th className="px-3 py-3">{t('table.colSelect')}</th>}
+                  <th className="px-3 py-3">{t('table.colCode')}</th>
+                  <th className="px-3 py-3">{t('table.colName')}</th>
+                  <th className="px-3 py-3">الهاتف</th>
+                  <th className="px-3 py-3">العنوان</th>
+                  <th className="px-3 py-3">التصنيف</th>
+                  <th className="px-3 py-3">المندوب</th>
+                  {canFin && <th className="px-3 py-3">الرصيد السابق</th>}
+                  {canFin && <th className="px-3 py-3">قيمة الطلبات</th>}
+                  {canFin && <th className="px-3 py-3">المدفوعات</th>}
+                  {canFin && <th className="px-3 py-3">المتبقي</th>}
+                  <th className="px-3 py-3">{t('table.colActions')}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {loading ? (
+                  <tr><td colSpan={13} className="px-4 py-8 text-center"><Loader2 className="mx-auto h-5 w-5 animate-spin text-slate-400" /></td></tr>
+                ) : customers.length === 0 ? (
+                  <tr><td colSpan={13} className="px-4 py-8 text-center text-slate-400">{t('table.noCustomers')}</td></tr>
+                ) : customers.map((c) => (
+                  <tr key={c.id} data-testid="customer-row" className={`hover:bg-indigo-50/30 ${selectedIds.has(c.id) ? 'bg-indigo-50/50' : ''} ${c.is_active ? '' : 'opacity-60'}`}>
+                    <td className="px-3 py-3"><input type="checkbox" checked={selectedIds.has(c.id)} onChange={() => toggleSelected(c.id)} aria-label={`تحديد ${c.name}`} className="accent-indigo-600" /></td>
+                    {telegramSelectionMode && (
+                      <td className="px-3 py-3">
+                        <input type="checkbox" disabled={!hasTelegramLink(c)} checked={telegramSelectedIds.has(c.id)} onChange={() => toggleTelegramCustomer(c.id)}
+                          title={hasTelegramLink(c) ? t('table.selectForExportTitle') : t('table.notLinkedTitle')} className="h-4 w-4 accent-emerald-600 disabled:opacity-30" />
+                      </td>
+                    )}
+                    <td className="px-3 py-3 font-mono text-xs text-slate-500">{c.code}</td>
+                    <td className="px-3 py-3">
+                      <button type="button" onClick={() => setFileTarget(c)} className="text-right font-bold text-slate-900 hover:text-indigo-700 hover:underline">{c.name}</button>
+                      {c.notes && <div className="max-w-[200px] truncate text-[11px] text-slate-400" title={c.notes}>{c.notes}</div>}
+                    </td>
+                    <td className="px-3 py-3">
+                      <div className="flex items-center gap-1.5"><span dir="ltr" className="text-xs text-slate-700">{c.phone || '—'}</span><WhatsAppButton phone={c.phone} compact /></div>
+                    </td>
+                    <td className="max-w-[180px] px-3 py-3 text-xs text-slate-600"><span className="line-clamp-2" title={c.address}>{c.address || '—'}</span></td>
+                    <td className="px-3 py-3">{categoryBadges(c)}</td>
+                    <td className="px-3 py-3 text-xs text-slate-600">{c.sales_rep_name || '—'}</td>
+                    {canFin && <td className="px-3 py-3 text-xs font-semibold text-slate-700">{financeCol(c, 'previousBalance')}</td>}
+                    {canFin && <td className="px-3 py-3 text-xs font-semibold text-slate-700">{financeCol(c, 'ordersValue')}</td>}
+                    {canFin && <td className="px-3 py-3 text-xs font-semibold text-emerald-700">{financeCol(c, 'payments')}</td>}
+                    {canFin && <td className="px-3 py-3 text-xs font-black text-rose-700">{financeCol(c, 'remaining')}</td>}
+                    <td className="px-3 py-3">{rowActions(c)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* الجوال: بطاقات */}
+          <div className="divide-y divide-slate-100 md:hidden" data-testid="customers-cards">
+            {loading ? (
+              <div className="py-8 text-center"><Loader2 className="mx-auto h-5 w-5 animate-spin text-slate-400" /></div>
+            ) : customers.length === 0 ? (
+              <div className="py-8 text-center text-slate-400">{t('table.noCustomers')}</div>
+            ) : customers.map((c) => (
+              <div key={c.id} data-testid="customer-card" className={`space-y-2 p-4 ${c.is_active ? '' : 'opacity-60'}`}>
+                <div className="flex items-start gap-2">
+                  <input type="checkbox" checked={selectedIds.has(c.id)} onChange={() => toggleSelected(c.id)} aria-label={`تحديد ${c.name}`} className="mt-1 accent-indigo-600" />
+                  {telegramSelectionMode && (
+                    <input type="checkbox" disabled={!hasTelegramLink(c)} checked={telegramSelectedIds.has(c.id)} onChange={() => toggleTelegramCustomer(c.id)} className="mt-1 h-4 w-4 accent-emerald-600 disabled:opacity-30" />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <button type="button" onClick={() => setFileTarget(c)} className="block text-right text-base font-black text-slate-900">{c.name}</button>
+                    <div className="font-mono text-[11px] text-slate-500">{c.code}</div>
+                  </div>
+                  <WhatsAppButton phone={c.phone} compact />
+                </div>
+                <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-slate-600">
+                  <div><span className="text-slate-400">الهاتف: </span><span dir="ltr">{c.phone || '—'}</span></div>
+                  <div><span className="text-slate-400">المندوب: </span>{c.sales_rep_name || '—'}</div>
+                  <div className="col-span-2"><span className="text-slate-400">العنوان: </span>{c.address || '—'}</div>
+                </div>
+                <div>{categoryBadges(c)}</div>
+                {canFin && (
+                  <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-50 p-2 text-[11px]">
+                    <div><div className="text-slate-400">الرصيد السابق</div><div className="font-bold">{financeCol(c, 'previousBalance')}</div></div>
+                    <div><div className="text-slate-400">قيمة الطلبات</div><div className="font-bold">{financeCol(c, 'ordersValue')}</div></div>
+                    <div><div className="text-slate-400">المدفوعات</div><div className="font-bold text-emerald-700">{financeCol(c, 'payments')}</div></div>
+                    <div><div className="text-slate-400">المتبقي</div><div className="font-black text-rose-700">{financeCol(c, 'remaining')}</div></div>
+                  </div>
+                )}
+                {rowActions(c)}
+              </div>
+            ))}
+          </div>
+
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between border-t border-slate-100 p-4 text-sm text-slate-600">
+              <span>{t('pagination.totalCustomers', { count: total })}</span>
+              <div className="flex gap-1">
+                <button onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1}
+                  className="rounded-lg border border-slate-200 px-3 py-1.5 hover:bg-slate-50 disabled:opacity-40">{t('pagination.prev')}</button>
+                <span className="px-3 py-1.5">{page} / {totalPages}</span>
+                <button onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page === totalPages}
+                  className="rounded-lg border border-slate-200 px-3 py-1.5 hover:bg-slate-50 disabled:opacity-40">{t('pagination.next')}</button>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
 
       {isModalOpen && (
@@ -872,6 +1061,22 @@ export const Customers = () => {
                 <label className="block text-sm font-medium text-slate-700 mb-1">{t('modal.notesLabel')}</label>
                 <textarea rows={2} value={form.notes || ''} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none resize-none" />
+              </div>
+              <div data-testid="form-categories">
+                <label className="block text-sm font-medium text-slate-700 mb-1">التصنيف (واحد أو أكثر — اختياري)</label>
+                <div className="flex flex-wrap gap-2">
+                  {(catsData?.categories ?? []).filter((c) => c.isActive || (form.categoryIds ?? []).includes(c.id)).map((c) => {
+                    const on = (form.categoryIds ?? []).includes(c.id);
+                    return (
+                      <label key={c.id} className={`cursor-pointer rounded-full border px-3 py-1 text-xs font-bold ${on ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-300 bg-white text-slate-700'}`}>
+                        <input type="checkbox" className="hidden" checked={on}
+                          onChange={() => setForm((f) => ({ ...f, categoryIds: on ? (f.categoryIds ?? []).filter((x) => x !== c.id) : [...(f.categoryIds ?? []), c.id] }))} />
+                        {c.name}
+                      </label>
+                    );
+                  })}
+                  {(form.categoryIds ?? []).length === 0 && <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold text-slate-500">غير مصنف</span>}
+                </div>
               </div>
               <div className="border border-sky-100 bg-sky-50/40 rounded-xl p-3 space-y-3">
                 <label className="flex items-center justify-between gap-3 text-sm font-bold text-slate-700">

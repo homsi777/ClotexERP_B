@@ -2,7 +2,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
-import { authenticateRequest, canSeeFinance, requireEditOrGrant } from '../middleware/auth.js';
+import { authenticateRequest, canSeeCustomerFinance, canSeeFinance, requireEditOrGrant, userCan } from '../middleware/auth.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import { sendError } from '../middleware/errorHandler.js';
@@ -15,6 +15,10 @@ import { applyVoucherConfirmation, insertDraftVoucher } from '../services/vouche
 import { ensureCompanyInvoiceGlAccounts, getGlAccountIdByKey, GL_KEYS } from '../services/glCoaService.js';
 import { normalizeStatementImportSaleLines } from '../services/statementImportSaleLines.js';
 import { customerBodySchema, formatZodValidationMessage } from '../utils/partyBodySchema.js';
+import {
+  createCategory, financeTotals, listCategoriesWithCounts, queryRegister, setCustomerCategories, updateCategory,
+  type RegisterFilters, type RegisterRow,
+} from '../services/customerRegisterService.js';
 
 const customerBody = customerBodySchema;
 
@@ -294,48 +298,143 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
     }
   });
 
+  const asList = (v: unknown): string[] =>
+    (Array.isArray(v) ? v : String(v ?? '').split(',')).map((x) => String(x).trim()).filter(Boolean);
+  const filtersFromQuery = (q: Record<string, string>): RegisterFilters => ({
+    search: q.search?.trim() || undefined,
+    status: q.status,
+    salesRepId: q.salesRepId,
+    categoryIds: asList(q.categoryIds),
+    debtorOnly: q.debtor === '1',
+    ids: q.ids ? asList(q.ids) : undefined,
+  });
+  /** شكل الصف القديم (snake_case) + التصنيفات + المالية (فقط لمن يملك «عرض المعلومات المالية للعملاء»). */
+  const legacyRow = (r: RegisterRow) => ({
+    id: r.id, code: r.code, name: r.name, phone: r.phone, email: r.email, address: r.address, notes: r.notes,
+    telegram_chat_id: r.telegramChatId, telegram_enabled: r.telegramEnabled, telegram_label: r.telegramLabel,
+    is_active: r.isActive, created_at: r.createdAt, updated_at: r.updatedAt,
+    sales_rep_id: r.salesRepId, sales_rep_name: r.salesRepName,
+    categories: r.categories,
+    ...(r.finance ? { finance: r.finance } : {}),
+  });
+
   app.get('/', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
     const q = req.query as Record<string, string>;
-    const search = q.search?.trim() || '';
-    const status = q.status;
     const page = Math.max(1, parseInt(q.page) || 1);
     const pageSize = Math.min(100, Math.max(1, parseInt(q.pageSize) || 20));
-    const offset = (page - 1) * pageSize;
-
-    const conditions: string[] = ['company_id = $1'];
-    const params: unknown[] = [companyId];
-    let p = 2;
-
-    if (search) {
-      conditions.push(`(name ILIKE $${p} OR code ILIKE $${p} OR phone ILIKE $${p})`);
-      params.push(`%${search}%`);
-      p++;
-    }
-    if (status === 'active') conditions.push('is_active = true');
-    else if (status === 'inactive') conditions.push('is_active = false');
-    if (q.salesRepId === 'none') conditions.push('sales_rep_id IS NULL');
-    else if (/^[0-9a-f-]{36}$/i.test(q.salesRepId ?? '')) {
-      conditions.push(`sales_rep_id = $${p}::uuid`);
-      params.push(q.salesRepId);
-      p++;
-    }
-
-    const where = conditions.join(' AND ');
+    const canFin = canSeeCustomerFinance(req.user);
+    const f = filtersFromQuery(q);
+    // فلتر «عليهم رصيد» يكشف معلومة مالية ضمناً: ممنوع بلا الصلاحية (وليس مجرد إخفاء بالواجهة).
+    if (f.debtorOnly && !canFin) return sendError(reply, 403, 'المعلومات المالية للعملاء ليست ضمن صلاحياتك', 'FORBIDDEN');
+    const withFinance = q.finance === '1' && canFin;
     const pool = getPool();
-    const [rows, countRow] = await Promise.all([
-      pool.query(
-        `SELECT c.id,c.code,c.name,c.phone,c.email,c.address,c.notes,c.telegram_chat_id,c.telegram_enabled,c.telegram_label,c.is_active,c.created_at,c.updated_at,
-                c.sales_rep_id, e.full_name AS sales_rep_name
-         FROM customers c LEFT JOIN sales_reps e ON e.id = c.sales_rep_id AND e.company_id = c.company_id
-         WHERE ${where.replace(/\b(company_id|name|code|phone|is_active|sales_rep_id)\b/g, 'c.$1')} ORDER BY c.name ASC LIMIT $${p} OFFSET $${p + 1}`,
-        [...params, pageSize, offset],
-      ),
-      pool.query(`SELECT COUNT(*)::int AS total FROM customers WHERE ${where}`, params),
-    ]);
-
-    return reply.send({ ok: true, data: rows.rows, total: countRow.rows[0].total, page, pageSize });
+    const { rows, total } = await queryRegister(pool, companyId, f, { page, pageSize, withFinance });
+    const totals = withFinance ? await financeTotals(pool, companyId, f) : undefined;
+    return reply.send({ ok: true, data: rows.map(legacyRow), total, page, pageSize, canSeeFinance: canFin, ...(totals ? { financeTotals: totals } : {}) });
   });
+
+  // ───── تصنيفات العملاء ─────
+  app.get('/categories', { preHandler: authenticateRequest }, async (req, reply) =>
+    reply.send({ ok: true, data: await listCategoriesWithCounts(getPool(), req.user!.companyId) }));
+
+  const catBody = z.object({ name: z.string().min(1).max(60).optional(), isActive: z.boolean().optional() });
+  const catErr = (reply: any, e: unknown) => {
+    const c = (e as { code?: string }).code;
+    if (c === 'VALIDATION') return sendError(reply, 400, (e as Error).message, 'VALIDATION');
+    if (c === 'DUPLICATE') return sendError(reply, 409, (e as Error).message, 'DUPLICATE');
+    if (c === 'NOT_FOUND') return sendError(reply, 404, (e as Error).message, 'NOT_FOUND');
+    throw e;
+  };
+  app.post('/categories', { preHandler: authenticateRequest }, async (req, reply) => {
+    const p = catBody.safeParse(req.body);
+    if (!p.success || !p.data.name) return sendError(reply, 400, 'اسم التصنيف مطلوب', 'VALIDATION');
+    try { return reply.status(201).send({ ok: true, data: await createCategory(getPool(), req.user!.companyId, p.data.name) }); }
+    catch (e) { return catErr(reply, e); }
+  });
+  app.put('/categories/:catId', { preHandler: authenticateRequest }, async (req, reply) => {
+    const p = catBody.safeParse(req.body);
+    if (!p.success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
+    try { return reply.send({ ok: true, data: await updateCategory(getPool(), req.user!.companyId, (req.params as { catId: string }).catId, p.data) }); }
+    catch (e) { return catErr(reply, e); }
+  });
+
+  /** تصنيف جماعي: لعملاء محددين أو لكل نتيجة تصفية. mode=set يستبدل، add يضيف التصنيفات للموجود. يُسجَّل كل تغيير فعلي بسجل العميل. */
+  const bulkBody = z.object({
+    customerIds: z.array(z.string().uuid()).max(5000).optional(),
+    filters: z.object({ search: z.string().optional(), status: z.string().optional(), salesRepId: z.string().optional(), categoryIds: z.array(z.string()).optional() }).optional(),
+    categoryIds: z.array(z.string().uuid()).max(50),
+    mode: z.enum(['set', 'add']).default('set'),
+  });
+  app.post('/categories/bulk-assign', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!userCan(req.user, 'customers', 'edit')) return sendError(reply, 403, 'ليست لديك صلاحية تعديل العملاء', 'FORBIDDEN');
+    const p = bulkBody.safeParse(req.body);
+    if (!p.success || (!p.data.customerIds?.length && !p.data.filters)) return sendError(reply, 400, 'حدّد العملاء أو التصفية', 'VALIDATION');
+    const { companyId, sub: userId } = req.user!;
+    const pool = getPool();
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const ids = p.data.customerIds?.length
+        ? p.data.customerIds
+        : (await queryRegister(client, companyId, { ...p.data.filters }, { withFinance: false })).rows.map((r) => r.id);
+      let changed = 0;
+      for (const id of ids) {
+        let target = p.data.categoryIds;
+        if (p.data.mode === 'add') {
+          const cur = await client.query<{ category_id: string }>(`SELECT category_id FROM customer_category_links WHERE company_id=$1 AND customer_id=$2`, [companyId, id]);
+          target = [...new Set([...cur.rows.map((r) => r.category_id), ...p.data.categoryIds])];
+        }
+        const r = await setCustomerCategories(client, companyId, userId, id, target, { bulk: true });
+        if (r.changed) changed += 1;
+      }
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data: { matched: ids.length, changed } });
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      return catErr(reply, e);
+    } finally { client.release(); }
+  });
+
+  app.put('/:id/categories', { preHandler: authenticateRequest }, async (req, reply) => {
+    const p = z.object({ categoryIds: z.array(z.string().uuid()).max(50) }).safeParse(req.body);
+    if (!p.success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
+    try {
+      const r = await setCustomerCategories(getPool(), req.user!.companyId, req.user!.sub, (req.params as { id: string }).id, p.data.categoryIds);
+      return reply.send({ ok: true, data: r });
+    } catch (e) { return catErr(reply, e); }
+  });
+
+  /**
+   * بيانات طباعة/تصدير السجل: كل العملاء / نتيجة التصفية الحالية / المحدّدون يدوياً — لا الصفحة الظاهرة فقط.
+   * المساران print / export يُحكمان بصلاحيتي «طباعة» و«تصدير» للعملاء. الأرصدة تُرسل فقط لمن يملك
+   * «عرض المعلومات المالية للعملاء» (وإلا 403 عند طلبها صراحةً، ولا تُضمَّن أبداً).
+   */
+  const printBody = z.object({
+    scope: z.enum(['all', 'filtered', 'selected']).default('filtered'),
+    filters: z.object({ search: z.string().optional(), status: z.string().optional(), salesRepId: z.string().optional(), categoryIds: z.array(z.string()).optional(), debtor: z.boolean().optional() }).optional(),
+    ids: z.array(z.string().uuid()).max(20000).optional(),
+    includeFinance: z.boolean().default(false),
+  });
+  const registerData = async (req: any, reply: any) => {
+    const p = printBody.safeParse(req.body);
+    if (!p.success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
+    const { companyId } = req.user!;
+    const canFin = canSeeCustomerFinance(req.user);
+    const b = p.data;
+    if ((b.includeFinance || b.filters?.debtor) && !canFin) return sendError(reply, 403, 'المعلومات المالية للعملاء ليست ضمن صلاحياتك', 'FORBIDDEN');
+    if (b.scope === 'selected' && !b.ids?.length) return sendError(reply, 400, 'لم يُحدَّد أي عميل', 'VALIDATION');
+    const f: RegisterFilters = b.scope === 'all' ? {}
+      : b.scope === 'selected' ? { ids: b.ids }
+        : { ...b.filters, debtorOnly: Boolean(b.filters?.debtor) };
+    const pool = getPool();
+    const { rows, total } = await queryRegister(pool, companyId, f, { withFinance: b.includeFinance && canFin });
+    const totals = b.includeFinance && canFin ? await financeTotals(pool, companyId, f) : undefined;
+    const co = await pool.query<{ name: string }>(`SELECT name FROM companies WHERE id=$1`, [companyId]);
+    return reply.send({ ok: true, data: { rows, total, branchName: co.rows[0]?.name ?? '', financeTotals: totals, generatedAt: new Date().toISOString() } });
+  };
+  app.post('/register/print', { preHandler: authenticateRequest }, registerData);
+  app.post('/register/export', { preHandler: authenticateRequest }, registerData);
 
   app.get('/:id/statement', { preHandler: authenticateRequest }, async (req, reply) => {
     if (!canSeeFinance(req.user, 'customers')) return sendError(reply, 403, 'كشف الحساب والأمور المالية ليست ضمن صلاحياتك', 'FORBIDDEN');
@@ -415,6 +514,7 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
          RETURNING id,code,name,phone,email,address,notes,telegram_chat_id,telegram_enabled,telegram_label,is_active,created_at,sales_rep_id`,
         [companyId, code, d.name, d.phone, d.email || null, d.address, d.notes, d.telegramChatId || null, d.telegramEnabled, d.telegramLabel || null, d.salesRepId ?? null],
       );
+      if (d.categoryIds?.length) await setCustomerCategories(pool, companyId, req.user!.sub, row.rows[0].id, d.categoryIds);
       try {
         await insertPartyActivityLog(pool, {
           companyId,
@@ -825,6 +925,7 @@ export const customerRoutes: FastifyPluginAsync = async (app) => {
         [id, companyId, d.name, d.phone, d.email || null, d.address, d.notes, d.telegramChatId || null, d.telegramEnabled, d.telegramLabel || null, repProvided, d.salesRepId ?? null],
       );
       if (!row.rows.length) return sendError(reply, 404, 'العميل غير موجود', 'NOT_FOUND');
+      if (d.categoryIds !== undefined) await setCustomerCategories(pool, companyId, req.user!.sub, id, d.categoryIds);
       const repChanged = repProvided && (d.salesRepId ?? null) !== prevRep;
       try {
         await insertPartyActivityLog(pool, {

@@ -17,6 +17,18 @@ export interface ApiCustomer {
   /** مندوب المبيعات (موظف من الموارد البشرية) — اختياري. */
   sales_rep_id?: string | null;
   sales_rep_name?: string | null;
+  /** تصنيفات العميل (حريمي/رجالي/…)؛ فارغة = غير مصنف. */
+  categories?: Array<{ id: string; name: string }>;
+  /** المعلومات المالية لكل عملة — تصل فقط لمن يملك «عرض المعلومات المالية للعملاء». */
+  finance?: CustomerCurrencyFinance[];
+}
+
+export interface CustomerCurrencyFinance {
+  currency: string;
+  previousBalance: number;
+  ordersValue: number;
+  payments: number;
+  remaining: number;
 }
 
 export interface CustomerPayload {
@@ -31,6 +43,8 @@ export interface CustomerPayload {
   telegramLabel?: string;
   /** undefined = بلا تغيير، null = إزالة المندوب. */
   salesRepId?: string | null;
+  /** تصنيفات العميل: غير المُرسَل = بلا تغيير، [] = غير مصنف. */
+  categoryIds?: string[];
 }
 
 function normalizeCustomerPayload(payload: CustomerPayload): CustomerPayload {
@@ -48,6 +62,7 @@ function normalizeCustomerPayload(payload: CustomerPayload): CustomerPayload {
     telegramEnabled: Boolean(payload.telegramEnabled),
     telegramLabel: text(payload.telegramLabel),
     ...(payload.salesRepId !== undefined ? { salesRepId: payload.salesRepId } : {}),
+    ...(payload.categoryIds !== undefined ? { categoryIds: payload.categoryIds } : {}),
   };
 }
 
@@ -56,6 +71,12 @@ export interface CustomersListParams {
   status?: 'active' | 'inactive';
   /** معرّف المندوب أو none لمن بلا مندوب. */
   salesRepId?: string;
+  /** معرّفات تصنيفات و/أو 'none' (غير مصنف) — تُطابَق بـ«أي منها» دون تكرار العميل. */
+  categoryIds?: string[];
+  /** عملاء عليهم رصيد (يتطلب «عرض المعلومات المالية للعملاء»). */
+  debtor?: boolean;
+  /** طلب المعلومات المالية بالنتيجة (تُهمَل من الخادم لغير المخوّل). */
+  finance?: boolean;
   page?: number;
   pageSize?: number;
 }
@@ -65,6 +86,10 @@ export interface CustomersListResult {
   total: number;
   page: number;
   pageSize: number;
+  /** هل يحق للمستخدم رؤية المعلومات المالية (قرار الخادم). */
+  canSeeFinance?: boolean;
+  /** إجماليات كل عملة على كامل النتيجة (للمخوّل فقط). */
+  financeTotals?: Array<CustomerCurrencyFinance & { customers: number }>;
 }
 
 export async function listCustomers(params: CustomersListParams = {}): Promise<CustomersListResult> {
@@ -72,6 +97,9 @@ export async function listCustomers(params: CustomersListParams = {}): Promise<C
   if (params.search) q.set('search', params.search);
   if (params.status) q.set('status', params.status);
   if (params.salesRepId) q.set('salesRepId', params.salesRepId);
+  if (params.categoryIds?.length) q.set('categoryIds', params.categoryIds.join(','));
+  if (params.debtor) q.set('debtor', '1');
+  if (params.finance) q.set('finance', '1');
   if (params.page) q.set('page', String(params.page));
   if (params.pageSize) q.set('pageSize', String(params.pageSize));
   const qs = q.toString() ? `?${q}` : '';
@@ -219,5 +247,53 @@ export async function listSalesReps(): Promise<SalesRepCandidate[]> {
 /** إضافة مندوب مبيعات (قائمة مستقلة عن الموارد البشرية). */
 export async function createSalesRep(fullName: string, phone?: string): Promise<SalesRepCandidate> {
   const res = await apiFetch<{ ok: boolean; data: SalesRepCandidate }>('/api/customers/sales-reps', { method: 'POST', body: JSON.stringify({ fullName, phone: phone || null }) });
+  return res.data;
+}
+
+// ───── تصنيفات العملاء ─────
+export interface CustomerCategory { id: string; name: string; sortOrder: number; isActive: boolean; count: number }
+export interface CustomerCategoriesResult { categories: CustomerCategory[]; unclassified: number; total: number }
+
+export async function listCustomerCategories(): Promise<CustomerCategoriesResult> {
+  const res = await apiFetch<{ ok: boolean; data: CustomerCategoriesResult }>('/api/customers/categories');
+  return res.data;
+}
+export async function createCustomerCategory(name: string): Promise<void> {
+  await apiFetch('/api/customers/categories', { method: 'POST', body: JSON.stringify({ name }) });
+}
+export async function updateCustomerCategory(id: string, patch: { name?: string; isActive?: boolean }): Promise<void> {
+  await apiFetch(`/api/customers/categories/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(patch) });
+}
+export async function setCustomerCategories(customerId: string, categoryIds: string[]): Promise<void> {
+  await apiFetch(`/api/customers/${encodeURIComponent(customerId)}/categories`, { method: 'PUT', body: JSON.stringify({ categoryIds }) });
+}
+export async function bulkAssignCustomerCategories(input: {
+  customerIds?: string[];
+  filters?: { search?: string; status?: string; salesRepId?: string; categoryIds?: string[] };
+  categoryIds: string[];
+  mode: 'set' | 'add';
+}): Promise<{ matched: number; changed: number }> {
+  const res = await apiFetch<{ ok: boolean; data: { matched: number; changed: number } }>('/api/customers/categories/bulk-assign', { method: 'POST', body: JSON.stringify(input) });
+  return res.data;
+}
+
+// ───── بيانات الطباعة/التصدير (نطاق: الكل / نتيجة التصفية / المحدّدون) ─────
+export type RegisterScope = 'all' | 'filtered' | 'selected';
+export interface RegisterPrintRow {
+  id: string; code: string; name: string; phone: string | null; address: string | null; notes: string | null; email: string | null;
+  isActive: boolean; salesRepName: string | null; categories: Array<{ id: string; name: string }>;
+  finance?: CustomerCurrencyFinance[];
+}
+export interface RegisterPrintData {
+  rows: RegisterPrintRow[]; total: number; branchName: string; generatedAt: string;
+  financeTotals?: Array<CustomerCurrencyFinance & { customers: number }>;
+}
+export async function fetchRegisterData(kind: 'print' | 'export', input: {
+  scope: RegisterScope;
+  filters?: { search?: string; status?: string; salesRepId?: string; categoryIds?: string[]; debtor?: boolean };
+  ids?: string[];
+  includeFinance?: boolean;
+}): Promise<RegisterPrintData> {
+  const res = await apiFetch<{ ok: boolean; data: RegisterPrintData }>(`/api/customers/register/${kind}`, { method: 'POST', body: JSON.stringify(input) });
   return res.data;
 }

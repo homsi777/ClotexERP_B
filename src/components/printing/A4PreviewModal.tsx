@@ -56,6 +56,7 @@ export const A4PreviewModal: React.FC<A4PreviewModalProps> = ({
           silent: Boolean(settings.silentA4PrintingEnabled),
           printerName: settings.defaultA4PrinterName ?? undefined,
           printBackground: true,
+          ...(orientation === 'landscape' ? { landscape: true } : {}),
         });
         if (result.ok) {
           showToast({ type: 'success', message: 'تم إرسال المستند إلى الطابعة' });
@@ -95,6 +96,7 @@ export const A4PreviewModal: React.FC<A4PreviewModalProps> = ({
           pageSize: pageSize as 'A4' | 'A5' | 'ROLL_LABEL',
           defaultFileName: filePrefix,
           ...(electronMargins ? { margins: electronMargins } : {}),
+          ...(orientation === 'landscape' ? { landscape: true } : {}),
         });
         if (result.ok) {
           showToast({ type: 'success', message: `تم حفظ PDF: ${result.filePath}` });

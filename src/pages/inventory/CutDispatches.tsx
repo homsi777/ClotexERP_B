@@ -12,6 +12,9 @@ import { previewCutLabels, type LabelTemplateDto, type RollLabelPreviewDto } fro
 import { printRollLabels } from '../../lib/printing/printRollLabels';
 import { openDocumentPrintWindow, exportPrintHtmlToPdf } from '../../lib/printing/documentPrint';
 import { groupDispatchLines, renderCutDispatchA4Html } from '../../lib/printing/renderCutDispatchA4';
+import { appendDeliveryPageToDocument } from '../../lib/printing/renderCustomerFileA4';
+import { getCustomer } from '../../lib/api/customersApi';
+import { fetchMe } from '../../lib/api/authApi';
 import { useToast } from '../../components/NonBlockingToast';
 import { usePermissions } from '../../hooks/usePermissions';
 
@@ -120,14 +123,29 @@ export const CutDispatchDetailPage = () => {
     } finally { setSaving(false); }
   };
 
-  const doPrint = () => {
+  /** إرسالية + (اختيارياً) صفحة «بيانات التسليم» للزبون كصفحة إضافية خلف الإرسالية — بلا أي أرقام مالية. */
+  const [withDeliveryPage, setWithDeliveryPage] = useState(false);
+  const buildDispatchHtml = async (): Promise<string> => {
+    const base = renderCutDispatchA4Html(d!);
+    if (!withDeliveryPage || !d!.customerId) return base;
+    try {
+      const [c, me] = await Promise.all([getCustomer(d!.customerId), fetchMe().catch(() => null)]);
+      const t = new Date();
+      const dateText = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+      return appendDeliveryPageToDocument(base, {
+        customer: { id: c.id, code: c.code, name: c.name, phone: c.phone, address: c.address, notes: c.notes, email: c.email, isActive: c.is_active, salesRepName: c.sales_rep_name ?? null, categories: [] },
+        branchName: me?.companyName ?? '', dateText,
+      });
+    } catch { return base; }
+  };
+  const doPrint = async () => {
     if (!d) return;
-    if (!openDocumentPrintWindow(renderCutDispatchA4Html(d), `إرسالية قص ${d.dispatchNo}`)) showToast({ type: 'warning', message: 'المتصفح منع نافذة الطباعة — اسمح بالنوافذ المنبثقة.' });
+    if (!openDocumentPrintWindow(await buildDispatchHtml(), `إرسالية قص ${d.dispatchNo}`)) showToast({ type: 'warning', message: 'المتصفح منع نافذة الطباعة — اسمح بالنوافذ المنبثقة.' });
   };
   const doPdf = async () => {
     if (!d) return;
     setBusy('pdf');
-    try { await exportPrintHtmlToPdf(renderCutDispatchA4Html(d), `cut-dispatch-${d.dispatchNo}`); }
+    try { await exportPrintHtmlToPdf(await buildDispatchHtml(), `cut-dispatch-${d.dispatchNo}`); }
     catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّر تصدير PDF' }); }
     finally { setBusy(null); }
   };
@@ -183,7 +201,11 @@ export const CutDispatchDetailPage = () => {
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={btn} onClick={doPrint}><Printer className="h-4 w-4" />طباعة</button>
+          <button type="button" className={btn} onClick={() => void doPrint()}><Printer className="h-4 w-4" />طباعة</button>
+          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700" title="تُطبع بيانات التسليم (الاسم/الهاتف/العنوان/الملاحظات) كصفحة إضافية خلف الإرسالية، بلا أي أرقام مالية">
+            <input type="checkbox" checked={withDeliveryPage} onChange={(e) => setWithDeliveryPage(e.target.checked)} data-testid="dispatch-delivery-page" className="accent-indigo-600" />
+            صفحة بيانات التسليم خلف الإرسالية
+          </label>
           <button type="button" className={btn} disabled={busy !== null} onClick={() => void doPdf()}>{busy === 'pdf' ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileText className="h-4 w-4" />}تحميل PDF</button>
           <button type="button" className={btn} disabled={busy !== null} onClick={() => void doXlsx()}>{busy === 'xlsx' ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileSpreadsheet className="h-4 w-4" />}تصدير Excel</button>
           <button type="button" className={btn} disabled={busy !== null} onClick={() => void doLabels()}>{busy === 'labels' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Tag className="h-4 w-4" />}طباعة الستيكرات</button>

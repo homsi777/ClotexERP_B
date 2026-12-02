@@ -38,3 +38,11 @@ export function canSeeFinanceUser(user: Pick<AuthUser, 'role' | 'permMode' | 'pe
   if (user.permMode === 'CUSTOM') return (user.permMatrix ?? []).includes(`p:${module}.costView`);
   return user.role === 'accountant' || user.role === 'manager';
 }
+
+/** «عرض المعلومات المالية للعملاء» — صلاحية مستقلة (المحاسب افتراضياً؛ أمين المستودع لا). الخادم هو المرجع الفعلي. */
+export function canSeeCustomerFinanceUser(user: Pick<AuthUser, 'role' | 'permMode' | 'permMatrix'> | null | undefined): boolean {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  if (user.permMode === 'CUSTOM') return (user.permMatrix ?? []).includes('p:customers.finance.view');
+  return user.role === 'accountant' || user.role === 'manager';
+}
