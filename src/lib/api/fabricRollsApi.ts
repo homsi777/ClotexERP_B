@@ -126,6 +126,9 @@ export interface FabricPricingGroupDto {
   color_count: number;
   total_meters: string;
   total_kg: string;
+  /** أتواب مُدخلة بالوزن: تُتابَع وتُسعَّر بالكيلو (السعر لكل كجم). */
+  weight_roll_count: number;
+  weight_kg: string;
   avg_unit_cost: string;
   min_unit_cost: string;
   max_unit_cost: string;
