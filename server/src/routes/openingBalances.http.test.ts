@@ -165,6 +165,25 @@ test('opening balances: journal-linked, no duplicates, statements/balances/trial
     const noPerm = await call('POST', IMP, plainTok, { currencyCode: 'EGP', asOfDate: '2026-11-26', createMissing: true, dryRun: true, rows: [{ name: 'زبون جديد تماماً', amount: 5, side: 'DEBIT' }] });
     assert.equal(noPerm.json().data.lines[0].status, 'SKIP_NO_CREATE_PERMISSION');
 
+    // ── استيراد موردين: نفس المنطق، رصيد دائن (نحن مدينون له) يظهر بأرصدة الموردين بالعملة الأصلية ──
+    const SIMP = `${OB}/suppliers-import`;
+    const sRows = [{ name: 'مورد الصباغة', amount: 700, side: 'CREDIT' }, { name: 'مورد الصباغة', amount: 5, side: 'CREDIT' }, { name: 'مورد آخر', amount: 90, side: 'DEBIT' }];
+    const sDry = await call('POST', SIMP, tok, { currencyCode: 'EGP', asOfDate: '2026-12-05', createMissing: true, dryRun: true, rows: sRows });
+    assert.equal(sDry.statusCode, 200, sDry.body);
+    assert.deepEqual(sDry.json().data.lines.map((l: { status: string }) => l.status), ['CREATE', 'SKIP_DUPLICATE_IN_FILE', 'CREATE']);
+    assert.equal(Number((await q("SELECT count(*)::int AS n FROM suppliers WHERE company_id=$1 AND name='مورد الصباغة'", [co]))[0].n), 0, 'المعاينة لا تكتب');
+    const sApply = await call('POST', SIMP, tok, { currencyCode: 'EGP', asOfDate: '2026-12-05', createMissing: true, dryRun: false, rows: sRows });
+    assert.equal(sApply.statusCode, 200, sApply.body);
+    assert.equal(Number((await q("SELECT count(*)::int AS n FROM suppliers WHERE company_id=$1 AND name='مورد الصباغة'", [co]))[0].n), 1);
+    const sOb = await q("SELECT kind, side, amount::float a, currency_code FROM opening_balances WHERE company_id=$1 AND kind='SUPPLIER' AND currency_code='EGP' AND as_of_date='2026-12-05' ORDER BY amount DESC", [co]);
+    assert.deepEqual(sOb.map((r: { kind: string; side: string; a: number; currency_code: string }) => [r.kind, r.side, r.a, r.currency_code]), [['SUPPLIER', 'CREDIT', 700, 'EGP'], ['SUPPLIER', 'DEBIT', 90, 'EGP']]);
+    const sBal = await gpb(await (await import('../db/pool.js')).getPool() as never, co, 'SUPPLIER', {} as never);
+    assert.equal(sBal.rows.find((r: { name: string }) => r.name === 'مورد الصباغة')?.currencies.find((c: { currency: string }) => c.currency === 'EGP')?.balance, 700, 'رصيد المورد بالجنيه كما أُدخل');
+    const sAgain = await call('POST', SIMP, tok, { currencyCode: 'EGP', asOfDate: '2026-12-05', createMissing: true, dryRun: false, rows: sRows.slice(0, 1) });
+    assert.deepEqual(sAgain.json().data.lines.map((l: { status: string }) => l.status), ['SKIP_HAS_OPENING'], 'إعادة الاستيراد لا تكرر');
+    const sNoPerm = await call('POST', SIMP, plainTok, { currencyCode: 'EGP', asOfDate: '2026-12-05', createMissing: true, dryRun: true, rows: [{ name: 'مورد جديد تماماً', amount: 5, side: 'CREDIT' }] });
+    assert.equal(sNoPerm.json().data.lines[0].status, 'SKIP_NO_CREATE_PERMISSION');
+
     await app.close();
   } finally {
     setPoolOverrideForTests(null as never);

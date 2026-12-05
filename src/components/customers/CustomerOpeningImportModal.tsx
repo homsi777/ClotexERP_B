@@ -11,7 +11,7 @@ const toNum = (v: unknown): number => {
 };
 
 /** يقرأ أول ورقة: عمود الاسم + عمود رصيد (مدين/دائن/رصيد) أو عمودا مدين ودائن. بدون أي تعديل على ملف المستخدم. */
-async function parseFile(file: File): Promise<CustomersImportRow[]> {
+async function parseFile(file: File, defaultSide: 'DEBIT' | 'CREDIT' = 'DEBIT'): Promise<CustomersImportRow[]> {
   const XLSX = await import('xlsx');
   const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
   const ws = wb.Sheets[wb.SheetNames[0]];
@@ -36,7 +36,7 @@ async function parseFile(file: File): Promise<CustomersImportRow[]> {
       if (amount < 0) { side = 'CREDIT'; amount = -amount; }
     } else {
       if (balCol < 0) balCol = debitCol >= 0 ? debitCol : creditCol >= 0 ? creditCol : Math.min(1, row.length - 1);
-      const base = creditCol >= 0 && balCol === creditCol ? 'CREDIT' : 'DEBIT';
+      const base = creditCol >= 0 && balCol === creditCol ? 'CREDIT' : debitCol >= 0 && balCol === debitCol ? 'DEBIT' : defaultSide;
       amount = toNum(row[balCol]);
       side = base;
       if (Number.isFinite(amount) && amount < 0) { side = base === 'DEBIT' ? 'CREDIT' : 'DEBIT'; amount = -amount; }
@@ -46,7 +46,10 @@ async function parseFile(file: File): Promise<CustomersImportRow[]> {
   return out;
 }
 
-export const CustomerOpeningImportModal: React.FC<{ open: boolean; onClose: () => void; onImported?: () => void }> = ({ open, onClose, onImported }) => {
+export const CustomerOpeningImportModal: React.FC<{ open: boolean; onClose: () => void; onImported?: () => void; partyKind?: 'CUSTOMER' | 'SUPPLIER' }> = ({ open, onClose, onImported, partyKind = 'CUSTOMER' }) => {
+  const isSupplier = partyKind === 'SUPPLIER';
+  const noun = isSupplier ? 'مورد' : 'زبون';
+  const nouns = isSupplier ? 'الموردين' : 'الزبائن';
   const [currency, setCurrency] = useCurrencyWithBranchDefault<string>();
   const [asOf, setAsOf] = useState(todayYmd());
   const [createMissing, setCreateMissing] = useState(true);
@@ -61,7 +64,7 @@ export const CustomerOpeningImportModal: React.FC<{ open: boolean; onClose: () =
   const runPreview = async (r: CustomersImportRow[] = rows) => {
     if (!r.length) return;
     setBusy(true); setErr(''); setDone(null);
-    try { setPreview(await importCustomerOpeningBalances({ currencyCode: currency, asOfDate: asOf, createMissing, dryRun: true, fileName, rows: r })); }
+    try { setPreview(await importCustomerOpeningBalances({ currencyCode: currency, asOfDate: asOf, createMissing, dryRun: true, fileName, rows: r }, partyKind)); }
     catch (e) { setErr(e instanceof Error ? e.message : 'تعذّرت المعاينة'); }
     finally { setBusy(false); }
   };
@@ -69,7 +72,7 @@ export const CustomerOpeningImportModal: React.FC<{ open: boolean; onClose: () =
     if (!f) return;
     reset(); setFileName(f.name); setBusy(true);
     try {
-      const parsed = await parseFile(f);
+      const parsed = await parseFile(f, isSupplier ? 'CREDIT' : 'DEBIT'); // أرصدة الموردين الافتراضية دائنة (نحن مدينون لهم)
       if (!parsed.length) { setErr('لا توجد أسطر في الملف'); return; }
       setRows(parsed);
       await runPreview(parsed);
@@ -78,9 +81,9 @@ export const CustomerOpeningImportModal: React.FC<{ open: boolean; onClose: () =
   };
   const apply = async () => {
     if (!preview || busy) return;
-    if (!window.confirm(`تأكيد تسجيل أرصدة افتتاحية لـ ${preview.totals.ready + preview.totals.toCreate} زبون بعملة ${currency} بتاريخ ${asOf}؟ لا سندات ولا حركات تُنشأ.`)) return;
+    if (!window.confirm(`تأكيد تسجيل أرصدة افتتاحية لـ ${preview.totals.ready + preview.totals.toCreate} ${noun} بعملة ${currency} بتاريخ ${asOf}؟ لا سندات ولا حركات تُنشأ.`)) return;
     setBusy(true); setErr('');
-    try { const r = await importCustomerOpeningBalances({ currencyCode: currency, asOfDate: asOf, createMissing, dryRun: false, fileName, rows }); setDone(r); setPreview(null); onImported?.(); }
+    try { const r = await importCustomerOpeningBalances({ currencyCode: currency, asOfDate: asOf, createMissing, dryRun: false, fileName, rows }, partyKind); setDone(r); setPreview(null); onImported?.(); }
     catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر الاستيراد'); }
     finally { setBusy(false); }
   };
@@ -93,7 +96,7 @@ export const CustomerOpeningImportModal: React.FC<{ open: boolean; onClose: () =
       <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl bg-white shadow-xl" dir="rtl">
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
           <div>
-            <h3 className="font-bold text-slate-900">استيراد أرصدة افتتاحية للزبائن من Excel</h3>
+            <h3 className="font-bold text-slate-900">استيراد أرصدة افتتاحية لـ{nouns} من Excel</h3>
             <p className="text-xs text-slate-500">عمود الاسم وعمود الرصيد فقط — بلا سندات ولا حركات سابقة. الملف كما هو دون تعديل.</p>
           </div>
           <button type="button" onClick={() => { reset(); onClose(); }} aria-label="إغلاق"><X className="h-5 w-5 text-slate-400" /></button>
@@ -109,7 +112,7 @@ export const CustomerOpeningImportModal: React.FC<{ open: boolean; onClose: () =
               <input type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
             </label>
             <label className="flex items-end gap-2 pb-2 text-sm text-slate-700">
-              <input type="checkbox" checked={createMissing} onChange={(e) => setCreateMissing(e.target.checked)} /> إنشاء الزبائن غير الموجودين
+              <input type="checkbox" checked={createMissing} onChange={(e) => setCreateMissing(e.target.checked)} /> إنشاء {nouns} غير الموجودين
             </label>
           </div>
           <label className="flex cursor-pointer items-center gap-3 rounded-xl border-2 border-dashed border-emerald-300 bg-emerald-50/40 p-4 text-sm font-bold text-emerald-800">

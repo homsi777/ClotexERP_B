@@ -103,6 +103,26 @@ export const openingBalanceRoutes: FastifyPluginAsync = async (app) => {
     }
   });
 
+  app.post('/suppliers-import', { preHandler: authenticateRequest }, async (req, reply) => {
+    const parsed = customersImportBody.safeParse(req.body);
+    if (!parsed.success) return sendError(reply, 400, 'بيانات الاستيراد غير صالحة', 'VALIDATION');
+    const d = parsed.data;
+    const { companyId, sub: userId } = req.user!;
+    const canCreateCustomers = req.user?.role === 'admin' || userCan(req.user, 'suppliers', 'create');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const res = await importCustomerOpeningBalances(client, { companyId, userId, canCreateCustomers, partyKind: 'SUPPLIER', ...d });
+      await client.query(d.dryRun ? 'ROLLBACK' : 'COMMIT');
+      return reply.send({ ok: true, data: res });
+    } catch (e) {
+      await client.query('ROLLBACK');
+      return mapError(reply, e);
+    } finally {
+      client.release();
+    }
+  });
+
   app.post('/inventory', { preHandler: authenticateRequest }, async (req, reply) => {
     const parsed = inventoryBody.safeParse(req.body);
     if (!parsed.success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
