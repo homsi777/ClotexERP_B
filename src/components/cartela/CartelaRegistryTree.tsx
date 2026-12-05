@@ -170,6 +170,11 @@ export const CartelaRegistryTree: React.FC<Props> = ({
                                     <span className="text-xs rounded-full bg-violet-100 text-violet-800 px-2 py-0.5 font-bold">
                                       {t('registry.colorCount', { count: cartela.color_count ?? 0 })}
                                     </span>
+                                    {cartela.stock_rolls !== undefined && (
+                                      <span className="text-xs rounded-full bg-emerald-100 text-emerald-800 px-2 py-0.5 font-bold" data-testid="cartela-stock">
+                                        متاح: {cartela.stock_rolls} توب{Number(cartela.stock_meters) > 0 ? ` · ${Number(cartela.stock_meters).toLocaleString('en')} م` : ''}{Number(cartela.stock_kg) > 0 ? ` · ${Number(cartela.stock_kg).toLocaleString('en')} كجم` : ''}
+                                      </span>
+                                    )}
                                   </button>
                                   <span className="flex-1" />
                                   <button

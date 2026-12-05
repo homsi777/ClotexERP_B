@@ -1,3 +1,4 @@
+import { CartelaWarehouseFilter } from '../../components/cartela/CartelaWarehouseFilter';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
@@ -173,6 +174,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
   const [registryView, setRegistryView] = useState<'tree' | 'table'>('tree');
   const [listLoading, setListLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [whFilter, setWhFilter] = useState<string[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [form, setForm] = useState<CartelaLabelPayload>(emptyPayload());
   const [fiberTypes, setFiberTypes] = useState<CartelaFiberType[]>([]);
@@ -252,7 +254,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
   const loadList = async () => {
     setListLoading(true);
     try {
-      const rows = await listCartelaLabels(search);
+      const rows = await listCartelaLabels(search, whFilter);
       setItems(rows);
     } catch (e) {
       showToast({ type: 'error', message: e instanceof Error ? e.message : t('toast.loadListFailed') });
@@ -266,6 +268,11 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
     void loadFiberTypes();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    void loadList();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [whFilter]);
 
   useEffect(() => {
     let cancelled = false;
@@ -953,6 +960,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
               </button>
             </div>
           </div>
+          <CartelaWarehouseFilter selected={whFilter} onChange={setWhFilter} />
           {registryView === 'tree' ? (
             listLoading ? (
               <div className="p-6 text-center text-slate-500">{t('registry.loading')}</div>
@@ -961,7 +969,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
             ) : (
               <CartelaRegistryTree
                 items={items}
-                searchActive={search.trim().length > 0 || fabricFilter !== '' || codeFilter !== ''}
+                searchActive={search.trim().length > 0 || fabricFilter !== '' || codeFilter !== '' || whFilter.length > 0}
                 printingId={registryPrintingId}
                 onEdit={(id) => openForEdit(id)}
                 onPrintCartela={(id) => void handleRegistryPrint(id)}
@@ -1097,6 +1105,11 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                       >
                         {t('registry.colorCount', { count: item.color_count ?? 0 })}
                       </span>
+                      {item.stock_rolls !== undefined && (
+                        <div className="mt-1 text-[11px] font-bold text-emerald-700" data-testid="cartela-stock">
+                          متاح: {item.stock_rolls} توب{Number(item.stock_meters) > 0 ? ` · ${Number(item.stock_meters).toLocaleString('en')} م` : ''}{Number(item.stock_kg) > 0 ? ` · ${Number(item.stock_kg).toLocaleString('en')} كجم` : ''}
+                        </div>
+                      )}
                     </td>
                     <td className="p-3 text-slate-500 text-xs">
                       {new Date(item.updated_at).toLocaleString(i18n.language === 'tr' ? 'tr-TR' : 'ar-SY')}

@@ -247,10 +247,41 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     return reply.send({ ok: true, data: r.rows });
   });
 
+  // ───── مستودعات الكارتيلات (الجاهز): المستودعات المربوطة تُعتمد لفلترة الكارتيلات حسب متاح الصنف المربوط ─────
+  app.get('/warehouses', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const r = await getPool().query(
+      `SELECT w.id, w.name, (cw.warehouse_id IS NOT NULL) AS linked
+         FROM warehouses w LEFT JOIN cartela_warehouses cw ON cw.warehouse_id = w.id AND cw.company_id = w.company_id
+        WHERE w.company_id = $1 AND COALESCE(w.is_active, true) ORDER BY w.name`, [companyId]);
+    return reply.send({ ok: true, data: r.rows });
+  });
+
+  app.put('/warehouses', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const p = z.object({ warehouseIds: z.array(z.string().uuid()).max(200) }).safeParse(req.body);
+    if (!p.success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const valid = (await client.query<{ id: string }>(`SELECT id FROM warehouses WHERE company_id=$1 AND id = ANY($2::uuid[])`, [companyId, p.data.warehouseIds])).rows.map((x) => x.id);
+      // استبدال المجموعة المربوطة (جدول ربط فقط؛ لا يمسّ مخزوناً ولا كارتيلات)
+      await client.query(`DELETE FROM cartela_warehouses WHERE company_id=$1`, [companyId]);
+      for (const id of valid) await client.query(`INSERT INTO cartela_warehouses(company_id, warehouse_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, [companyId, id]);
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data: { linked: valid.length } });
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw e;
+    } finally { client.release(); }
+  });
+
   app.get('/', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
     const q = req.query as Record<string, string>;
     const search = q.search?.trim() || '';
+    // فلتر المستودعات: كارتيلات صنفها المربوط له متاح (متاح/محجوز) بهذه المستودعات؛ ويُعاد متاحه بها مع كل كارتيلة
+    const whIds = (q.warehouseIds ?? '').split(',').map((x) => x.trim()).filter((x) => /^[0-9a-f-]{36}$/i.test(x));
 
     const conditions = ['cl.company_id = $1'];
     const params: unknown[] = [companyId];
@@ -270,12 +301,30 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
       )`);
     }
 
+    let stockSelect = '';
+    let stockJoin = '';
+    if (whIds.length) {
+      params.push(whIds);
+      const wp = `$${params.length}::uuid[]`;
+      stockSelect = ', COALESCE(st.rolls,0)::int AS stock_rolls, COALESCE(st.meters,0)::numeric AS stock_meters, COALESCE(st.kg,0)::numeric AS stock_kg';
+      stockJoin = `LEFT JOIN LATERAL (
+             SELECT COUNT(*)::int AS rolls,
+                    COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN 0 ELSE fr.length_m END),0) AS meters,
+                    COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN fr.actual_weight_kg ELSE 0 END),0) AS kg
+               FROM fabric_rolls fr
+              WHERE fr.company_id = cl.company_id AND fr.item_id = cl.fabric_item_id
+                AND fr.status IN ('AVAILABLE','RESERVED') AND fr.warehouse_id = ANY(${wp})
+           ) st ON true`;
+      conditions.push('COALESCE(st.rolls,0) > 0');
+    }
+
     try {
       const rows = await getPool().query(
         `SELECT cl.id, cl.title, cl.art_code, cl.design_no, cl.colour, cl.serial_no, cl.show_logo,
                 cl.created_at, cl.updated_at,
-                COALESCE(cc.cnt, 0)::int AS color_count
+                COALESCE(cc.cnt, 0)::int AS color_count${stockSelect}
            FROM cartela_labels cl
+           ${stockJoin}
            LEFT JOIN LATERAL (
              SELECT COUNT(*)::int AS cnt
                FROM cartela_label_colors c

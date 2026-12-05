@@ -44,6 +44,10 @@ export interface CartelaLabelListItem {
   serial_no: string;
   show_logo: boolean;
   color_count?: number;
+  /** متاح الصنف المربوط بالمستودعات المختارة (يُرسَل فقط عند تفعيل فلتر المستودعات). */
+  stock_rolls?: number;
+  stock_meters?: string;
+  stock_kg?: string;
   created_at: string;
   updated_at: string;
 }
@@ -92,8 +96,11 @@ export async function deleteCartelaFiberType(id: string): Promise<void> {
   await apiFetch(`/api/cartela/fiber-types/${id}`, { method: 'DELETE' });
 }
 
-export async function listCartelaLabels(search = ''): Promise<CartelaLabelListItem[]> {
-  const qs = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
+export async function listCartelaLabels(search = '', warehouseIds: string[] = []): Promise<CartelaLabelListItem[]> {
+  const q = new URLSearchParams();
+  if (search.trim()) q.set('search', search.trim());
+  if (warehouseIds.length) q.set('warehouseIds', warehouseIds.join(','));
+  const qs = q.toString() ? `?${q}` : '';
   const res = await apiFetch<{ ok: boolean; data: CartelaLabelListItem[] }>(`/api/cartela${qs}`);
   return res.data;
 }
@@ -296,4 +303,13 @@ export async function cloneCartelaSiblings(cartelaId: string, colors: { itemId: 
     body: JSON.stringify({ colors }),
   });
   return res.data;
+}
+
+export interface CartelaWarehouse { id: string; name: string; linked: boolean }
+export async function listCartelaWarehouses(): Promise<CartelaWarehouse[]> {
+  const res = await apiFetch<{ ok: boolean; data: CartelaWarehouse[] }>('/api/cartela/warehouses');
+  return res.data;
+}
+export async function saveCartelaWarehouses(warehouseIds: string[]): Promise<void> {
+  await apiFetch('/api/cartela/warehouses', { method: 'PUT', body: JSON.stringify({ warehouseIds }) });
 }
