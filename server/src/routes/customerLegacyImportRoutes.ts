@@ -40,6 +40,7 @@ const importBody = z.object({
   exchangeRateToUsd: z.coerce.number().positive('سعر الصرف يجب أن يكون أكبر من صفر').optional(),
   openingBalanceDebit: z.coerce.number().optional(),
   openingBalanceCredit: z.coerce.number().optional(),
+  completeMissing: z.boolean().optional(),
   rows: z.array(rowSchema).min(1, 'لا توجد صفوف للاستيراد'),
 });
 
@@ -65,6 +66,7 @@ export const customerLegacyImportRoutes: FastifyPluginAsync = async (app) => {
         rows: d.rows,
         openingBalanceDebit: d.openingBalanceDebit,
         openingBalanceCredit: d.openingBalanceCredit,
+        completeMissing: d.completeMissing,
       });
       await client.query('COMMIT');
       return reply.status(201).send({ ok: true, data: result });

@@ -121,6 +121,8 @@ export async function parseLegacyStatementWorkbook(file: File): Promise<ParsedLe
   let openingBalanceCredit = 0;
   let closingBalanceDebit = 0;
   let closingBalanceCredit = 0;
+  // صف «رصيد لتاريخه» قد يحمل رصيده بأعمدة الصافي (صافي مدين/دائن) لا بعمودَي مدين/دائن
+  let openingNet: { nd: number; nc: number } | null = null;
   let totalDebit = 0;
   let totalCredit = 0;
   const documentTypeCounts: Record<string, number> = {};
@@ -152,6 +154,7 @@ export async function parseLegacyStatementWorkbook(file: File): Promise<ParsedLe
     if (description === 'رصيد لتاريخه') {
       openingBalanceDebit = num(r[idx.debit]) ?? 0;
       openingBalanceCredit = num(r[idx.credit]) ?? 0;
+      openingNet = { nd: num(r[idx.netDebit]) ?? 0, nc: num(r[idx.netCredit]) ?? 0 };
       lastHeaderRowIndex = i;
       rows.push({
         rowIndex: i,
@@ -214,6 +217,24 @@ export async function parseLegacyStatementWorkbook(file: File): Promise<ParsedLe
       currencyCode: str(r[idx.currency]),
       raw: r,
     });
+  }
+
+  // الرصيد الافتتاحي من أعمدة الصافي إن كان عمودا مدين/دائن بالصف صفرين (كان يُقرأ صفراً فيضيع الرصيد السابق كله).
+  // الاتجاه يُحسم بمطابقة الرصيد الختامي بذيل الملف: الافتتاحي + (مجموع مدين − مجموع دائن للمستندات) = الختامي؛
+  // وإلا فبالعمود الحامل (صافي مدين ← مدين، صافي دائن ← دائن). إشارة العمود نفسها لا يُعتمد عليها (ملفات تُظهر الدائن سالباً).
+  if (openingBalanceDebit === 0 && openingBalanceCredit === 0 && openingNet) {
+    const mag = Math.abs(openingNet.nd) > 0.004 ? Math.abs(openingNet.nd) : Math.abs(openingNet.nc);
+    if (mag > 0.004) {
+      const docs = rows.filter((r) => r.documentType);
+      const docsNet = docs.reduce((s, r) => s + r.debit - r.credit, 0);
+      const closingSigned = closingBalanceDebit - closingBalanceCredit;
+      const hasClosing = closingBalanceDebit !== 0 || closingBalanceCredit !== 0;
+      const matchesDebit = hasClosing && Math.abs(mag + docsNet - closingSigned) < 0.05;
+      const matchesCredit = hasClosing && Math.abs(-mag + docsNet - closingSigned) < 0.05;
+      const asDebit = matchesDebit !== matchesCredit ? matchesDebit : Math.abs(openingNet.nd) > 0.004;
+      if (asDebit) openingBalanceDebit = Math.round(mag * 100) / 100;
+      else openingBalanceCredit = Math.round(mag * 100) / 100;
+    }
   }
 
   return {
