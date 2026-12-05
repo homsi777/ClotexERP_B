@@ -12,3 +12,13 @@ test('stock import: tiny gsm/width values never reach the DB as 0.00', () => {
   const none = prepareRow({ ...base, gsm: 0 } as never, 3);
   assert.equal(none.gsm, null);
 });
+
+// كجم/kg: الكمية هي الوزن؛ التوب يُتابَع بالكيلو فقط (entry_basis=WEIGHT) كإدخال خامة جديدة، وبلا وزن محسوب. المتر يبقى LENGTH.
+test('stock import: kg rows become WEIGHT rolls, meter rows stay LENGTH', () => {
+  const kg = prepareRow({ itemName: 'فرو', quantity: 22.85, unit: 'kg', colorName: 'بيج' } as never, 1);
+  assert.equal(kg.entryBasis, 'WEIGHT'); assert.equal(kg.actualWeightKg, 22.85); assert.equal(kg.lengthM, 22.85); assert.equal(kg.calculatedWeightKg, null);
+  const kgWithDims = prepareRow({ itemName: 'فرو', quantity: 20, unit: 'kg', widthCm: 150, gsm: 200, colorName: 'بيج' } as never, 2);
+  assert.equal(kgWithDims.entryBasis, 'WEIGHT'); assert.equal(kgWithDims.calculatedWeightKg, null, 'لا وزن محسوب لتوب الوزن');
+  const m = prepareRow({ itemName: 'اوكارنيا', quantity: 50, unit: 'متر', widthCm: 150, gsm: 150, colorName: 'ساده' } as never, 3);
+  assert.equal(m.entryBasis, 'LENGTH'); assert.equal(m.actualWeightKg, null); assert.ok((m.calculatedWeightKg ?? 0) > 0);
+});

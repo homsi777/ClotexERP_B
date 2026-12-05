@@ -328,6 +328,8 @@ export interface PreparedRow {
   gsm: number | null;
   actualWeightKg: number | null;
   calculatedWeightKg: number | null;
+  /** WEIGHT = توب مُدخل بالكيلو (كمية الملف = الوزن، يُتابَع بالكيلو فقط كإدخال خامة جديدة)؛ LENGTH = بالمتر. */
+  entryBasis: 'WEIGHT' | 'LENGTH';
   lotNo: string;
   date: string;
   purchaseInvoiceNo: string;
@@ -387,7 +389,9 @@ export function prepareRow(row: StockImportJobRow, rowNo: number, importLayout: 
     gsm: safeGsm > 0 ? safeGsm : null,
     actualWeightKg: safeActualWeightKg > 0 ? safeActualWeightKg : null,
     lotNo: String(row.lotNo ?? '').trim(),
-    calculatedWeightKg: safeCalculatedWeightKg > 0 ? safeCalculatedWeightKg : null,
+    // توب الوزن: لا وزن محسوب (الطول مشتق وليس فعلياً) — مثل إدخال خامة جديدة بالوزن.
+    calculatedWeightKg: isKgRow ? null : (safeCalculatedWeightKg > 0 ? safeCalculatedWeightKg : null),
+    entryBasis: isKgRow && safeActualWeightKg > 0 ? 'WEIGHT' : 'LENGTH',
     date: String(row.date || '').trim(),
     purchaseInvoiceNo: String(row.purchaseInvoiceNo || '').trim(),
     wasClamped:
@@ -643,8 +647,8 @@ export async function advanceStockImportBatch(
              (company_id, barcode, item_id, color_id, supplier_id, warehouse_id,
               length_m, width_cm, gsm, calculated_weight_kg, actual_weight_kg,
               unit_cost, batch_no, purchase_invoice_no, import_batch_id, notes,
-              created_by_user_id, lot_no)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+              created_by_user_id, lot_no, entry_basis)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
            RETURNING id`,
           [
             companyId,
@@ -665,6 +669,7 @@ export async function advanceStockImportBatch(
             notes || null,
             batch.created_by_user_id,
             prepared.lotNo || null,
+            prepared.entryBasis,
           ],
         );
 
