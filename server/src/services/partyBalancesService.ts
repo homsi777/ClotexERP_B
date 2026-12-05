@@ -37,7 +37,7 @@ export const CUSTOMER_LEDGER = `
     FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id AND je.company_id = jl.company_id
    WHERE jl.company_id=$1 AND jl.party_type='CUSTOMER' AND je.status='POSTED' AND je.source_type IN ('MANUAL','OPENING','SYSTEM')`;
 
-const SUPPLIER_LEDGER = `
+export const SUPPLIER_LEDGER = `
   SELECT pi.supplier_id AS party_id, pi.invoice_date AS row_date, 'INVOICE' AS kind, pi.currency_code, 0::numeric AS debit, pi.total_amount AS credit
     FROM purchase_invoices pi WHERE pi.company_id=$1 AND pi.document_status='CONFIRMED'
   UNION ALL

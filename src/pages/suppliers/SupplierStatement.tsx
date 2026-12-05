@@ -1,6 +1,7 @@
 import { DateInput } from '../../components/common/DateInput';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
-import { canSeeFinanceUser } from '../../lib/priceAccess';
+import { canPriceUser, canSeeFinanceUser } from '../../lib/priceAccess';
+import { InvoicePriceEditModal } from '../../components/statements/InvoicePriceEditModal';
 import React, { useMemo, useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from '../../store/useStore';
@@ -87,6 +88,12 @@ const SupplierStatementInner = () => {
   const [payCashboxId, setPayCashboxId] = useState('');
   const [statementRefreshTick, setStatementRefreshTick] = useState(0);
   const [accountStatement, setAccountStatement] = useState<PartyStatementData | null>(null);
+  // تعديل أسعار الفواتير من الكشف (يتطلب صلاحية التسعير؛ الخادم يتحقق أيضاً)
+  const [priceMe, setPriceMe] = useState<AuthUser | null>(null);
+  useEffect(() => { void fetchMe().then(setPriceMe).catch(() => setPriceMe(null)); }, []);
+  const canEditPrices = canPriceUser(priceMe, 'purchases.invoices');
+  const [priceEditInvoiceId, setPriceEditInvoiceId] = useState<string | null>(null);
+
   const [accountStatementLoading, setAccountStatementLoading] = useState(false);
   const [accountStatementError, setAccountStatementError] = useState<string | null>(null);
   // TASK 010 (بشير): ملخص الأرصدة بعملاتها — 'NONE' = شريط مستقل لكل عملة بلا تحويل.
@@ -831,6 +838,13 @@ const SupplierStatementInner = () => {
 
   return (
     <div className="max-w-7xl mx-auto space-y-6">
+      <InvoicePriceEditModal
+        open={Boolean(priceEditInvoiceId)}
+        kind="PURCHASE"
+        invoiceId={priceEditInvoiceId}
+        onClose={() => setPriceEditInvoiceId(null)}
+        onSaved={() => { setPriceEditInvoiceId(null); setStatementRefreshTick((n) => n + 1); }}
+      />
       <A4PreviewModal
         open={printPreviewOpen}
         title={t('print.a4Title')}
@@ -1108,12 +1122,13 @@ const SupplierStatementInner = () => {
                   <th className="px-4 py-3">{t('statementTable.colDebitUsd')}</th>
                   <th className="px-4 py-3">{t('statementTable.colCreditUsd')}</th>
                   <th className="px-4 py-3">{t('statementTable.colBalanceUsd')}</th>
+                  {canEditPrices && <th className="px-4 py-3">الأسعار</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {!accountStatementDisplayRows.length ? (
                   <tr>
-                    <td colSpan={8} className="px-4 py-8 text-center text-slate-500 bg-white">
+                    <td colSpan={9} className="px-4 py-8 text-center text-slate-500 bg-white">
                       {t('statementTable.noMovements')}
                     </td>
                   </tr>
@@ -1174,6 +1189,15 @@ const SupplierStatementInner = () => {
                       <td className="px-4 py-3 font-mono text-slate-900">
                         {row.balance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                       </td>
+                      {canEditPrices && (
+                        <td className="px-4 py-3">
+                          {row.sourceType === 'PURCHASE_INVOICE' && row.sourceId && (
+                            <button type="button" onClick={() => setPriceEditInvoiceId(row.sourceId)} data-testid="statement-edit-prices"
+                              className="rounded-lg bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-800 hover:bg-amber-100">تعديل الأسعار</button>
+                          )}
+                        </td>
+                      )}
+                    
                     </tr>
                     );
                   })

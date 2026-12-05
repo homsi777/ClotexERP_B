@@ -1,10 +1,12 @@
 import type { FastifyPluginAsync } from 'fastify';
+import { z } from 'zod';
 import { getPool } from '../db/pool.js';
 import { canPrice, requireEditOrGrant } from '../middleware/auth.js';
 import { listPricingQueue, maskMoneyRow, unpricedInvoiceBody } from '../services/pricingQueueService.js';
 import { authenticateRequest } from '../middleware/auth.js';
 import { invoiceBodyScopeGuard, invoiceParamScopeGuard } from '../middleware/warehouseScopeGuard.js';
 import { sendError } from '../middleware/errorHandler.js';
+import { applyInvoicePriceEdit, previewInvoicePriceEdit } from '../services/invoicePriceEditService.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import {
   confirmSalesInvoice,
@@ -33,6 +35,19 @@ function foreignKeyViolationMessage(e: unknown): string | null {
   }
   return 'أحد السطور مرتبط بعنصر مخزون غير موجود.';
 }
+
+const priceEditBody = z.object({
+  lines: z.array(z.object({ lineId: z.string().uuid(), unitPrice: z.coerce.number().min(0) })).max(500),
+  dryRun: z.boolean().optional(),
+  note: z.string().max(300).optional(),
+});
+const priceEditError = (reply: any, e: unknown) => {
+  const err = e as { code?: string; message?: string };
+  if (err.code === 'NOT_FOUND') return sendError(reply, 404, err.message || 'غير موجود', 'NOT_FOUND');
+  if (err.code === 'INVALID_STATE') return sendError(reply, 400, err.message || '', 'INVALID_STATE');
+  if (err.code === 'VALIDATION') return sendError(reply, 400, err.message || '', 'VALIDATION');
+  throw e;
+};
 
 export const salesInvoiceRoutes: FastifyPluginAsync = async (app) => {
   app.get('/', { preHandler: authenticateRequest }, async (req, reply) => {
@@ -107,6 +122,38 @@ export const salesInvoiceRoutes: FastifyPluginAsync = async (app) => {
       const err = e as { code?: string; message?: string };
       if (err.code === 'NOT_FOUND') return sendError(reply, 404, err.message || 'غير موجود', 'NOT_FOUND');
       throw e;
+    } finally {
+      client.release();
+    }
+  });
+
+  /**
+   * تعديل أسعار بنود البيع (مؤكدة أو مسودة؛ المستورَدة من البرنامج القديم والحالية): السعر وما يترتب عليه حسابياً فقط —
+   * الكمية وحركة المخزون لا تتغير. dryRun=true يعيد المعاينة (إجمالي جديد وفرق الرصيد) بلا أي كتابة. يتطلب صلاحية التسعير.
+   */
+  app.put('/:id/prices', { preHandler: [authenticateRequest, invoiceParamScopeGuard('sales_invoices')] }, async (req, reply) => {
+    const { companyId, sub: userId } = req.user!;
+    if (!canPrice(req.user, 'sales.invoices')) return sendError(reply, 403, 'تعديل الأسعار يتطلب صلاحية التسعير', 'FORBIDDEN');
+    const { id } = req.params as { id: string };
+    const body = priceEditBody.safeParse(req.body);
+    if (!body.success) return sendError(reply, 400, 'بيانات التعديل غير صالحة', 'VALIDATION');
+    const pool = getPool();
+    if (body.data.dryRun) {
+      try {
+        const { _raw, ...pv } = await previewInvoicePriceEdit(pool, companyId, 'SALES', id, body.data.lines);
+        void _raw;
+        return reply.send({ ok: true, data: pv });
+      } catch (e) { return priceEditError(reply, e); }
+    }
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const data = await applyInvoicePriceEdit(client, companyId, userId, 'SALES', id, body.data.lines, body.data.note);
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data });
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      return priceEditError(reply, e);
     } finally {
       client.release();
     }
