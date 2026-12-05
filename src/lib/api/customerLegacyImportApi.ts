@@ -19,6 +19,8 @@ export async function importCustomerLegacyStatement(
     exchangeRateToUsd?: number;
     openingBalanceDebit: number;
     openingBalanceCredit: number;
+    /** استكمال الناقص من ملف مستورد سابقاً (لا يكرر الموجود). */
+    completeMissing?: boolean;
     rows: LegacyStatementParsedRow[];
   },
 ): Promise<LegacyImportResult> {

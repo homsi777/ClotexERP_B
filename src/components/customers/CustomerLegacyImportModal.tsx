@@ -33,6 +33,7 @@ export function CustomerLegacyImportModal({ open, customerId, onClose, onImporte
   const [importing, setImporting] = useState(false);
   const [currencies, setCurrencies] = useState<ExchangeRateDto[]>([]);
   const [currencyCode, setCurrencyCode] = useState('USD');
+  const [completeMissing, setCompleteMissing] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -77,6 +78,7 @@ export function CustomerLegacyImportModal({ open, customerId, onClose, onImporte
         exchangeRateToUsd: rate,
         openingBalanceDebit: parsed.openingBalanceDebit,
         openingBalanceCredit: parsed.openingBalanceCredit,
+        completeMissing,
         rows: parsed.rows,
       });
       setResult(res);
@@ -133,6 +135,7 @@ export function CustomerLegacyImportModal({ open, customerId, onClose, onImporte
                 {t('modal.importSuccess', { invoices: result.invoicesCreated, journals: result.journalEntriesCreated })}
               </div>
               {result.openingBalancePosted && <div>{t('modal.openingBalancePosted')}</div>}
+              {typeof (result as { alreadyPresent?: number }).alreadyPresent === 'number' && <div className="text-slate-600">موجود مسبقاً وتُجوزت: {(result as { alreadyPresent?: number }).alreadyPresent} مستنداً</div>}
               {result.rateSource === 'UNKNOWN' && <div className="text-amber-700">لم يتوفر سعر صرف لهذه العملة: الكشف والقيود بالعملة الأصلية، والمكافئ بالدولار غير دقيق حتى تُضبط أسعار الصرف.</div>}
               {result.skipped.length > 0 && (
                 <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs font-normal text-amber-800">
@@ -182,6 +185,10 @@ export function CustomerLegacyImportModal({ open, customerId, onClose, onImporte
                     ))}
                   </select>
                 </div>
+                <label className="flex items-center gap-2 self-end rounded-lg bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900" data-testid="legacy-complete-missing">
+                  <input type="checkbox" checked={completeMissing} onChange={(e) => setCompleteMissing(e.target.checked)} />
+                  استكمال الناقص (ملف مستورد سابقاً: يستورد ما لم يُستورد منه فقط دون تكرار الموجود)
+                </label>
                 {currencyCode !== 'USD' && (
                   <p className="self-end rounded-lg bg-sky-50 px-3 py-2 text-[11px] font-bold text-sky-800" data-testid="import-native-currency-note">
                     تبقى كل الحركات والرصيد بعملة الملف ({currencyCode}) كما أُدخلت، بلا سعر صرف ولا تحويل للدولار.

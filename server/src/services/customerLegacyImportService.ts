@@ -54,9 +54,13 @@ export type ImportLegacyStatementInput = {
   rows: LegacyImportRowInput[];
   openingBalanceDebit?: number;
   openingBalanceCredit?: number;
+  /** استكمال الناقص: يُستورد من الملف ما لم يُستورد بعد فقط (فواتير/قيود/رصيد افتتاحي)، دون تكرار ما هو موجود. */
+  completeMissing?: boolean;
 };
 
 export type ImportLegacyStatementResult = {
+  /** عدد مستندات الملف الموجودة مسبقاً وتُجوزت عند «استكمال الناقص». */
+  alreadyPresent?: number;
   invoicesCreated: number;
   journalEntriesCreated: number;
   openingBalancePosted: boolean;
@@ -152,8 +156,28 @@ export async function importLegacyStatementAsRealRecords(
   }
 
   const legacyImportKey = `${input.customerId}:${input.fileName.trim()}`;
-  if (await alreadyImported(client, input.companyId, legacyImportKey)) {
-    fail('هذا الملف مستورد مسبقاً لهذا العميل', 'DUPLICATE');
+  const wasImported = await alreadyImported(client, input.companyId, legacyImportKey);
+  if (wasImported && !input.completeMissing) {
+    fail('هذا الملف مستورد مسبقاً لهذا العميل — فعّل «استكمال الناقص» لاستيراد ما لم يُستورد منه فقط', 'DUPLICATE');
+  }
+  // استكمال الناقص: مستندات الملف الموجودة فعلاً (بالرقم الأصلي) لا تُكرَّر
+  const presentInvoiceNos = new Set<string>();
+  const presentJournals = new Set<string>();
+  let openingAlreadyPosted = false;
+  let alreadyPresent = 0;
+  if (input.completeMissing) {
+    const inv = await client.query<{ notes: string }>(
+      `SELECT notes FROM sales_invoices WHERE company_id=$1 AND customer_id=$2 AND notes LIKE 'مستورد من كشف حساب قديم — رقم المستند الأصلي: %'`,
+      [input.companyId, input.customerId]);
+    for (const r of inv.rows) presentInvoiceNos.add(String(r.notes).split('رقم المستند الأصلي: ')[1]?.trim() ?? '');
+    const je = await client.query<{ description: string }>(
+      `SELECT description FROM journal_entries WHERE company_id=$1 AND description LIKE $2`,
+      [input.companyId, `% — مستورد من ${input.fileName}`]);
+    for (const r of je.rows) presentJournals.add(r.description);
+    const op = await client.query(
+      `SELECT 1 FROM journal_entries WHERE company_id=$1 AND source_type='OPENING' AND description=$2 LIMIT 1`,
+      [input.companyId, `رصيد افتتاحي من استيراد كشف حساب: ${input.fileName}`]);
+    openingAlreadyPosted = op.rows.length > 0;
   }
 
   const groups = groupRowsByHeader(input.rows);
@@ -184,6 +208,7 @@ export async function importLegacyStatementAsRealRecords(
     const docNo = group.header.documentNo || `row-${group.header.rowIndex}`;
     const docDate = group.header.documentDate || todayYmd();
 
+    if (docType === 'فاتورة بيع' && presentInvoiceNos.has(String(docNo))) { alreadyPresent++; continue; }
     if (docType === 'فاتورة بيع') {
       const lines = group.details
         .filter((d) => (d.quantity ?? 0) > 0 || (d.lineTotal ?? 0) > 0)
@@ -193,11 +218,18 @@ export async function importLegacyStatementAsRealRecords(
           const lineTotal = Number(d.lineTotal ?? quantity * unitPrice);
           if (quantity > 0 && unitPrice <= 0 && lineTotal > 0) unitPrice = round2(lineTotal / quantity);
           if (quantity <= 0 && lineTotal > 0) quantity = 1;
+          // تقريب كمية×سعر (مثل 42.5×0.01=0.425 مقابل 0.42 بالملف): نضبط السعر ليطابق إجمالي البند فلا تُرفض الفاتورة
+          if (quantity > 0 && Math.abs(round2(quantity * unitPrice) - round2(lineTotal)) > 0.004) {
+            const adj = Math.round((lineTotal / quantity) * 10000) / 10000;
+            if (Math.abs(round2(quantity * adj) - round2(lineTotal)) <= 0.004) unitPrice = adj;
+          }
           return {
             fabricRollId: null,
             description: d.description || 'بند مستورد من كشف حساب',
             quantity,
             unit: normalizeUnit(d.unit),
+            // قماش بالكيلو (مثل الفرو): يُعامَل كبند قماش لا خيط، فلا يُشترط ربطه بدفعة خيط عند تأكيد الفاتورة المستوردة
+            commodityType: normalizeUnit(d.unit) === 'kg' ? ('FABRIC' as const) : ('YARN' as const),
             unitPrice,
             lineDiscount: 0,
             lineTax: 0,
@@ -212,12 +244,20 @@ export async function importLegacyStatementAsRealRecords(
             },
           };
         });
+      let asJournal = false;
       if (!lines.length) {
-        skipped.push(`فاتورة بيع ${docNo} (صف ${group.header.rowIndex}): بلا بنود صالحة`);
-        continue;
+        if (headerDebit > 0 || headerCredit > 0) {
+          asJournal = true; // مثل «خصم ممنوح»: لا بنود، لكن لها أثر على الرصيد فيُسجَّل كقيد بقيمته
+          skipped.push(`فاتورة بيع ${docNo} (صف ${group.header.rowIndex}): بلا بنود — سُجِّلت كقيد بقيمتها`);
+        } else {
+          skipped.push(`فاتورة بيع ${docNo} (صف ${group.header.rowIndex}): بلا بنود وبلا قيمة`);
+          continue;
+        }
       }
+      if (!asJournal) {
       const subtotal = round2(lines.reduce((s, l) => s + l.lineTotal, 0));
       const totalAmount = headerDebit > 0 ? round2(headerDebit) : subtotal;
+      await client.query('SAVEPOINT legacy_inv');
       try {
         await createSalesInvoice(client, input.companyId, input.userId, {
           invoiceNo: 'AUTO',
@@ -238,11 +278,16 @@ export async function importLegacyStatementAsRealRecords(
           confirm: true,
           lines,
         });
+        await client.query('RELEASE SAVEPOINT legacy_inv');
         invoicesCreated++;
       } catch (err) {
-        skipped.push(`فاتورة بيع ${docNo} (صف ${group.header.rowIndex}): ${err instanceof Error ? err.message : 'خطأ غير معروف'}`);
+        // تعذّر تأكيد الفاتورة ببنودها: نتراجع عنها وحدها ونُسجّل قيمتها كقيد حتى لا يضيع أثرها على الرصيد
+        await client.query('ROLLBACK TO SAVEPOINT legacy_inv');
+        asJournal = true;
+        skipped.push(`فاتورة بيع ${docNo} (صف ${group.header.rowIndex}): ${err instanceof Error ? err.message : 'خطأ غير معروف'} — سُجِّلت كقيد بقيمتها`);
       }
-      continue;
+      }
+      if (!asJournal) continue;
     }
 
     // كل الأنواع الأخرى (مرتجع بيع/شراء/مرتجع شراء/قيد مالي) → قيد محاسبي متوازن
@@ -260,7 +305,9 @@ export async function importLegacyStatementAsRealRecords(
     }
 
     const description = `${docType || 'قيد مستورد'} ${docNo} — مستورد من ${input.fileName}`;
+    if (presentJournals.has(description)) { alreadyPresent++; continue; }
 
+    await client.query('SAVEPOINT legacy_je');
     try {
       await postManualJournal(client, {
         companyId: input.companyId,
@@ -272,8 +319,10 @@ export async function importLegacyStatementAsRealRecords(
           { glAccountId: clearingId, debit: usdCredit, credit: usdDebit, description, currencyCode },
         ],
       });
+      await client.query('RELEASE SAVEPOINT legacy_je');
       journalEntriesCreated++;
     } catch (err) {
+      await client.query('ROLLBACK TO SAVEPOINT legacy_je');
       skipped.push(`${docType || 'قيد'} ${docNo} (صف ${group.header.rowIndex}): ${err instanceof Error ? err.message : 'خطأ غير معروف'}`);
     }
   }
@@ -281,7 +330,7 @@ export async function importLegacyStatementAsRealRecords(
   let openingBalancePosted = false;
   const openingDebit = round2(input.openingBalanceDebit ?? 0);
   const openingCredit = round2(input.openingBalanceCredit ?? 0);
-  if (openingDebit > 0 || openingCredit > 0) {
+  if ((openingDebit > 0 || openingCredit > 0) && !openingAlreadyPosted) {
     const direction: 'DEBIT' | 'CREDIT' = openingDebit >= openingCredit ? 'DEBIT' : 'CREDIT';
     const amount = direction === 'DEBIT' ? openingDebit : openingCredit;
     try {
@@ -301,5 +350,5 @@ export async function importLegacyStatementAsRealRecords(
     }
   }
 
-  return { invoicesCreated, journalEntriesCreated, openingBalancePosted, skipped, rateSource };
+  return { invoicesCreated, journalEntriesCreated, openingBalancePosted, skipped, rateSource, ...(input.completeMissing ? { alreadyPresent } : {}) };
 }
