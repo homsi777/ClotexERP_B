@@ -1,0 +1,183 @@
+import type { Pool, PoolClient } from 'pg';
+import { CUSTOMER_LEDGER, SUPPLIER_LEDGER } from './partyBalancesService.js';
+import { insertPartyActivityLog } from './partyActivityLogService.js';
+import { GL_KEYS, getGlAccountIdByKey } from './glCoaService.js';
+
+type Db = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
+export type PriceEditKind = 'SALES' | 'PURCHASE';
+
+const EPS = 1e-4;
+const round2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
+const round4 = (n: number) => Math.round((Number(n) || 0) * 10000) / 10000;
+const fail = (message: string, code: string): never => { throw Object.assign(new Error(message), { code }); };
+
+const CFG = {
+  SALES: {
+    inv: 'sales_invoices', lines: 'sales_invoice_lines', price: 'unit_price', priceUsd: 'unit_price_usd', party: 'customer_id', partyTable: 'customers',
+    partyType: 'CUSTOMER' as const, glSource: 'SALES_INVOICE', ledger: CUSTOMER_LEDGER, noun: 'فاتورة البيع', balanceSign: 1,
+  },
+  PURCHASE: {
+    inv: 'purchase_invoices', lines: 'purchase_invoice_lines', price: 'unit_cost', priceUsd: 'unit_cost_usd', party: 'supplier_id', partyTable: 'suppliers',
+    partyType: 'SUPPLIER' as const, glSource: 'PURCHASE_INVOICE', ledger: SUPPLIER_LEDGER, noun: 'فاتورة الشراء', balanceSign: 1,
+  },
+} as const;
+
+export interface PriceEditLineInput { lineId: string; unitPrice: number }
+
+export interface PriceEditPreview {
+  kind: PriceEditKind;
+  invoiceId: string;
+  invoiceNo: string;
+  status: string;
+  currency: string;
+  partyId: string;
+  partyName: string;
+  lines: Array<{
+    lineId: string; lineNo: number; description: string; quantity: number; unit: string;
+    oldPrice: number; newPrice: number; oldTotal: number; newTotal: number; changed: boolean;
+  }>;
+  totals: { oldSubtotal: number; newSubtotal: number; oldTotal: number; newTotal: number; diff: number; paid: number; oldRemaining: number; newRemaining: number };
+  /** رصيد الطرف بعملة الفاتورة قبل/بعد (للعميل: مدين موجب؛ للمورد: دائن موجب = علينا له). */
+  balance: { currency: string; before: number; after: number; side: 'العميل مدين' | 'مستحق للمورد' };
+  willUpdateLedger: boolean;
+}
+
+/** يحسب أثر تغيير الأسعار (دون أي كتابة) ويتحقق من الشروط. الكمية وحركة المخزون لا تتغير أبداً. */
+export async function previewInvoicePriceEdit(
+  db: Db, companyId: string, kind: PriceEditKind, invoiceId: string, edits: PriceEditLineInput[], opts: { forUpdate?: boolean } = {},
+): Promise<PriceEditPreview & { _raw: { rate: number; usdConverted: boolean; entryId: string | null } }> {
+  const c = CFG[kind];
+  const inv = (await db.query<Record<string, any>>(
+    `SELECT * FROM ${c.inv} WHERE id=$1 AND company_id=$2 ${opts.forUpdate ? 'FOR UPDATE' : ''}`, [invoiceId, companyId])).rows[0];
+  if (!inv) fail(`${c.noun} غير موجودة`, 'NOT_FOUND');
+  if (inv.document_status === 'VOIDED') fail('لا يمكن تعديل أسعار فاتورة ملغاة', 'INVALID_STATE');
+  const party = (await db.query<{ name: string }>(`SELECT name FROM ${c.partyTable} WHERE id=$1 AND company_id=$2`, [inv[c.party], companyId])).rows[0];
+  const lines = (await db.query<Record<string, any>>(
+    `SELECT id, line_no, description, quantity, unit, ${c.price} AS price, line_total FROM ${c.lines} WHERE invoice_id=$1 AND company_id=$2 ORDER BY line_no`, [invoiceId, companyId])).rows;
+  const editMap = new Map<string, number>();
+  for (const e of edits) {
+    if (!lines.some((l) => l.id === e.lineId)) fail('بند لا يتبع هذه الفاتورة', 'VALIDATION');
+    const p = Number(e.unitPrice);
+    if (!Number.isFinite(p) || p < 0) fail('السعر يجب أن يكون رقماً غير سالب', 'VALIDATION');
+    editMap.set(e.lineId, round4(p));
+  }
+  const outLines = lines.map((l) => {
+    const oldPrice = Number(l.price);
+    const newPrice = editMap.has(l.id) ? editMap.get(l.id)! : oldPrice;
+    const qty = Number(l.quantity);
+    const delta = round2(qty * newPrice) - round2(qty * oldPrice);
+    const changed = Math.abs(newPrice - oldPrice) > 1e-6;
+    return {
+      lineId: String(l.id), lineNo: Number(l.line_no), description: String(l.description ?? ''), quantity: qty, unit: String(l.unit),
+      oldPrice, newPrice, oldTotal: Number(l.line_total), newTotal: round2(Number(l.line_total) + (changed ? delta : 0)), changed,
+    };
+  });
+  const sumDelta = round2(outLines.reduce((s, l) => s + (l.newTotal - l.oldTotal), 0));
+  const oldTotal = Number(inv.total_amount);
+  const newTotal = round2(oldTotal + sumDelta);
+  const paid = Number(inv.paid_amount);
+  if (newTotal + EPS < paid) fail('إجمالي الفاتورة بعد التعديل أقل من المبلغ المسدَّد — عدّل السندات أولاً', 'VALIDATION');
+  if (newTotal < 0) fail('إجمالي الفاتورة بعد التعديل سالب', 'VALIDATION');
+
+  const currency = String(inv.currency_code || 'USD').toUpperCase();
+  const confirmed = inv.document_status === 'CONFIRMED';
+  // رصيد الطرف الحالي بعملة الفاتورة (من نفس مصدر كشف الحساب)
+  const bal = (await db.query<{ d: string; c: string }>(
+    `SELECT COALESCE(SUM(debit),0) AS d, COALESCE(SUM(credit),0) AS c FROM (${c.ledger}) l WHERE party_id=$2 AND currency_code=$3`,
+    [companyId, inv[c.party], currency])).rows[0];
+  const before = round2(kind === 'SALES' ? Number(bal.d) - Number(bal.c) : Number(bal.c) - Number(bal.d));
+  const after = round2(before + (confirmed ? sumDelta : 0));
+  const usdConverted = inv.usd_converted !== false;
+  const rate = usdConverted && Number(inv.exchange_rate_to_usd) > 0 ? Number(inv.exchange_rate_to_usd) : 0;
+  const entry = confirmed
+    ? (await db.query<{ id: string }>(`SELECT id FROM journal_entries WHERE company_id=$1 AND source_type=$2 AND source_id=$3 ORDER BY created_at LIMIT 1`, [companyId, c.glSource, invoiceId])).rows[0]
+    : undefined;
+  return {
+    kind, invoiceId, invoiceNo: String(inv.invoice_no), status: String(inv.document_status), currency,
+    partyId: String(inv[c.party]), partyName: party?.name ?? '', lines: outLines,
+    totals: {
+      oldSubtotal: Number(inv.subtotal), newSubtotal: round2(Number(inv.subtotal) + sumDelta), oldTotal, newTotal, diff: sumDelta, paid,
+      oldRemaining: Number(inv.remaining_amount), newRemaining: round2(newTotal - paid),
+    },
+    balance: { currency, before, after, side: kind === 'SALES' ? 'العميل مدين' : 'مستحق للمورد' },
+    willUpdateLedger: confirmed,
+    _raw: { rate, usdConverted, entryId: entry?.id ?? null },
+  };
+}
+
+/**
+ * يطبّق تعديل الأسعار: يعيد حساب إجمالي البنود والفاتورة (دلتا فوق قيم الخصم/الضريبة الحالية) والمكافئ بالدولار،
+ * ويحدّث قيد الذمم/الإيراد (أو المخزون/الذمة بالشراء) الأصلي نفسه دون المساس بقيود التكلفة، وبلا أي تغيير بالكمية أو الحركات.
+ * السعر قبل/بعد يُحفظ ببند الفاتورة وبسجل نشاط الطرف.
+ */
+export async function applyInvoicePriceEdit(
+  client: PoolClient, companyId: string, userId: string | null, kind: PriceEditKind, invoiceId: string, edits: PriceEditLineInput[], note?: string,
+): Promise<PriceEditPreview> {
+  const c = CFG[kind];
+  const pv = await previewInvoicePriceEdit(client, companyId, kind, invoiceId, edits, { forUpdate: true });
+  const changed = pv.lines.filter((l) => l.changed);
+  if (!changed.length) fail('لا تغيير بالأسعار', 'VALIDATION');
+  const { rate, usdConverted, entryId } = pv._raw;
+  const usd = (n: number) => (rate > 0 ? round2(n / rate) : 0);
+  const usd4 = (n: number) => (rate > 0 ? round4(n / rate) : 0);
+  const at = new Date().toISOString();
+
+  for (const l of changed) {
+    const hist = { at, by: userId, from: l.oldPrice, to: l.newPrice, totalFrom: l.oldTotal, totalTo: l.newTotal, ...(note ? { note } : {}) };
+    await client.query(
+      `UPDATE ${c.lines} SET ${c.price}=$3, ${c.priceUsd}=$4, line_total=$5, line_total_usd=$6,
+         metadata = jsonb_set(COALESCE(metadata,'{}'::jsonb), '{priceEdits}', COALESCE(metadata->'priceEdits','[]'::jsonb) || $7::jsonb, true)
+       WHERE id=$1 AND company_id=$2`,
+      [l.lineId, companyId, l.newPrice, usd4(l.newPrice), l.newTotal, usd(l.newTotal), JSON.stringify([hist])]);
+    if (kind === 'PURCHASE') {
+      // تكلفة الثوب المرتبط بالبند تتبع سعر الشراء الجديد (قيمة فقط؛ الكمية والحركات كما هي)
+      await client.query(
+        `UPDATE fabric_rolls SET unit_cost=$3
+          WHERE company_id=$1 AND purchase_invoice_id=$4
+            AND (purchase_invoice_line_id=$2 OR id=(SELECT fabric_roll_id FROM purchase_invoice_lines WHERE id=$2 AND company_id=$1))`,
+        [companyId, l.lineId, l.newPrice, invoiceId]);
+    }
+  }
+
+  const t = pv.totals;
+  const remaining = Math.max(0, t.newRemaining);
+  const paymentStatus = remaining <= EPS ? 'paid' : t.paid > EPS ? 'partial' : 'unpaid';
+  await client.query(
+    `UPDATE ${c.inv} SET subtotal=$3, subtotal_usd=$4, total_amount=$5, total_amount_usd=$6,
+       remaining_amount=$7, remaining_amount_usd=$8, payment_status=$9, updated_by_user_id=$10, updated_at=now()
+     WHERE id=$1 AND company_id=$2`,
+    [invoiceId, companyId, t.newSubtotal, usd(t.newSubtotal), t.newTotal, usd(t.newTotal), remaining, usd(remaining), paymentStatus, userId]);
+
+  if (pv.willUpdateLedger) {
+    const ledgerTotal = usdConverted ? usd(t.newTotal) : t.newTotal;
+    if (entryId) {
+      if (kind === 'SALES') {
+        const rev = await getGlAccountIdByKey(client, companyId, GL_KEYS.SALES_REVENUE);
+        await client.query(
+          `UPDATE journal_lines SET
+             debit = CASE WHEN party_type='CUSTOMER' AND debit>0 THEN $2 ELSE debit END,
+             credit = CASE WHEN gl_account_id=$3 AND credit>0 THEN $2 ELSE credit END
+           WHERE entry_id=$1 AND ((party_type='CUSTOMER' AND debit>0) OR (gl_account_id=$3 AND credit>0))`,
+          [entryId, ledgerTotal, rev]);
+      } else {
+        const inventory = await getGlAccountIdByKey(client, companyId, GL_KEYS.INVENTORY);
+        await client.query(
+          `UPDATE journal_lines SET
+             debit = CASE WHEN gl_account_id=$3 AND debit>0 THEN $2 ELSE debit END,
+             credit = CASE WHEN party_type='SUPPLIER' AND credit>0 THEN $2 ELSE credit END
+           WHERE entry_id=$1 AND ((gl_account_id=$3 AND debit>0) OR (party_type='SUPPLIER' AND credit>0))`,
+          [entryId, ledgerTotal, inventory]);
+      }
+    }
+  }
+
+  await insertPartyActivityLog(client, {
+    companyId, partyType: c.partyType, partyId: pv.partyId, partyName: pv.partyName, activityType: 'PRICE_EDIT',
+    description: `تعديل أسعار ${c.noun} ${pv.invoiceNo}: ${changed.length} بند — الإجمالي من ${t.oldTotal} إلى ${t.newTotal} ${pv.currency}`
+      + ` (${changed.map((l) => `${l.description || `#${l.lineNo}`}: ${l.oldPrice}→${l.newPrice}`).join('، ').slice(0, 400)})`,
+    userId, referenceType: c.glSource, referenceId: invoiceId, referenceNo: pv.invoiceNo, amount: t.diff, currencyCode: pv.currency,
+  });
+  const { _raw, ...out } = pv;
+  void _raw;
+  return out;
+}
