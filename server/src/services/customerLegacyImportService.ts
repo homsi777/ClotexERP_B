@@ -96,28 +96,6 @@ function groupRowsByHeader(rows: LegacyImportRowInput[]): HeaderGroup[] {
   return order.map((key) => byHeader.get(key)!);
 }
 
-async function resolveOrCreateLegacyPurchaseSupplier(
-  client: PoolClient,
-  companyId: string,
-  baseName: string,
-): Promise<string> {
-  const name = `${baseName} - مشتريات قديمة`;
-  const existing = await client.query(`SELECT id FROM suppliers WHERE company_id = $1 AND name = $2 LIMIT 1`, [
-    companyId,
-    name,
-  ]);
-  if (existing.rows.length) return existing.rows[0].id;
-
-  const code = `LEGACY-SUP-${Date.now().toString(36).toUpperCase()}`;
-  const ins = await client.query(
-    `INSERT INTO suppliers (company_id, code, name, is_processing_party)
-     VALUES ($1, $2, $3, false)
-     RETURNING id`,
-    [companyId, code, name],
-  );
-  return ins.rows[0].id;
-}
-
 async function assertCustomerBelongsToCompany(client: PoolClient, companyId: string, customerId: string): Promise<string> {
   const row = await client.query(`SELECT id, name FROM customers WHERE id = $1 AND company_id = $2`, [customerId, companyId]);
   if (!row.rows.length) fail('العميل غير موجود', 'NOT_FOUND');
@@ -135,9 +113,8 @@ async function alreadyImported(client: PoolClient, companyId: string, legacyImpo
 /** يستورد كشف حساب تفصيلي (قديم) كسجلات محاسبية حقيقية: فاتورة بيع حقيقية بكل
  * بنودها لكل "فاتورة بيع"، وقيد محاسبي متوازن لكل مستند آخر (مرتجع بيع/شراء/
  * مرتجع شراء/قيد مالي)، ورصيد افتتاحي حقيقي من صف "رصيد لتاريخه" — كل هذا يظهر
- * فوراً بكشف الحساب العادي (لا أرشيف منفصل). بنود الشراء تُسجَّل تحت مورّد عام
- * واحد منفصل كلياً عن حساب العميل (AR)، لا كفاتورة شراء حقيقية (تفادياً لإنشاء
- * أثواب/دفعات مخزون وهمية — `confirmPurchaseInvoice` لا يدعم سطور "قيمة فقط"). */
+ * فوراً بكشف الحساب العادي (لا أرشيف منفصل). بنود الشراء/مرتجع الشراء بالكشف تُحمَّل على حساب العميل نفسه
+ * (بمدين/دائن الملف) كقيود، لا كفاتورة شراء حقيقية (تفادياً لإنشاء أثواب/دفعات مخزون وهمية). */
 export async function importLegacyStatementAsRealRecords(
   client: PoolClient,
   input: ImportLegacyStatementInput,
@@ -187,16 +164,7 @@ export async function importLegacyStatementAsRealRecords(
 
   await ensureCompanyOpeningBalanceGlAccount(client, input.companyId);
   const arId = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.AR);
-  const apId = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.AP);
   const clearingId = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.OPENING_BALANCE_EQUITY);
-
-  let legacySupplierId: string | null = null;
-  async function supplierId(): Promise<string> {
-    if (!legacySupplierId) {
-      legacySupplierId = await resolveOrCreateLegacyPurchaseSupplier(client, input.companyId, customerName);
-    }
-    return legacySupplierId;
-  }
 
   for (const group of groups) {
     const docType = group.header.documentType?.trim() || '';
@@ -291,10 +259,11 @@ export async function importLegacyStatementAsRealRecords(
     }
 
     // كل الأنواع الأخرى (مرتجع بيع/شراء/مرتجع شراء/قيد مالي) → قيد محاسبي متوازن
-    const isPurchaseSide = docType === 'فاتورة شراء' || docType === 'فاتورة مرتجع شراء';
-    const partyAccountId = isPurchaseSide ? apId : arId;
-    const partyType = isPurchaseSide ? 'SUPPLIER' : 'CUSTOMER';
-    const partyId = isPurchaseSide ? await supplierId() : input.customerId;
+    // كل أنواع المستندات (ومنها «فاتورة شراء/مرتجع شراء» بالكشف) تُحمَّل على حساب العميل نفسه بمدين/دائن الملف،
+    // فيطابق رصيد العميل رصيد الملف مباشرة (لا مورد تقني منفصل).
+    const partyAccountId = arId;
+    const partyType = 'CUSTOMER';
+    const partyId = input.customerId;
 
     // القيد بالعملة الأصلية (لا تحويل للدولار): فلا تظهر عملة ثانية بكشف الحساب لملف بعملة واحدة
     const usdDebit = round2(headerDebit);
