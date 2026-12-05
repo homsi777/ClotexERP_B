@@ -121,7 +121,14 @@ const CustomerStatementInner = () => {
   // TASK 010 (بشير): 'NONE' = بلا عملة عرض مختلفة (شريط مستقل لكل عملة بالملخص)؛
   // جدول الكشف نفسه يبقى بسلوك TASK 004 (دولار) كما كان دون تغيير.
   const [displayChoice, setDisplayChoice] = useState<string>('NONE');
-  const displayCurrency = displayChoice === 'NONE' ? 'USD' : displayChoice;
+  // عميل بعملة واحدة غير الدولار (مثل استيراد كشفه بالجنيه): يُعرض كشفه بعملته الأصلية كما أُدخل، بلا تحويل للدولار ولا سعر صرف.
+  // عند اختيار عملة عرض صريحة يعود السلوك السابق (قيم الخادم بالدولار ثم تحويل للعرض).
+  const nativeCurrency = useMemo(() => {
+    const list = statementByCurrency?.byCurrency ?? [];
+    return list.length === 1 && String(list[0].currency).toUpperCase() !== 'USD' ? String(list[0].currency).toUpperCase() : null;
+  }, [statementByCurrency]);
+  const nativeFetchCurrency = displayChoice === 'NONE' ? nativeCurrency : null;
+  const displayCurrency = displayChoice === 'NONE' ? (nativeCurrency ?? 'USD') : displayChoice;
 
   useEffect(() => {
     let cancelled = false;
@@ -348,7 +355,7 @@ const CustomerStatementInner = () => {
     setAccountStatementError(null);
     void (async () => {
       try {
-        const res = await getCustomerStatement(selectedCustomerId, { fromDate, toDate });
+        const res = await getCustomerStatement(selectedCustomerId, { fromDate, toDate, ...(nativeFetchCurrency ? { currency: nativeFetchCurrency } : {}) });
         if (cancelled) return;
         setAccountStatement(res.data);
       } catch (e) {
@@ -362,7 +369,7 @@ const CustomerStatementInner = () => {
     return () => {
       cancelled = true;
     };
-  }, [selectedCustomerId, fromDate, toDate, voucherRefreshTick]);
+  }, [selectedCustomerId, fromDate, toDate, voucherRefreshTick, nativeFetchCurrency]);
 
   // سياسة العملات (بشير) — البند 2: جلب مستقل تماماً عن accountStatement
   // أعلاه (TASK 004) — نفس محفّزات التحميل (العميل/الفترة/تحديث السندات)
@@ -433,11 +440,11 @@ const CustomerStatementInner = () => {
   const itemDetailCurrencyLabel =
     accountStatement?.rows?.[0]?.currency || partyVouchers[0]?.currency_code || 'USD';
   const displayRate = useMemo(() => {
-    if (displayCurrency === 'USD') return 1;
+    if (displayCurrency === 'USD' || nativeFetchCurrency) return 1;
     const row = exchangeRates.find((r) => r.currency_code === displayCurrency);
     const rate = row ? Number(row.exchange_rate_to_usd) : NaN;
     return Number.isFinite(rate) && rate > 0 ? rate : 1;
-  }, [displayCurrency, exchangeRates]);
+  }, [displayCurrency, exchangeRates, nativeFetchCurrency]);
 
   // نسخة معروضة فقط من كشف الحساب: نفس البيانات تماماً، لكن totals/
   // openingBalance/rows[].debit|credit|balance مُحوَّلة بسعر الصرف المركزي

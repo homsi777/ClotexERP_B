@@ -277,22 +277,26 @@ export async function importCustomerOpeningBalances(
     companyId: string; userId: string | null; currencyCode: string; asOfDate: string;
     createMissing: boolean; canCreateCustomers: boolean; dryRun: boolean; fileName?: string | null;
     rows: CustomerOpeningImportRow[];
+    /** الطرف: عملاء (افتراضي) أو موردون — نفس المنطق والمعاينة والتخطّي. */
+    partyKind?: 'CUSTOMER' | 'SUPPLIER';
   },
 ): Promise<CustomerOpeningImportResult> {
+  const partyKind = input.partyKind ?? 'CUSTOMER';
+  const table = partyKind === 'CUSTOMER' ? 'customers' : 'suppliers';
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.asOfDate)) fail('تاريخ غير صالح', 'VALIDATION');
   const cur = (input.currencyCode || 'USD').trim().toUpperCase();
   const okCur = await client.query('SELECT 1 FROM currencies WHERE code=$1', [cur]);
   if (!okCur.rows.length) fail(`العملة ${cur} غير معرّفة`, 'VALIDATION');
 
-  const customers = (await client.query<{ id: string; name: string }>('SELECT id, name FROM customers WHERE company_id=$1', [input.companyId])).rows;
+  const customers = (await client.query<{ id: string; name: string }>(`SELECT id, name FROM ${table} WHERE company_id=$1`, [input.companyId])).rows;
   const byName = new Map<string, string>();
   for (const c of customers) { const k = normName(c.name); if (!byName.has(k)) byName.set(k, c.id); }
   const active = new Set((await client.query<{ subject_id: string }>(
-    `SELECT subject_id FROM opening_balances WHERE company_id=$1 AND kind='CUSTOMER' AND currency_code=$2 AND status='ACTIVE'`, [input.companyId, cur])).rows.map((r) => r.subject_id));
+    `SELECT subject_id FROM opening_balances WHERE company_id=$1 AND kind='${partyKind}' AND currency_code=$2 AND status='ACTIVE'`, [input.companyId, cur])).rows.map((r) => r.subject_id));
   // قيود افتتاحية قديمة (قبل السجل الموحّد) بنفس العملة: لا تُكرَّر فوقها
   const legacy = new Set((await client.query<{ party_id: string }>(
     `SELECT DISTINCT jl.party_id FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id AND je.company_id = jl.company_id
-      WHERE jl.company_id=$1 AND jl.party_type='CUSTOMER' AND jl.currency_code=$2 AND je.source_type='OPENING' AND je.status='POSTED'
+      WHERE jl.company_id=$1 AND jl.party_type='${partyKind}' AND jl.currency_code=$2 AND je.source_type='OPENING' AND je.status='POSTED'
         AND je.id NOT IN (SELECT journal_entry_id FROM opening_balances WHERE journal_entry_id IS NOT NULL AND company_id=$1)
         AND je.id NOT IN (SELECT void_entry_id FROM opening_balances WHERE void_entry_id IS NOT NULL AND company_id=$1)`, [input.companyId, cur])).rows.map((r) => r.party_id));
 
@@ -326,21 +330,21 @@ export async function importCustomerOpeningBalances(
       let customerId = l.customerId;
       if (l.status === 'CREATE') {
         seq += 1;
-        const code = `CUS-${Date.now().toString(36).toUpperCase().slice(-5)}${String(seq).padStart(3, '0')}`;
+        const code = `${partyKind === 'CUSTOMER' ? 'CUS' : 'SUP'}-${Date.now().toString(36).toUpperCase().slice(-5)}${String(seq).padStart(3, '0')}`;
         const ins = await client.query<{ id: string }>(
-          `INSERT INTO customers(company_id, code, name, notes) VALUES ($1,$2,$3,$4) RETURNING id`,
+          `INSERT INTO ${table}(company_id, code, name, notes) VALUES ($1,$2,$3,$4) RETURNING id`,
           [input.companyId, code, l.name, 'أُنشئ من استيراد الأرصدة الافتتاحية (Excel)']);
         customerId = ins.rows[0].id;
         l.customerId = customerId;
       }
       await postOpeningBalance(client, {
-        companyId: input.companyId, userId: input.userId, kind: 'CUSTOMER', subjectId: customerId!, currencyCode: cur,
+        companyId: input.companyId, userId: input.userId, kind: partyKind, subjectId: customerId!, currencyCode: cur,
         amount: l.amount, side: l.side, asOfDate: input.asOfDate, notes: input.fileName ? `استيراد ${input.fileName}` : 'استيراد Excel',
       });
     }
     const n = lines.filter((l) => l.status === 'READY' || l.status === 'CREATE').length;
     await audit(client, input.companyId, input.userId, 'OPENING_BALANCE_IMPORT', randomUUID(), {
-      kind: 'CUSTOMER', currency: cur, asOfDate: input.asOfDate, file: input.fileName ?? null, imported: n,
+      kind: partyKind, currency: cur, asOfDate: input.asOfDate, file: input.fileName ?? null, imported: n,
       createdCustomers: lines.filter((l) => l.status === 'CREATE').length, skipped: lines.length - n,
     });
   }

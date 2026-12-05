@@ -4,7 +4,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 /** يبقى آخر نص بحث حياً عبر الملاحة (عند الرجوع من كشف حساب مورد) بدون إعادة كتابته. */
 let lastSuppliersSearchTerm = '';
 import { useTranslation } from 'react-i18next';
-import { Check, Loader2, Pencil, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { Check, FileUp, Loader2, Pencil, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { CustomerOpeningImportModal } from '../components/customers/CustomerOpeningImportModal';
 import {
   type ApiSupplier,
   type SupplierPayload,
@@ -32,6 +33,7 @@ export const Suppliers = () => {
   const [search, setSearch] = useState(new URLSearchParams(window.location.search).get('search') ?? lastSuppliersSearchTerm);
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [page, setPage] = useState(1);
+  const [isOpeningImportOpen, setIsOpeningImportOpen] = useState(false);
   const pageSize = 20;
 
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -107,6 +109,7 @@ export const Suppliers = () => {
 
   return (
     <div className="max-w-7xl mx-auto space-y-6">
+      <CustomerOpeningImportModal open={isOpeningImportOpen} partyKind="SUPPLIER" onClose={() => setIsOpeningImportOpen(false)} onImported={() => { void load(); }} />
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-2xl font-bold text-slate-900">{t('page.title')}</h2>
@@ -115,6 +118,10 @@ export const Suppliers = () => {
         <div className="flex items-center gap-2">
           <button onClick={load} className="p-2 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition" title={t('toolbar.refresh')}>
             <RefreshCw className="w-4 h-4" />
+          </button>
+          <button onClick={() => setIsOpeningImportOpen(true)} data-testid="suppliers-opening-import"
+            className="bg-sky-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-sky-700 transition">
+            <FileUp className="w-4 h-4" /><span>استيراد موردين (Excel)</span>
           </button>
           <button onClick={openAdd} className="bg-indigo-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition">
             <Plus className="w-4 h-4" /><span>{t('toolbar.addSupplier')}</span>

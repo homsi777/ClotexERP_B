@@ -19,17 +19,17 @@ export const IMPORT_STATUS_LABEL: Record<CustomersImportStatus, string> = {
   SKIP_DUPLICATE_IN_FILE: 'مكرر داخل الملف — يُتخطّى',
   SKIP_ZERO: 'رصيد صفر — يُتخطّى',
   SKIP_INVALID: 'اسم أو مبلغ غير صالح — يُتخطّى',
-  SKIP_NOT_FOUND: 'زبون غير موجود — يُتخطّى',
+  SKIP_NOT_FOUND: 'غير موجود — يُتخطّى',
   SKIP_HAS_OPENING: 'له رصيد افتتاحي فعّال بنفس العملة — يُتخطّى',
   SKIP_HAS_LEGACY_OPENING: 'له قيد افتتاحي سابق بنفس العملة — يُتخطّى',
-  SKIP_NO_CREATE_PERMISSION: 'لا صلاحية لإنشاء زبون جديد — يُتخطّى',
+  SKIP_NO_CREATE_PERMISSION: 'لا صلاحية للإنشاء — يُتخطّى',
 };
 
 /** استيراد أرصدة افتتاحية لزبائن (اسم + رصيد) بلا سندات أو حركات: dryRun=true معاينة بلا كتابة، false تنفيذ ذرّي. */
 export async function importCustomerOpeningBalances(payload: {
   currencyCode: string; asOfDate: string; createMissing: boolean; dryRun: boolean; fileName?: string | null; rows: CustomersImportRow[];
-}): Promise<CustomersImportResult> {
-  const res = await apiFetch<{ ok: boolean; data: CustomersImportResult }>('/api/finance/opening-balances/customers-import', {
+}, partyKind: 'CUSTOMER' | 'SUPPLIER' = 'CUSTOMER'): Promise<CustomersImportResult> {
+  const res = await apiFetch<{ ok: boolean; data: CustomersImportResult }>(`/api/finance/opening-balances/${partyKind === 'SUPPLIER' ? 'suppliers' : 'customers'}-import`, {
     method: 'POST', body: JSON.stringify(payload),
   });
   return res.data;

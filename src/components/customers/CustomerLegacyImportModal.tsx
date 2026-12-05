@@ -33,7 +33,6 @@ export function CustomerLegacyImportModal({ open, customerId, onClose, onImporte
   const [importing, setImporting] = useState(false);
   const [currencies, setCurrencies] = useState<ExchangeRateDto[]>([]);
   const [currencyCode, setCurrencyCode] = useState('USD');
-  const [exchangeRateToUsd, setExchangeRateToUsd] = useState('');
 
   useEffect(() => {
     if (!open) return;
@@ -68,7 +67,7 @@ export function CustomerLegacyImportModal({ open, customerId, onClose, onImporte
   async function handleConfirm() {
     if (!parsed) return;
     // سعر الصرف اختياري: بلا قيمة يُستخدم سعر الفرع المخزَّن، والكشف يبقى بالعملة الأصلية
-    const rate = currencyCode === 'USD' ? 1 : Number(exchangeRateToUsd) > 0 ? Number(exchangeRateToUsd) : undefined;
+    const rate = currencyCode === 'USD' ? 1 : undefined; // غير الدولار: بلا سعر صرف مُدخَل (تبقى الحركات بعملتها)
     setImporting(true);
     setError(null);
     try {
@@ -184,18 +183,9 @@ export function CustomerLegacyImportModal({ open, customerId, onClose, onImporte
                   </select>
                 </div>
                 {currencyCode !== 'USD' && (
-                  <div>
-                    <label className="block text-xs font-bold text-slate-600">{t('modal.exchangeRateLabel')}</label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.0001"
-                      value={exchangeRateToUsd}
-                      onChange={(e) => setExchangeRateToUsd(e.target.value)}
-                      placeholder={t('modal.exchangeRatePlaceholder')}
-                      className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                  </div>
+                  <p className="self-end rounded-lg bg-sky-50 px-3 py-2 text-[11px] font-bold text-sky-800" data-testid="import-native-currency-note">
+                    تبقى كل الحركات والرصيد بعملة الملف ({currencyCode}) كما أُدخلت، بلا سعر صرف ولا تحويل للدولار.
+                  </p>
                 )}
               </div>
 
