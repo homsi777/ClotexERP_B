@@ -54,6 +54,8 @@ export const supplierRoutes: FastifyPluginAsync = async (app) => {
     else if (status === 'inactive') { conditions.push(`is_active = false`); }
     if (country) { conditions.push(`country ILIKE $${p}`); params.push(`%${country}%`); p++; }
     if (isProcessingParty === 'true') conditions.push(`is_processing_party = true`);
+    // موردون تقنيون ينشئهم استيراد كشف العميل لبنود «مشتريات قديمة» (LEGACY-SUP-…): ليسوا موردين فعليين فلا يظهرون بالسجل ولا بقوائم الاختيار؛ includeSystem=1 لإظهارهم.
+    if (q.includeSystem !== '1') conditions.push(`code NOT LIKE 'LEGACY-SUP-%'`);
 
     const where = conditions.join(' AND ');
     const pool = getPool();

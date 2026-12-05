@@ -181,6 +181,13 @@ test('opening balances: journal-linked, no duplicates, statements/balances/trial
     assert.equal(sBal.rows.find((r: { name: string }) => r.name === 'مورد الصباغة')?.currencies.find((c: { currency: string }) => c.currency === 'EGP')?.balance, 700, 'رصيد المورد بالجنيه كما أُدخل');
     const sAgain = await call('POST', SIMP, tok, { currencyCode: 'EGP', asOfDate: '2026-12-05', createMissing: true, dryRun: false, rows: sRows.slice(0, 1) });
     assert.deepEqual(sAgain.json().data.lines.map((l: { status: string }) => l.status), ['SKIP_HAS_OPENING'], 'إعادة الاستيراد لا تكرر');
+    // موردون تقنيون من استيراد كشف العميل (LEGACY-SUP-…) لا يظهرون بقائمة الموردين، ويظهرون مع includeSystem=1
+    await q("INSERT INTO suppliers(company_id,code,name) VALUES ($1,'LEGACY-SUP-TEST1','عميل - مشتريات قديمة'),($1,'SUP-REAL1','مورد حقيقي للقائمة')", [co]);
+    const sList = (await call('GET', '/api/suppliers?pageSize=100', tok)).json().data as Array<{ code: string }>;
+    assert.ok(!sList.some((x) => x.code.startsWith('LEGACY-SUP-')), 'التقنيون مخفيون');
+    assert.ok(sList.some((x) => x.code === 'SUP-REAL1'), 'الحقيقيون ظاهرون');
+    const sAll = (await call('GET', '/api/suppliers?pageSize=100&includeSystem=1', tok)).json().data as Array<{ code: string }>;
+    assert.ok(sAll.some((x) => x.code === 'LEGACY-SUP-TEST1'));
     const sNoPerm = await call('POST', SIMP, plainTok, { currencyCode: 'EGP', asOfDate: '2026-12-05', createMissing: true, dryRun: true, rows: [{ name: 'مورد جديد تماماً', amount: 5, side: 'CREDIT' }] });
     assert.equal(sNoPerm.json().data.lines[0].status, 'SKIP_NO_CREATE_PERMISSION');
 
