@@ -438,12 +438,28 @@ export const BulkPricing = () => {
                           className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500"
                         />
                       </td>
-                      <td className="p-3 font-bold text-slate-900">{group.item_name}</td>
+                      <td className="p-3 font-bold text-slate-900">
+                        {group.item_name}
+                        {Number(group.weight_roll_count) > 0 && (
+                          <div className="mt-0.5 text-[11px] font-bold text-amber-700" data-testid="bulk-kg-hint">
+                            {Number(group.weight_roll_count) === Number(group.roll_count) ? 'التسعير بالكيلو (السعر لكل كجم)' : 'يضم أتواب بالكيلو (سعرها لكل كجم)'}
+                          </div>
+                        )}
+                      </td>
                       <td className="p-3 font-mono text-xs">{group.internal_code}</td>
                       <td className="p-3 font-mono">{group.roll_count}</td>
                       <td className="p-3 font-mono">{group.available_roll_count}</td>
                       <td className="p-3 font-mono">{group.color_count}</td>
-                      <td className="p-3 font-mono">{fmt(group.total_meters)}</td>
+                      <td className="p-3 font-mono" data-testid="bulk-qty">
+                        {Number(group.weight_roll_count) > 0 && Number(group.total_meters) === 0 ? (
+                          <span className="font-bold text-amber-700">{fmt(group.weight_kg)} كجم</span>
+                        ) : (
+                          <>
+                            {fmt(group.total_meters)}
+                            {Number(group.weight_roll_count) > 0 && <div className="text-[11px] font-bold text-amber-700">+ {fmt(group.weight_kg)} كجم</div>}
+                          </>
+                        )}
+                      </td>
                       <td className="p-3 text-xs text-slate-600">
                         {group.last_purchase_invoice_no ? (
                           <span>

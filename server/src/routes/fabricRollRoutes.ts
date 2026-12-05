@@ -674,6 +674,8 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
          COUNT(DISTINCT fr.color_id)::int AS color_count,
          COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN 0 ELSE fr.length_m END), 0)::numeric AS total_meters,
          COALESCE(SUM(COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg, 0)), 0)::numeric AS total_kg,
+         COUNT(fr.id) FILTER (WHERE fr.entry_basis='WEIGHT')::int AS weight_roll_count,
+         COALESCE(SUM(fr.actual_weight_kg) FILTER (WHERE fr.entry_basis='WEIGHT'), 0)::numeric AS weight_kg,
          COALESCE(AVG(fr.unit_cost) FILTER (WHERE fr.unit_cost IS NOT NULL), 0)::numeric AS avg_unit_cost,
          COALESCE(MIN(fr.unit_cost) FILTER (WHERE fr.unit_cost IS NOT NULL), 0)::numeric AS min_unit_cost,
          COALESCE(MAX(fr.unit_cost) FILTER (WHERE fr.unit_cost IS NOT NULL), 0)::numeric AS max_unit_cost,
