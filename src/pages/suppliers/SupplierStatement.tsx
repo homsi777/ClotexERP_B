@@ -9,7 +9,6 @@ import { ArrowUpCircle, Calendar, CreditCard, Download, FileText, Loader2, Messa
 import { format } from 'date-fns';
 import { exportPrintHtmlToPdf } from '../../lib/printing/documentPrint';
 import {
-  exportPdfFromHtmlString,
   exportSupplierStatementToPDF,
   renderSupplierAccountStatementPdfHtml,
   renderSupplierStatementPdfHtml,
@@ -418,6 +417,28 @@ const SupplierStatementInner = () => {
     );
   }, [visibleItems]);
 
+  // ملخص الكشف المالي من كشف الحساب (نفس منطق كشف العميل): مدين/دائن/آخر دفعة/الرصيد النهائي
+  const accountFinancialSummary = useMemo(() => {
+    if (!accountStatement) return null;
+    const closing = accountStatement.totals.closingBalance;
+    let lastPayment: { date: string; amount: number; documentNo: string } | null = null;
+    for (let i = accountStatement.rows.length - 1; i >= 0; i -= 1) {
+      const row = accountStatement.rows[i];
+      if (row.debit > 0 && row.type === 'PAYMENT_VOUCHER') {
+        lastPayment = { date: row.date, amount: row.debit, documentNo: row.documentNo };
+        break;
+      }
+    }
+    return {
+      debit: accountStatement.totals.debit,
+      credit: accountStatement.totals.credit,
+      closingBalance: Math.abs(closing),
+      closingIsCreditToSupplier: closing >= 0,
+      currency: accountStatement.rows[0]?.currency || 'USD',
+      lastPayment,
+    };
+  }, [accountStatement]);
+
   const balance = totals.totalRemaining >= 0
     ? { amount: totals.totalRemaining, type: 'دائن للمورد' as const, color: 'rose' }
     : { amount: Math.abs(totals.totalRemaining), type: 'مدين لنا' as const, color: 'emerald' };
@@ -683,7 +704,7 @@ const SupplierStatementInner = () => {
           }
         }),
       );
-      await exportPdfFromHtmlString(renderSupplierDuesPdfHtml(rows), `${t('fileName.supplierDuesPrefix')}_${toDate}`, { orientation: 'portrait' });
+      await exportPrintHtmlToPdf(renderSupplierDuesPdfHtml(rows), `${t('fileName.supplierDuesPrefix')}_${toDate}`, { orientation: 'portrait' });
       showToast({ type: 'success', message: t('toast.duesExportedSuccess') });
     } catch (error) {
       showToast({ type: 'error', message: error instanceof Error ? error.message : t('toast.duesExportFailed') });
@@ -1018,36 +1039,57 @@ const SupplierStatementInner = () => {
               </>
             )}
 
-            {visibleItems.length > 0 && (
+            {(visibleItems.length > 0 || (!hideFinancialColumns && accountFinancialSummary)) && (
               <div className="p-6 border-b border-slate-200 bg-gradient-to-r from-slate-50 to-rose-50">
                 <h4 className="text-lg font-bold text-slate-900 mb-4">{t('summary.title')}</h4>
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4">
+                <div className={`grid grid-cols-1 sm:grid-cols-2 gap-4 ${!hideFinancialColumns && accountFinancialSummary ? 'lg:grid-cols-6' : 'lg:grid-cols-2'}`}>
+                  {!hideFinancialColumns && accountFinancialSummary && (
+                    <>
+                      <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm hover:shadow-md transition">
+                        <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">{t('summary.totalDebit')}</p>
+                        <p className="text-2xl font-bold text-blue-700">{accountFinancialSummary.debit.toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
+                        <p className="text-[11px] text-slate-400 mt-1">{t('summary.paymentsReturnsSuffix', { currency: accountFinancialSummary.currency })}</p>
+                      </div>
+                      <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm hover:shadow-md transition">
+                        <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">{t('summary.totalCredit')}</p>
+                        <p className="text-2xl font-bold text-emerald-600">{accountFinancialSummary.credit.toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
+                        <p className="text-[11px] text-slate-400 mt-1">{t('summary.purchasesDuesSuffix', { currency: accountFinancialSummary.currency })}</p>
+                      </div>
+                      <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm hover:shadow-md transition">
+                        <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">{t('summary.lastPayment')}</p>
+                        {accountFinancialSummary.lastPayment ? (
+                          <>
+                            <p className="text-2xl font-bold text-violet-600">{accountFinancialSummary.lastPayment.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
+                            <p className="text-[11px] text-slate-500 mt-1">{accountFinancialSummary.lastPayment.date} — {accountFinancialSummary.lastPayment.documentNo}</p>
+                          </>
+                        ) : (
+                          <>
+                            <p className="text-2xl font-bold text-slate-300">—</p>
+                            <p className="text-[11px] text-slate-400 mt-1">{t('summary.noPaymentsInPeriod')}</p>
+                          </>
+                        )}
+                      </div>
+                      <div className={`rounded-lg p-4 border-2 shadow-sm hover:shadow-md transition ${accountFinancialSummary.closingIsCreditToSupplier ? 'border-rose-300 bg-rose-50' : 'border-emerald-300 bg-emerald-50'}`}>
+                        <p className={`text-xs font-semibold uppercase tracking-wide mb-2 ${accountFinancialSummary.closingIsCreditToSupplier ? 'text-rose-600' : 'text-emerald-600'}`}>
+                          {t('summary.finalBalance', { type: displaySupplierBalanceType(accountFinancialSummary.closingIsCreditToSupplier ? 'دائن للمورد' : 'مدين لنا') })}
+                        </p>
+                        <p className={`text-2xl font-bold ${accountFinancialSummary.closingIsCreditToSupplier ? 'text-rose-600' : 'text-emerald-600'}`}>
+                          {accountFinancialSummary.closingBalance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        </p>
+                        <p className="text-[11px] text-slate-400 mt-1">{t('summary.fromServerStatementSuffix', { currency: accountFinancialSummary.currency })}</p>
+                      </div>
+                    </>
+                  )}
                   <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm hover:shadow-md transition">
-                    <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">{t('summary.itemCount')}</p>
-                    <p className="text-2xl font-bold text-indigo-600">{totals.itemCount}</p>
-                    <p className="text-[11px] text-slate-400 mt-1">{t('summary.lineCountSuffix')}</p>
+                    <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">{t('summary.totalQuantity')}</p>
+                    <p className="text-2xl font-bold text-blue-600">{totals.totalQuantity.toLocaleString()}</p>
+                    <p className="text-[11px] text-slate-400 mt-1">{t('summary.quantityFromPurchasesSuffix')}</p>
                   </div>
                   <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm hover:shadow-md transition">
                     <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">{t('summary.totalRolls')}</p>
                     <p className="text-2xl font-bold text-violet-600">{totals.totalRolls.toLocaleString()}</p>
-                    <p className="text-[11px] text-slate-400 mt-1">{t('summary.rollsPerItemSuffix')}</p>
+                    <p className="text-[11px] text-slate-400 mt-1">{t('summary.rollsFromPurchasesSuffix')}</p>
                   </div>
-                  <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm hover:shadow-md transition">
-                    <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">{t('summary.totalQuantity')}</p>
-                    <p className="text-2xl font-bold text-blue-600">{totals.totalQuantity.toLocaleString()}</p>
-                  </div>
-                  {!hideFinancialColumns && <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm hover:shadow-md transition">
-                    <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">{t('summary.totalPurchases')}</p>
-                    <p className="text-2xl font-bold text-rose-600">{totals.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 0 })}</p>
-                  </div>}
-                  {!hideFinancialColumns && <div className="bg-white rounded-lg p-4 border border-slate-200 shadow-sm hover:shadow-md transition">
-                    <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">{t('summary.totalPayments')}</p>
-                    <p className="text-2xl font-bold text-emerald-600">{totals.totalPayments.toLocaleString(undefined, { minimumFractionDigits: 0 })}</p>
-                  </div>}
-                  {!hideFinancialColumns && <div className={`bg-white rounded-lg p-4 border-2 shadow-sm hover:shadow-md transition ${balance.color === 'rose' ? 'border-rose-300 bg-rose-50' : 'border-emerald-300 bg-emerald-50'}`}>
-                    <p className={`text-xs font-semibold uppercase tracking-wide mb-2 ${balance.color === 'rose' ? 'text-rose-600' : 'text-emerald-600'}`}>{t('summary.balanceWithType', { type: displaySupplierBalanceType(balance.type) })}</p>
-                    <p className={`text-2xl font-bold ${balance.color === 'rose' ? 'text-rose-600' : 'text-emerald-600'}`}>{balance.amount.toLocaleString(undefined, { minimumFractionDigits: 0 })}</p>
-                  </div>}
                 </div>
               </div>
             )}

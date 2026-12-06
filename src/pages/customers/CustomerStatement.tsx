@@ -9,7 +9,7 @@ import { useStore } from '../../store/useStore';
 import { ArrowUpCircle, FileText, Printer, Download, Calendar, MessageCircle, X, CreditCard, Banknote, Filter, Loader2, Percent } from 'lucide-react';
 import { format } from 'date-fns';
 import { exportPrintHtmlToPdf } from '../../lib/printing/documentPrint';
-import { exportPdfFromHtmlString, exportToPDF, renderCustomerStatementPdfHtml } from '../../lib/pdfExport';
+import { exportToPDF, renderCustomerStatementPdfHtml } from '../../lib/pdfExport';
 import { buildTelegramCustomerAccountStatementHtml } from '../../lib/printing/telegramDocumentHtml';
 import { DUES_REPORT_TABLE_HEAD_CSS, sanitizePartyNotesForExport } from '../../lib/printing/sanitizeExportNotes';
 import { buildCustomerStatementFileName } from '../../lib/printing/documentFileNames';
@@ -810,7 +810,7 @@ const CustomerStatementInner = () => {
         return;
       }
       const fileSuffix = mode === 'non-zero' ? t('fileName.duesOnlySuffix') : t('fileName.comprehensiveSuffix');
-      await exportPdfFromHtmlString(
+      await exportPrintHtmlToPdf(
         renderCustomerDuesPdfHtml(exportRows),
         `${t('fileName.customerDuesPrefix')}_${fileSuffix}_${toDate}`,
         { orientation: 'portrait' },
