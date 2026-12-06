@@ -89,6 +89,7 @@ const EditModal = ({ roll, suppliers, warehouses, onClose, onSaved }: EditModalP
   const [actualWeightKg, setActualWeightKg] = useState(roll.actual_weight_kg ?? '');
   const [unitCost, setUnitCost] = useState(roll.unit_cost ?? '');
   const [batchNo, setBatchNo] = useState(roll.batch_no ?? '');
+  const [lotNo, setLotNo] = useState(roll.lot_no ?? '');
   const [containerNo, setContainerNo] = useState(roll.container_no ?? '');
   const [supplierRollRef, setSupplierRollRef] = useState(roll.supplier_roll_ref ?? '');
   const [notes, setNotes] = useState(roll.notes ?? '');
@@ -113,6 +114,7 @@ const EditModal = ({ roll, suppliers, warehouses, onClose, onSaved }: EditModalP
         actualWeightKg: actualWeightKg ? parseFloat(String(actualWeightKg)) : null,
         unitCost: unitCost ? parseFloat(String(unitCost)) : null,
         batchNo: batchNo || null,
+        ...((lotNo.trim() !== (roll.lot_no ?? '').trim()) ? { lotNo: lotNo.trim() || null } : {}),
         containerNo: containerNo || null,
         supplierRollRef: supplierRollRef || null,
         notes: notes || null,
@@ -201,6 +203,7 @@ const EditModal = ({ roll, suppliers, warehouses, onClose, onSaved }: EditModalP
             <label className="text-sm font-bold text-slate-700">{t('editModal.unitCostLabel')}</label>
             <input type="number" value={unitCost} onChange={e => setUnitCost(e.target.value)} step="0.0001" className={inputCls} dir="ltr" />
           </div>
+          <label className="block text-sm font-bold text-slate-700">{t('editModal.lotNoLabel')}<input value={lotNo} maxLength={120} onChange={(e) => setLotNo(e.target.value)} className={`mt-1 ${inputCls}`} /></label>
           <div className="space-y-1">
             <label className="text-sm font-bold text-slate-700">{t('editModal.batchNoLabel')}</label>
             <input type="text" value={batchNo} onChange={e => setBatchNo(e.target.value)} className={inputCls} />

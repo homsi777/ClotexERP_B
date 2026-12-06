@@ -57,6 +57,7 @@
   "modal.editRoll.widthLabel": "العرض (سم)",
   "modal.editRoll.weightLabel": "الوزن KG",
   "modal.editRoll.costPriceLabel": "سعر التكلفة",
+  "modal.editRoll.lotNoLabel": "رقم اللوط",
   "modal.editRoll.batchNoLabel": "رقم الدفعة",
   "modal.editRoll.containerNoLabel": "رقم الحاوية",
   "modal.editRoll.supplierRefLabel": "مرجع المورد",

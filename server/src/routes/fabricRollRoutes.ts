@@ -55,6 +55,7 @@ const createRollSchema = z.object({
 });
 
 const updateRollSchema = z.object({
+  lotNo: z.string().trim().max(120).nullable().optional(),
   itemId: z.string().uuid().optional(),
   colorId: z.string().uuid().nullable().optional(),
   variantId: z.string().uuid().nullable().optional(),
@@ -154,7 +155,7 @@ const ROLL_COLUMNS = `
   fr.unit_cost, fr.currency_code,
   fr.batch_no,
   -- اللوط: المستورد من Excel بعمود lot_no؛ والأتواب اليدوية كانت تحفظ اللوط في batch_no (ما لم يكن وسم استيراد).
-  COALESCE(fr.lot_no, CASE WHEN fr.import_batch_id IS NULL THEN fr.batch_no END) AS lot_no,
+  NULLIF(COALESCE(fr.lot_no, CASE WHEN fr.import_batch_id IS NULL THEN fr.batch_no END), '') AS lot_no,
   fr.container_no, fr.purchase_invoice_no, fr.supplier_roll_ref,
   fr.status, fr.notes,
   fr.created_at, fr.updated_at,
@@ -453,7 +454,7 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
     const [rows, countRow] = await Promise.all([
       pool.query(
         `SELECT ${ROLL_COLUMNS} ${ROLL_JOINS} WHERE ${where}
-         ORDER BY ${orderExpr} LIMIT $${p} OFFSET $${p + 1}`,
+         ORDER BY ${orderExpr}, fr.id ASC LIMIT $${p} OFFSET $${p + 1}`,
         [...params, pageSize, offset],
       ),
       pool.query(
@@ -1554,6 +1555,7 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
            purchase_invoice_no = COALESCE($20, purchase_invoice_no),
            supplier_roll_ref   = COALESCE($21, supplier_roll_ref),
            notes               = COALESCE($22, notes),
+           lot_no              = COALESCE($23, lot_no),
            updated_at          = now()
          WHERE id=$1 AND company_id=$2
          RETURNING *`,
@@ -1579,6 +1581,8 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
           d.purchaseInvoiceNo ?? null,
           d.supplierRollRef ?? null,
           d.notes ?? null,
+          // An explicitly cleared lot suppresses the legacy batch-number fallback.
+          d.lotNo === undefined ? null : (d.lotNo ?? ''),
         ],
       );
 

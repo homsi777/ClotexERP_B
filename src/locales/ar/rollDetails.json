@@ -27,6 +27,7 @@
   "editModal.gsmLabel": "GSM",
   "editModal.actualWeightLabel": "الوزن الفعلي (كجم)",
   "editModal.unitCostLabel": "سعر التكلفة",
+  "editModal.lotNoLabel": "رقم اللوط",
   "editModal.batchNoLabel": "رقم الدُفعة",
   "editModal.containerNoLabel": "رقم الحاوية",
   "editModal.supplierRollRefLabel": "مرجع ثوب المورد",

@@ -57,6 +57,7 @@
   "modal.editRoll.widthLabel": "En (cm)",
   "modal.editRoll.weightLabel": "Ağırlık (KG)",
   "modal.editRoll.costPriceLabel": "Maliyet Fiyatı",
+  "modal.editRoll.lotNoLabel": "Lot Numarası",
   "modal.editRoll.batchNoLabel": "Parti Numarası",
   "modal.editRoll.containerNoLabel": "Konteyner Numarası",
   "modal.editRoll.supplierRefLabel": "Tedarikçi Referansı",

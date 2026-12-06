@@ -206,6 +206,7 @@ export interface FabricRollCreatePayload {
 }
 
 export interface FabricRollUpdatePayload {
+  lotNo?: string | null;
   itemId?: string;
   colorId?: string | null;
   variantId?: string | null;

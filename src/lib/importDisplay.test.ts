@@ -26,6 +26,14 @@ assert.equal(resolveDisplayMaterialCode({
   supplierCode: astrli.supplier_code_item,
 }), 'CLO-2');
 assert.equal(displayImportedItemCode(pastel), 'CLO-1');
+assert.equal(displayInventoryMaterialCode({
+  internal_code: 'PLAIN-ce893c885af7',
+  supplier_code_item: 'PLAIN',
+}), 'PLAIN');
+assert.equal(displayInventoryMaterialCode({
+  internal_code: 'PLAIN-MOSCOW',
+  supplier_code_item: 'PLAIN',
+}), 'PLAIN-MOSCOW');
 
 assert.equal(
   displayInventoryMaterialCode({ internal_code: 'L2_CLO-3', supplier_code_item: null }),

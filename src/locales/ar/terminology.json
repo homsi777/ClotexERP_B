@@ -264,6 +264,7 @@
   "inventoryAudit.colMeter": "متر",
   "inventoryAudit.colKg": "كغ",
   "inventoryAudit.colWarehouse": "المستودع",
+  "inventoryAudit.colLotNo": "رقم اللوط",
   "inventoryAudit.colStatus": "الحالة",
   "inventoryAudit.totalWithCount": "الإجمالي ({{count}} ثوب)",
   "inventoryAudit.printNote": "يُطبع هذا الكشف حسب نتائج البحث والفلاتر الظاهرة على الشاشة — وليس كامل المخزون.",

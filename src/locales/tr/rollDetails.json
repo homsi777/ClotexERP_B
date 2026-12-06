@@ -27,6 +27,7 @@
   "editModal.gsmLabel": "GSM",
   "editModal.actualWeightLabel": "Gerçek Ağırlık (kg)",
   "editModal.unitCostLabel": "Maliyet Fiyatı",
+  "editModal.lotNoLabel": "Lot Numarası",
   "editModal.batchNoLabel": "Parti No",
   "editModal.containerNoLabel": "Konteyner No",
   "editModal.supplierRollRefLabel": "Tedarikçi Top Referansı",

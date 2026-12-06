@@ -264,6 +264,7 @@
   "inventoryAudit.colMeter": "Metre",
   "inventoryAudit.colKg": "Kg",
   "inventoryAudit.colWarehouse": "Depo",
+  "inventoryAudit.colLotNo": "Lot Numarası",
   "inventoryAudit.colStatus": "Durum",
   "inventoryAudit.totalWithCount": "Toplam ({{count}} top)",
   "inventoryAudit.printNote": "Bu rapor, ekranda görünen arama sonuçlarına ve filtrelere göre yazdırılır — tüm stoğu kapsamaz.",

@@ -466,6 +466,7 @@ const EditRollModal = ({ roll, onClose, onSaved }: EditRollModalProps) => {
   const [actualWeightKg, setActualWeightKg] = useState(roll.actual_weight_kg ?? '');
   const [unitCost, setUnitCost] = useState(roll.unit_cost ?? '');
   const [batchNo, setBatchNo] = useState(roll.batch_no ?? '');
+  const [lotNo, setLotNo] = useState(roll.lot_no ?? '');
   const [containerNo, setContainerNo] = useState(roll.container_no ?? '');
   const [supplierRollRef, setSupplierRollRef] = useState(roll.supplier_roll_ref ?? '');
   const [notes, setNotes] = useState(roll.notes ?? '');
@@ -595,6 +596,7 @@ const EditRollModal = ({ roll, onClose, onSaved }: EditRollModalProps) => {
         actualWeightKg: actualWeightKg ? Number(actualWeightKg) : null,
         unitCost: unitCost ? Number(unitCost) : null,
         batchNo: batchNo || null,
+        ...((lotNo.trim() !== (roll.lot_no ?? '').trim()) ? { lotNo: lotNo.trim() || null } : {}),
         containerNo: containerNo || null,
         supplierRollRef: supplierRollRef || null,
         notes: notes || null,
@@ -700,6 +702,7 @@ const EditRollModal = ({ roll, onClose, onSaved }: EditRollModalProps) => {
               <div><label className="mb-1 block text-sm font-bold text-slate-700">GSM</label><input type="number" value={gsm} onChange={(e) => setGsm(e.target.value)} className={fieldCls} dir="ltr" /></div>
               <div><label className="mb-1 block text-sm font-bold text-slate-700">{t('modal.editRoll.weightLabel')}</label><input type="number" value={actualWeightKg} onChange={(e) => setActualWeightKg(e.target.value)} step="0.001" className={fieldCls} dir="ltr" /></div>
               <div><label className="mb-1 block text-sm font-bold text-slate-700">{t('modal.editRoll.costPriceLabel')}</label><input type="number" value={unitCost} onChange={(e) => setUnitCost(e.target.value)} step="0.0001" className={fieldCls} dir="ltr" /></div>
+              <label className="block text-sm font-bold text-slate-700">{t('modal.editRoll.lotNoLabel')}<input value={lotNo} maxLength={120} onChange={(e) => setLotNo(e.target.value)} className={`mt-1 ${fieldCls}`} /></label>
               <div><label className="mb-1 block text-sm font-bold text-slate-700">{t('modal.editRoll.batchNoLabel')}</label><input value={batchNo} onChange={(e) => setBatchNo(e.target.value)} className={fieldCls} /></div>
               <div><label className="mb-1 block text-sm font-bold text-slate-700">{t('modal.editRoll.containerNoLabel')}</label><input value={containerNo} onChange={(e) => setContainerNo(e.target.value)} className={fieldCls} /></div>
               <div><label className="mb-1 block text-sm font-bold text-slate-700">{t('modal.editRoll.supplierRefLabel')}</label><input value={supplierRollRef} onChange={(e) => setSupplierRollRef(e.target.value)} className={fieldCls} dir="ltr" /></div>

@@ -160,6 +160,7 @@ export function renderInventoryRollsAuditA4Html(opts: {
           <td class="cell mono center">${escapeHtml(row.materialCode)}</td>
           <td class="cell text center">${escapeHtml(row.colorName)}</td>
           <td class="cell mono center">${escapeHtml(row.colorCode)}</td>
+          <td class="cell mono center">${escapeHtml(row.roll.lot_no || '—')}</td>
           <td class="cell num">${row.byWeight ? '—' : formatAr(row.lengthM)}</td>
           <td class="cell num">${formatAr(row.weightKg)}</td>
           <td class="cell text center">${escapeHtml(row.roll.warehouse_name || '—')}</td>
@@ -170,7 +171,7 @@ export function renderInventoryRollsAuditA4Html(opts: {
 
       return `${rowsHtml}
         <tr class="color-summary-row">
-          <td class="cell color-summary-cell" colspan="10">
+          <td class="cell color-summary-cell" colspan="11">
             ${t('inventoryAudit.colorTotal', { color: escapeHtml(colorIdentity) })}
             <strong>${group.length.toLocaleString('en-US')} ${t('inventoryAudit.rollUnit')}</strong>
             <span class="color-summary-separator">—</span>
@@ -399,21 +400,22 @@ export function renderInventoryRollsAuditA4Html(opts: {
         <thead>
           <tr>
             <th style="width:4%">#</th>
-            <th style="width:10%">${t('inventoryAudit.colBarcode')}</th>
-            <th style="width:16%">${t('inventoryAudit.colMaterialName')}</th>
-            <th style="width:11%">${t('inventoryAudit.colMaterialCode')}</th>
-            <th style="width:11%">${t('inventoryAudit.colColor')}</th>
+            <th style="width:9%">${t('inventoryAudit.colBarcode')}</th>
+            <th style="width:14%">${t('inventoryAudit.colMaterialName')}</th>
+            <th style="width:10%">${t('inventoryAudit.colMaterialCode')}</th>
+            <th style="width:10%">${t('inventoryAudit.colColor')}</th>
             <th style="width:8%">${t('inventoryAudit.colColorCode')}</th>
+            <th style="width:9%">${t('inventoryAudit.colLotNo')}</th>
             <th style="width:8%">${t('inventoryAudit.colMeter')}</th>
             <th style="width:8%">${t('inventoryAudit.colKg')}</th>
-            <th style="width:12%">${t('inventoryAudit.colWarehouse')}</th>
-            <th style="width:12%">${t('inventoryAudit.colStatus')}</th>
+            <th style="width:10%">${t('inventoryAudit.colWarehouse')}</th>
+            <th style="width:10%">${t('inventoryAudit.colStatus')}</th>
           </tr>
         </thead>
         <tbody>
           ${bodyRows}
           <tr class="summary-row">
-            <td class="cell center" colspan="6">${t('inventoryAudit.totalWithCount', { count: rolls.length.toLocaleString('en-US') })}</td>
+            <td class="cell center" colspan="7">${t('inventoryAudit.totalWithCount', { count: rolls.length.toLocaleString('en-US') })}</td>
             <td class="cell num">${formatAr(totalMeters)}</td>
             <td class="cell num">${formatAr(totalKg)}</td>
             <td class="cell" colspan="2"></td>
