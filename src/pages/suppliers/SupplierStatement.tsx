@@ -701,7 +701,7 @@ const SupplierStatementInner = () => {
     const loc = i18n.language === 'ar' ? 'ar' : 'tr';
     const message = [
       t('whatsapp.supplierStatementHeader', { ns: 'terminology', company: selectedSupplier.company }),
-      t('whatsapp.supplierRepresentative', { ns: 'terminology', name: selectedSupplier.name }),
+      ...(sameNameAs(selectedSupplier.name, selectedSupplier.company) ? [] : [t('whatsapp.supplierRepresentative', { ns: 'terminology', name: selectedSupplier.name })]),
       t('whatsapp.periodRange', { ns: 'terminology', from: fromDate, to: toDate }),
       t('whatsapp.itemsLineCount', { ns: 'terminology', count: totals.itemCount }),
       t('whatsapp.totalRolls', { ns: 'terminology', count: totals.totalRolls.toLocaleString(loc) }),
@@ -926,7 +926,7 @@ const SupplierStatementInner = () => {
             >
               <option value="">{t('filters.chooseSupplierOption')}</option>
               {supplierOptions.map((supplier) => (
-                <option key={supplier.id} value={supplier.id}>{supplier.name} ({supplier.company})</option>
+                <option key={supplier.id} value={supplier.id}>{sameNameAs(supplier.name, supplier.company) ? supplier.name : `${supplier.name} (${supplier.company})`}</option>
               ))}
             </select>
           </div>
@@ -969,7 +969,9 @@ const SupplierStatementInner = () => {
                 </div>
                 <div>
                   <h3 className="text-xl font-bold text-slate-900">{selectedSupplier.company}</h3>
-                  <p className="text-slate-500">{t('supplierCard.repAndPhone', { name: selectedSupplier.name, phone: selectedSupplier.phone })}</p>
+                  {sameNameAs(selectedSupplier.name, selectedSupplier.company)
+                    ? (selectedSupplier.phone ? <p className="text-slate-500">{selectedSupplier.phone}</p> : null)
+                    : <p className="text-slate-500">{t('supplierCard.repAndPhone', { name: selectedSupplier.name, phone: selectedSupplier.phone })}</p>}
                 </div>
               </div>
 
@@ -1330,6 +1332,9 @@ const SupplierStatementInner = () => {
 };
 
 /** كشف الحساب مالي: لا يُعرض لمن لا يملك «الأمور المالية» (الخادم يرفض أيضاً). */
+/** المورد المُستورد/المنشأ بالنظام اسمه هو نفسه «الشركة» — لا نعرضه مرتين (بالقائمة ولا بترويسة الكشف ولا بالواتساب). */
+const sameNameAs = (a?: string | null, b?: string | null) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
+
 export const SupplierStatement = () => {
   const [me, setMe] = React.useState<AuthUser | null | undefined>(undefined);
   React.useEffect(() => { void fetchMe().then(setMe).catch(() => setMe(null)); }, []);
