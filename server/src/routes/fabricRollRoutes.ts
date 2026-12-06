@@ -453,7 +453,7 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
     const [rows, countRow] = await Promise.all([
       pool.query(
         `SELECT ${ROLL_COLUMNS} ${ROLL_JOINS} WHERE ${where}
-         ORDER BY ${orderExpr} LIMIT $${p} OFFSET $${p + 1}`,
+         ORDER BY ${orderExpr}, fr.id ASC LIMIT $${p} OFFSET $${p + 1}`,
         [...params, pageSize, offset],
       ),
       pool.query(

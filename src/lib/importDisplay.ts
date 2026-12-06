@@ -28,8 +28,14 @@ export function displayInventoryMaterialCode(roll: {
   supplier_code_item?: string | null;
 }): string {
   const internal = stripImportLevelPrefix(roll.internal_code);
+  const supplier = stripImportLevelPrefix(roll.supplier_code_item);
+  // Shared source codes can carry a generated suffix to keep items distinct.
+  if (supplier && internal.startsWith(`${supplier}-`) &&
+      /^[0-9a-f]{12}$/i.test(internal.slice(supplier.length + 1))) {
+    return supplier;
+  }
   if (internal && !isGeneratedImportInternalCode(internal)) return internal;
-  return stripImportLevelPrefix(roll.supplier_code_item);
+  return supplier;
 }
 
 /** كود الخامة على اللصاقة / DTO — نفس منطق المخزون (يتجنّب IMP-AUTO-*). */
