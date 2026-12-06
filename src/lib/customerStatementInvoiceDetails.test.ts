@@ -98,6 +98,10 @@ const chronological = flattenAccountStatementDisplayRows({
 assert.equal(chronological[0].documentNo, 'SQ000005');
 assert.equal(chronological[1].date, '2026-02-20');
 assert.equal(chronological[1].fabric?.fabricName, 'باموك فلام 5');
+// كل سطر مُوسَّع من فاتورة مستوردة يحمل مصدر الفاتورة (يلزم لزر «تعديل الأسعار» على كل فاتورة)
+const expandedRows = chronological.filter((r) => r.documentNo === 'FB0000006');
+assert.equal(expandedRows.length, 2);
+assert.ok(expandedRows.every((r) => r.sourceType === 'SALES_INVOICE' && r.sourceId === 'inv-1'));
 assert.equal(chronological[2].date, '2026-03-28');
 assert.equal(chronological[chronological.length - 1].documentNo, 'SQ000012');
 assert.equal(chronological[chronological.length - 1].balance, 845.12);

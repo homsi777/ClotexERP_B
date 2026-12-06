@@ -29,10 +29,13 @@ import {
 } from '../../lib/api/labelsApi';
 import {
    listFabricRolls,
+   listRollLots,
+   type RollLotOption,
    type FabricRollDto,
    type FabricRollListFilters,
  } from '../../lib/api/fabricRollsApi';
  import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
+ import { ClassificationFilter, EMPTY_CLASS_FILTER, type ClassFilter } from '../../components/inventory/ClassificationFilter';
  import { listImportBatches, type PurchaseImportBatchDto } from '../../lib/api/purchaseImportApi';
 import { LabelCard, buildPrintDocument, type LabelConfig } from '../../components/labels/LabelCard';
 import { displayLabelMaterialCode } from '../../lib/importDisplay';
@@ -276,6 +279,7 @@ const RollRow = ({
         <div className="text-[11px] text-slate-400 mt-1">{new Date(roll.last_label_printed_at).toLocaleDateString('ar-SA')}</div>
       )}
     </td>
+    <td className="py-2 px-3 font-mono text-xs text-slate-600" dir="ltr" data-testid="sticker-row-lot">{roll.lot_no || '—'}</td>
     <td className="py-2 px-3 text-slate-500">{roll.warehouse_name ?? '—'}</td>
     <td className="py-2 px-3">
       <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold border
@@ -473,6 +477,11 @@ export const StickerPrinting: React.FC = () => {
    const [searchText, setSearchText] = useState('');
    const [warehouseFilter, setWarehouseFilter] = useState('');
    const [labelPrintedFilter, setLabelPrintedFilter] = useState<'' | 'true' | 'false'>('');
+   // نفس فلاتر شاشة الأتواب (المخزون): الموسم/النمط، اللوط، اللون
+   const [classFilter, setClassFilter] = useState<ClassFilter>(EMPTY_CLASS_FILTER);
+   const [lotFilter, setLotFilter] = useState('');
+   const [colorFilter, setColorFilter] = useState('');
+   const [lotOptions, setLotOptions] = useState<RollLotOption[]>([]);
    const [purchaseScopeFilter, setPurchaseScopeFilter] = useState<'all' | 'purchased' | 'recent'>('all');
    const [recentDaysFilter, setRecentDaysFilter] = useState(30);
    const [warehouses, setWarehouses] = useState<ApiWarehouse[]>([]);
@@ -515,9 +524,17 @@ export const StickerPrinting: React.FC = () => {
     () => decoratedRolls.flatMap((r) => Array.from({ length: Math.max(1, Math.min(10, Math.round(copiesPerLabel) || 1)) }, () => r)),
     [decoratedRolls, copiesPerLabel],
   );
+  const colorOptions = React.useMemo(() => {
+    const m = new Map<string, number>();
+    for (const r of rolls) { const c = String(r.color_name_ar ?? r.color_name_tr ?? '').trim(); if (c) m.set(c, (m.get(c) ?? 0) + 1); }
+    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }));
+  }, [rolls]);
   const visibleRolls = React.useMemo(
-    () => sortFabricRollRows(rolls, showPrintSortControls ? printSortBy : 'none'),
-    [rolls, showPrintSortControls, printSortBy],
+    () => sortFabricRollRows(
+      colorFilter ? rolls.filter((r) => String(r.color_name_ar ?? r.color_name_tr ?? '').trim() === colorFilter) : rolls,
+      showPrintSortControls ? printSortBy : 'none',
+    ),
+    [rolls, showPrintSortControls, printSortBy, colorFilter],
   );
 
 // Load warehouses
@@ -547,6 +564,9 @@ export const StickerPrinting: React.FC = () => {
          if (search) filters.search = search;
          if (wh) filters.warehouseId = wh;
          if (labelPrintedFilter) filters.labelPrinted = labelPrintedFilter;
+         if (classFilter.season) filters.season = classFilter.season;
+         if (classFilter.patternId) filters.patternId = classFilter.patternId;
+         if (lotFilter) filters.lotNo = lotFilter;
          if (purchaseScopeFilter !== 'all') filters.purchaseScope = purchaseScopeFilter;
          if (purchaseScopeFilter === 'recent') filters.recentDays = recentDaysFilter;
          const res = await listFabricRolls(filters);
@@ -574,7 +594,18 @@ export const StickerPrinting: React.FC = () => {
        setRolls(sorted);
      } catch { /* ignore */ }
      finally { setRollsLoading(false); }
-   }, [labelPrintedFilter, purchaseScopeFilter, recentDaysFilter, sortBy, sortDir]);
+   }, [labelPrintedFilter, purchaseScopeFilter, recentDaysFilter, sortBy, sortDir, classFilter, lotFilter]);
+
+   // خيارات اللوط للبحث/المستودع الحاليين (الأتواب المتاحة)
+   useEffect(() => {
+     if (mode !== 'selection') return;
+     let cancelled = false;
+     void listRollLots({ search: searchText.trim() || undefined, warehouseId: warehouseFilter || undefined, status: 'AVAILABLE' })
+       .then((r) => { if (!cancelled) { setLotOptions(r); setLotFilter((cur) => (cur && !r.some((o) => o.lot === cur) ? '' : cur)); } })
+       .catch(() => { if (!cancelled) setLotOptions([]); });
+     return () => { cancelled = true; };
+     // eslint-disable-next-line react-hooks/exhaustive-deps
+   }, [mode, warehouseFilter, rolls.length]);
 
 useEffect(() => {
      if (mode === 'selection') loadRolls(1, searchText, warehouseFilter);
@@ -953,6 +984,17 @@ useEffect(() => {
                    <option value="false">{t('selection.unprintedOnly')}</option>
                    <option value="true">{t('selection.printedBefore')}</option>
                  </select>
+                <ClassificationFilter value={classFilter} onChange={(v) => { setClassFilter(v); setSelectedIds(new Set()); }} compact />
+                <select value={lotFilter} onChange={e => { setLotFilter(e.target.value); setSelectedIds(new Set()); }} disabled={lotOptions.length === 0}
+                  className={`${inputCls} disabled:opacity-50`} dir="ltr" data-testid="sticker-lot-filter" aria-label="اللوط">
+                  <option value="">{lotOptions.length ? 'كل اللوطات' : 'لا لوطات'}</option>
+                  {lotOptions.map(o => <option key={o.lot} value={o.lot}>{o.lot} ({o.rolls})</option>)}
+                </select>
+                <select value={colorFilter} onChange={e => { setColorFilter(e.target.value); setSelectedIds(new Set()); }} disabled={colorOptions.length === 0}
+                  className={`${inputCls} disabled:opacity-50`} data-testid="sticker-color-filter" aria-label="اللون">
+                  <option value="">{colorOptions.length ? 'كل الألوان' : 'لا ألوان'}</option>
+                  {colorOptions.map(([c, n]) => <option key={c} value={c}>{c} ({n})</option>)}
+                </select>
                 <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2 py-1">
                   <button
                     type="button"
@@ -1058,16 +1100,17 @@ useEffect(() => {
                       </th>
                       <th className="text-right py-2 px-3 font-bold text-slate-600">{t('table.colLength')}</th>
                       <th className="text-right py-2 px-3 font-bold text-slate-600">{t('table.colStickerPrint')}</th>
+                      <th className="text-right py-2 px-3 font-bold text-slate-600">اللوط</th>
                       <th className="text-right py-2 px-3 font-bold text-slate-600">{t('table.colWarehouse')}</th>
                       <th className="text-right py-2 px-3 font-bold text-slate-600">{t('table.colStatus')}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {rollsLoading && (
-                      <tr><td colSpan={9} className="py-8 text-center text-slate-400"><RefreshCw className="w-5 h-5 animate-spin mx-auto" /></td></tr>
+                      <tr><td colSpan={10} className="py-8 text-center text-slate-400"><RefreshCw className="w-5 h-5 animate-spin mx-auto" /></td></tr>
                     )}
                     {!rollsLoading && visibleRolls.length === 0 && (
-                      <tr><td colSpan={9} className="py-8 text-center text-slate-400">{t('table.noRolls')}</td></tr>
+                      <tr><td colSpan={10} className="py-8 text-center text-slate-400">{t('table.noRolls')}</td></tr>
                     )}
                     {!rollsLoading && visibleRolls.map(r => (
                       <RollRow key={r.id} roll={r} selected={selectedIds.has(r.id)} onToggle={() => toggleRoll(r.id)} />
