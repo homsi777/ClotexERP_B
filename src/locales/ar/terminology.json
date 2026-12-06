@@ -557,5 +557,14 @@
   "voucher.payMethodLabel": "طريقة الدفع",
   "voucher.checkBankLabel": "البنك",
   "voucher.checkHolderLabel": "صاحب الحساب",
-  "voucher.convertedLine": "ما يعادل {{amount}} بسعر صرف {{rate}}"
+  "voucher.convertedLine": "ما يعادل {{amount}} بسعر صرف {{rate}}",
+  "duesReport.lineCount": "عدد الأسطر:",
+  "duesReport.colBalance": "الرصيد",
+  "duesReport.sumDebitBalances": "إجمالي الأرصدة المدينة (على العملاء)",
+  "duesReport.sumCreditBalances": "إجمالي الأرصدة الدائنة (للعملاء)",
+  "duesReport.sumNet": "صافي الرصيد",
+  "duesReport.fetchFailed": "تعذّر جلب الكشف.",
+  "duesReport.legend": "المدين = فواتير ومستحقات على العميل، الدائن = قبض ومرتجعات وحسومات، الرصيد = مدين − دائن (بعملة كل سطر دون تحويل). العميل متعدد العملات له سطر لكل عملة.",
+  "duesReport.page": "صفحة",
+  "duesReport.of": "من"
 }

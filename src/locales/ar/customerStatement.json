@@ -1,17 +1,14 @@
 {
   "labels.debit": "مدين",
   "labels.credit": "دائن",
-
   "presets.manual": "اختيار يدوي للعميل",
   "presets.highest_debt": "أكثر عميل عليه دين (أكبر ذمة)",
   "presets.most_payments": "أكثر عميل سدّد دفعات (في الفترة)",
   "presets.top_buyer_fabric": "أكثر عميل اشترى خامة محددة",
-
   "banner.highestDebt": "تم ضبط العميل وفق أكبر رصيد ذمة حالياً: {{name}}",
   "banner.mostPayments": "تم ضبط العميل وفق أكبر مجموع قبض ذمم في الفترة (مع احتياطي من كل الفترات إن لزم): {{name}}",
   "banner.topBuyerFabricPrompt": "اختر نوع الخامة أو كود التصميم من القائمة لتحديد أكثر عميل شراءً.",
   "banner.topBuyerFabricResult": "تم ضبط العميل وفق أكبر مشتريات للخامة «{{fabric}}» ضمن الفترة: {{name}}",
-
   "toast.loadInvoiceDetailsFailed": "تعذر تحميل تفاصيل الفواتير. التفاصيل لن تظهر في PDF.",
   "toast.loadStatementFailed": "تعذر تحميل كشف الحساب من الخادم",
   "toast.openedReturnsPage": "تم فتح صفحة المرتجعات. رقم المستند: {{documentNo}}",
@@ -37,12 +34,9 @@
   "toast.invalidExchangeRate": "أدخل سعر صرف صحيحاً",
   "toast.discountRecorded": "تم تسجيل {{discountNo}} وترحيله محاسبياً — سيظهر في كشف الحساب.",
   "toast.discountRecordFailed": "تعذر تسجيل حسم العميل",
-
   "print.a4Title": "طباعة كشف حساب A4",
-
   "page.title": "كشف حساب عميل",
   "page.subtitle": "عرض الحركات والخامات المباعة مع الأرصدة الدائنة والمدينة",
-
   "toolbar.printPdf": "طباعة / PDF",
   "toolbar.exportDuesPdf": "تصدير ذمم عملاء PDF",
   "toolbar.batchExport": "تصدير جماعي",
@@ -53,7 +47,6 @@
   "toolbar.receivePayment": "استلام دفعة",
   "toolbar.paymentVoucher": "سند دفع",
   "toolbar.customerDiscount": "حسم عميل",
-
   "filters.chooseCustomerLabel": "اختر العميل",
   "filters.customerSearchPlaceholder": "اكتب أول حرف أو رقم هاتف العميل",
   "filters.customerEmptyLabel": "اكتب للبحث ثم اختر العميل من النتائج",
@@ -63,15 +56,12 @@
   "filters.chooseFabricOption": "— اختر خامة من القائمة —",
   "filters.fromDateLabel": "تاريخ من",
   "filters.toDateLabel": "تاريخ إلى",
-
   "customerCard.phoneAddressLabel": "جوال: {{phone}} | {{address}}",
-
   "balanceCards.invoiceBalanceLocal": "رصيد الفواتير (محلي)",
   "balanceCards.vouchersServerPeriod": "السندات (على الخادم ضمن الفترة)",
   "balanceCards.receiptsPaymentsNet": "قبض {{receipts}} — صرف {{payments}} — صافٍ {{net}}",
   "balanceCards.balanceAfterVouchers": "الرصيد بعد السندات (تقديري)",
   "balanceCards.loadingVouchers": "جاري تحميل السندات…",
-
   "summary.title": "📊 ملخص الكشف",
   "summary.totalDebit": "إجمالي المدين",
   "summary.invoicesDuesSuffix": "{{currency}} — فواتير ومستحقات",
@@ -85,7 +75,6 @@
   "summary.metersFromSalesSuffix": "م — من فواتير البيع ضمن الفترة",
   "summary.totalRolls": "إجمالي الأتواب",
   "summary.rollsFromSalesSuffix": "بكر — من فواتير البيع ضمن الفترة",
-
   "statementTable.title": "كشف حساب (حركات مالية - الخادم)",
   "detailView.currentViewLabel": "العرض الحالي",
   "detailView.detailViewLabel": "العرض التفصيلي",
@@ -120,7 +109,6 @@
   "statementTable.finalBalance": "الرصيد النهائي ({{currency}}): {{amount}}",
   "statementTable.noConversionOption": "بدون تحويل (كل عملة منفصلة)",
   "statementTable.displayCurrencyLabel": "عملة العرض:",
-
   "byCurrency.title": "الأرصدة المستقلة لكل عملة",
   "byCurrency.loading": "جاري التحميل…",
   "byCurrency.empty": "لا توجد حركات مالية بأي عملة لهذا العميل ضمن الفترة المحددة.",
@@ -131,7 +119,6 @@
   "byCurrency.usdEquivalentLine": "≈ {{amount}} USD (بسعر صرف {{rate}})",
   "byCurrency.noRateAvailable": "لا يوجد سعر صرف مركزي مُفعَّل لهذه العملة.",
   "byCurrency.hide": "إخفاء",
-
   "itemsTable.colDate": "التاريخ",
   "itemsTable.colReference": "المرجع",
   "itemsTable.colFabricName": "اسم الخامة",
@@ -144,7 +131,6 @@
   "itemsTable.colPayments": "الدفعات",
   "itemsTable.colRemaining": "الباقي عليه",
   "itemsTable.noLines": "لا توجد أسطر في الفترة — سجّل فواتير مبيعات لهذا العميل في النظام المحلي أو اضبط نطاق التواريخ.",
-
   "vouchersTable.title": "سندات قبض وصرف مؤكدة (الخادم) — الفترة",
   "vouchersTable.subtitle": "مرتبطة بصناديق النظام وتظهر في شجرة الحسابات ودفتر اليومية التشغيلي.",
   "vouchersTable.colDate": "التاريخ",
@@ -155,10 +141,8 @@
   "vouchersTable.colStatement": "البيان",
   "vouchersTable.receiptBadge": "قبض",
   "vouchersTable.paymentBadge": "صرف",
-
   "common.close": "إغلاق",
   "common.cancel": "إلغاء",
-
   "paymentModal.titlePayment": "سند دفع لعميل",
   "paymentModal.titleReceipt": "استلام دفعة من عميل",
   "paymentModal.descPayment": "تسجيل مبلغ مدفوع للعميل من الصندوق وربطه بكشف حسابه.",
@@ -175,7 +159,6 @@
   "paymentModal.placeholderPayment": "مثال: سند دفع للعميل أو تسوية مالية...",
   "paymentModal.placeholderReceipt": "مثال: دفعة على حساب كشف أو رقم فاتورة...",
   "paymentModal.saveAndRecord": "حفظ وتسجيل القيد",
-
   "discountModal.title": "حسم عميل (سند حسم)",
   "discountModal.description": "يُخفّض ذمة العميل ويُرحّل محاسبياً (حساب حسم ← ذمم مدينة) — يظهر كسطر في كشف الحساب.",
   "discountModal.customerLabel": "العميل",
@@ -193,18 +176,17 @@
   "discountModal.notesLabel": "ملاحظات داخلية (اختياري)",
   "discountModal.saving": "جاري التسجيل...",
   "discountModal.saveAndPost": "تسجيل الحسم وترحيله",
-
   "duesExportModal.title": "تصدير ذمم العملاء",
   "duesExportModal.chooseType": "اختر نوع التصدير المطلوب:",
   "duesExportModal.fullExport": "تصدير شامل",
   "duesExportModal.fullExportDesc": "يشمل جميع العملاء النشطين حتى من رصيدهم صفر",
   "duesExportModal.duesOnlyExport": "تصدير فقط ذمم",
   "duesExportModal.duesOnlyExportDesc": "يستبعد العملاء الذين ليس عليهم أي ذمة (رصيد صفر)",
-
   "voucherDescription.statementSuffix": "من كشف حساب عميل",
   "voucherDescription.customerFallback": "عميل",
   "discount.defaultDescription": "حسم منحة — {{name}}",
   "fileName.duesOnlySuffix": "ذمم_فقط",
   "fileName.comprehensiveSuffix": "شامل",
-  "fileName.customerDuesPrefix": "ذمم_العملاء"
+  "fileName.customerDuesPrefix": "ذمم_العملاء",
+  "toast.duesExportedWithFailures": "تم التصدير لكن تعذّر جلب كشف {{count}} عميل — ظهروا بسطر «تعذّر جلب الكشف»، يُرجى إعادة المحاولة."
 }
