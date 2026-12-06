@@ -15,6 +15,28 @@ export type PartyKind = 'CUSTOMER' | 'SUPPLIER';
  */
 export const IMPORTED_RECEIPT_COND = `je.description LIKE '% — مستورد من %' AND split_part(je.description, ' — مستورد من ', 1) ~ '(قبض|تحصيل|دفعة|سداد)'`;
 
+/**
+ * أعمار الديون: متبقي كل فاتورة بحسب عمرها. المقبوضات/المرتجعات/الحسومات غير المربوطة بفاتورة (مثل سندات القبض المستوردة
+ * من كشف حساب قديم، أو دفعة مقدّمة) تُوزَّع على الأقدم فالأحدث (FIFO) فلا تبقى الفواتير القديمة المسدَّدة فعلياً في «+90 يوماً».
+ * الفائض الموجب (مدين بلا فاتورة كرصيد افتتاحي) يبقى «غير مخصص» كما كان. الرصيد نفسه لا يتغيّر.
+ */
+export function ageOpenInvoices(
+  open: { d0_30: number; d31_60: number; d61_90: number; d90plus: number },
+  balance: number,
+): AgingBuckets {
+  const openTotal = open.d0_30 + open.d31_60 + open.d61_90 + open.d90plus;
+  let credit = Math.max(0, openTotal - balance); // دائن لم يُخصَم من الفواتير المفتوحة
+  if (credit < EPS) credit = 0;
+  const left = { ...open };
+  for (const k of ['d90plus', 'd61_90', 'd31_60', 'd0_30'] as const) {
+    const take = Math.min(left[k], credit);
+    left[k] = Math.round((left[k] - take) * 100) / 100;
+    credit -= take;
+  }
+  const leftTotal = left.d0_30 + left.d31_60 + left.d61_90 + left.d90plus;
+  return { ...left, unallocated: balance - leftTotal };
+}
+
 export const CUSTOMER_LEDGER = `
   SELECT si.customer_id AS party_id, si.invoice_date AS row_date, 'INVOICE' AS kind, si.currency_code, si.total_amount AS debit, 0::numeric AS credit
     FROM sales_invoices si WHERE si.company_id=$1 AND si.document_status='CONFIRMED'
@@ -175,7 +197,7 @@ export async function getPartyBalances(
         pendingCheques: pend,
         // الرصيد المتوقع بعد تحصيل الشيكات المعلّقة (للعميل فقط).
         expectedBalance: kind === 'CUSTOMER' ? balance - pend : balance,
-        aging: { d0_30: num(o?.b1), d31_60: num(o?.b2), d61_90: num(o?.b3), d90plus: num(o?.b4), unallocated: balance - openTotal },
+        aging: ageOpenInvoices({ d0_30: num(o?.b1), d31_60: num(o?.b2), d61_90: num(o?.b3), d90plus: num(o?.b4) }, balance),
         openInvoices: num(o?.n),
         sales12m: s12M.get(key(p.id, ccy)) ?? 0,
         lastOperationDate: ymd(l?.last_op),
