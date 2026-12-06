@@ -44,7 +44,9 @@ export const DRAFT_SALE_ROLL_MATCH_SQL = `
 export const DRAFT_SALE_LATERAL_JOIN = `
   LEFT JOIN LATERAL (
     SELECT si.id AS draft_sales_invoice_id,
-           si.invoice_no AS draft_sales_invoice_no
+           si.invoice_no AS draft_sales_invoice_no,
+           sil.quantity AS draft_line_qty,
+           sil.unit AS draft_line_unit
     FROM sales_invoice_lines sil
     INNER JOIN sales_invoices si
       ON si.id = sil.invoice_id AND si.company_id = sil.company_id
