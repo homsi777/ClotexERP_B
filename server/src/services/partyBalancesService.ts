@@ -140,7 +140,7 @@ export async function getPartyBalances(
        FROM party_collection_profiles p LEFT JOIN users u ON u.id = p.owner_user_id WHERE p.company_id=$1 AND p.party_type=$2`, [companyId, partyType])).rows;
 
   const parties = (await db.query<{ id: string; code: string | null; name: string; phone: string | null; is_active: boolean; telegram_enabled: boolean | null; telegram_chat_id: string | null }>(
-    `SELECT id, code, name, phone, is_active, telegram_enabled, telegram_chat_id FROM ${table} WHERE company_id=$1`, [companyId])).rows;
+    `SELECT id, code, name, phone, is_active, telegram_enabled, telegram_chat_id FROM ${table} WHERE company_id=$1${kind === 'SUPPLIER' ? " AND COALESCE(code,'') NOT LIKE 'LEGACY-SUP-%'" : ''}`, [companyId])).rows;
 
   const key = (p: string, c: string) => `${p}|${c}`;
   const pendM = new Map(pending.map((r) => [key(r.party_id, r.currency_code), num(r.amount)]));

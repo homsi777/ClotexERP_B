@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, FileSpreadsheet, Loader2, Upload, X } from 'lucide-react';
 import { parseLegacyStatementWorkbook, type ParsedLegacyStatement } from '../../lib/customerLegacyStatementExcelParser';
-import { importCustomerLegacyStatement, type LegacyImportResult } from '../../lib/api/customerLegacyImportApi';
+import { importCustomerLegacyStatementChunked, type LegacyImportResult } from '../../lib/api/customerLegacyImportApi';
 import { listExchangeRates, type ExchangeRateDto } from '../../lib/api/exchangeRatesApi';
 import i18n from '../../i18n/config';
 
@@ -31,6 +31,7 @@ export function CustomerLegacyImportModal({ open, customerId, onClose, onImporte
   const [result, setResult] = useState<LegacyImportResult | null>(null);
   const [loadingFile, setLoadingFile] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [progress, setProgress] = useState('');
   const [currencies, setCurrencies] = useState<ExchangeRateDto[]>([]);
   const [currencyCode, setCurrencyCode] = useState('USD');
   const [completeMissing, setCompleteMissing] = useState(false);
@@ -72,7 +73,7 @@ export function CustomerLegacyImportModal({ open, customerId, onClose, onImporte
     setImporting(true);
     setError(null);
     try {
-      const res = await importCustomerLegacyStatement(customerId, {
+      const res = await importCustomerLegacyStatementChunked(customerId, {
         fileName,
         currencyCode,
         exchangeRateToUsd: rate,
@@ -80,13 +81,14 @@ export function CustomerLegacyImportModal({ open, customerId, onClose, onImporte
         openingBalanceCredit: parsed.openingBalanceCredit,
         completeMissing,
         rows: parsed.rows,
-      });
+      }, (done, total) => setProgress(total > 1 ? `جارٍ الاستيراد: الجزء ${Math.min(done + 1, total)} من ${total}` : ''));
       setResult(res);
       onImported();
     } catch (err) {
       setError(err instanceof Error ? err.message : t('modal.importFailed'));
     } finally {
       setImporting(false);
+      setProgress('');
     }
   }
 
@@ -207,7 +209,7 @@ export function CustomerLegacyImportModal({ open, customerId, onClose, onImporte
                   className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
                 >
                   {importing ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
-                  {importing ? t('modal.importing') : t('modal.confirmImport')}
+                  {importing ? (progress || t('modal.importing')) : t('modal.confirmImport')}
                 </button>
               </div>
             </div>

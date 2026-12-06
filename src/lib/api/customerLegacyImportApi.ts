@@ -1,5 +1,6 @@
 import { apiFetch } from './client';
 import type { LegacyStatementParsedRow } from '../customerLegacyStatementExcelParser';
+import { chunkLegacyRows } from '../legacyImportChunks';
 
 export interface LegacyImportResult {
   invoicesCreated: number;
@@ -8,6 +9,8 @@ export interface LegacyImportResult {
   /** مصدر سعر الصرف المستخدم للمكافئ بالدولار فقط (الكشف والقيود بالعملة الأصلية). */
   rateSource?: 'PROVIDED' | 'STORED' | 'UNKNOWN';
   skipped: string[];
+  /** مستندات موجودة مسبقاً وتُجوزت عند «استكمال الناقص». */
+  alreadyPresent?: number;
 }
 
 export async function importCustomerLegacyStatement(
@@ -29,4 +32,45 @@ export async function importCustomerLegacyStatement(
     { method: 'POST', body: JSON.stringify(payload) },
   );
   return res.data;
+}
+
+type LegacyPayload = Parameters<typeof importCustomerLegacyStatement>[1];
+
+/**
+ * استيراد كشف كبير على أجزاء متتالية (كل جزء معاملة ذرّية مستقلة، والأجزاء اللاحقة بوضع «استكمال الناقص» فلا تكرار).
+ * عند فشل جزء يمكن إعادة نفس الاستيراد بتفعيل «استكمال الناقص» فيكمل من حيث توقف. الرصيد الافتتاحي مع الجزء الأول فقط.
+ */
+export async function importCustomerLegacyStatementChunked(
+  customerId: string,
+  payload: LegacyPayload,
+  onProgress?: (done: number, total: number) => void,
+): Promise<LegacyImportResult> {
+  const chunks = chunkLegacyRows(payload.rows);
+  if (chunks.length <= 1) {
+    return importCustomerLegacyStatement(customerId, { ...payload, rows: chunks[0] ?? [] });
+  }
+  const total: LegacyImportResult = { invoicesCreated: 0, journalEntriesCreated: 0, openingBalancePosted: false, skipped: [], alreadyPresent: 0 };
+  for (let i = 0; i < chunks.length; i++) {
+    onProgress?.(i, chunks.length);
+    try {
+      const res = await importCustomerLegacyStatement(customerId, {
+        ...payload,
+        rows: chunks[i],
+        completeMissing: i === 0 ? payload.completeMissing : true,
+        openingBalanceDebit: i === 0 ? payload.openingBalanceDebit : 0,
+        openingBalanceCredit: i === 0 ? payload.openingBalanceCredit : 0,
+      });
+      total.invoicesCreated += res.invoicesCreated;
+      total.journalEntriesCreated += res.journalEntriesCreated;
+      total.openingBalancePosted = total.openingBalancePosted || res.openingBalancePosted;
+      total.skipped.push(...res.skipped);
+      total.alreadyPresent = (total.alreadyPresent ?? 0) + (res.alreadyPresent ?? 0);
+      total.rateSource = res.rateSource ?? total.rateSource;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'فشل الاستيراد';
+      throw new Error(`توقف الاستيراد عند الجزء ${i + 1} من ${chunks.length} (تم استيراد ${total.invoicesCreated} فاتورة و${total.journalEntriesCreated} قيداً قبله): ${msg} — أعد نفس الاستيراد مع «استكمال الناقص» ليكمل بلا تكرار`);
+    }
+  }
+  onProgress?.(chunks.length, chunks.length);
+  return total;
 }
