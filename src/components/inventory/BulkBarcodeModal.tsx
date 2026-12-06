@@ -1,3 +1,4 @@
+import { displayItemCode } from '../../lib/importDisplay';
 import { useMemo, useRef, useState } from 'react';
 import { ClipboardCopy, Loader2, Plus, ScanBarcode, Trash2, X } from 'lucide-react';
 import { bulkLookupRolls, type FabricRollDto } from '../../lib/api/fabricRollsApi';
@@ -150,7 +151,7 @@ export function BulkBarcodeModal({ open, onClose, title, rules, onAdd, precondit
                           <td className="px-2 py-1.5 text-slate-500">{i + 1}</td>
                           <td className="px-2 py-1.5 font-mono" dir="ltr">{r.barcode}</td>
                           <td className="px-2 py-1.5">{roll?.item_name ?? ''}</td>
-                          <td className="px-2 py-1.5 font-mono">{roll?.internal_code ?? ''}</td>
+                          <td className="px-2 py-1.5 font-mono">{displayItemCode(roll?.internal_code, roll?.supplier_code_item)}</td>
                           <td className="px-2 py-1.5">{roll?.color_name_ar ?? roll?.color_name_tr ?? ''}</td>
                           <td className="px-2 py-1.5 font-mono">{roll?.color_code ?? ''}</td>
                           <td className="px-2 py-1.5 font-mono">{roll?.lot_no ?? ''}</td>

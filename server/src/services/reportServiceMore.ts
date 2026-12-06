@@ -1,3 +1,4 @@
+import { itemCodeDisplaySql } from '../utils/displayMaterialCode.js';
 import { formatTotalsByCurrency } from './currencyTotals.js';
 import { getPool } from '../db/pool.js';
 import type { UnifiedReportPayload } from './reportTypes.js';
@@ -251,7 +252,7 @@ export async function reportSalesByItemColorForCustomer(
         si.invoice_no,
         COALESCE(fi.id::text, 'none') AS material_key,
         COALESCE(NULLIF(fi.name, ''), 'بدون خامة') AS material_name,
-        COALESCE(fi.internal_code, '') AS material_code,
+        ${itemCodeDisplaySql('fi')} AS material_code,
         COALESCE(fc.id::text, 'none') AS color_key,
         COALESCE(fc.name_ar, fc.name_tr, 'بدون لون') AS color_name,
         COALESCE(fc.color_code, '') AS color_code,
@@ -394,7 +395,7 @@ export async function reportSalesByItem(
           sil.line_no AS sort_line,
           c.name AS customer_name,
           COALESCE(NULLIF(fi.name, ''), 'بدون خامة') AS material_name,
-          COALESCE(fi.internal_code, '') AS material_code,
+          ${itemCodeDisplaySql('fi')} AS material_code,
           (CASE WHEN sil.unit = 'yard' THEN sil.quantity * 0.9144 WHEN sil.unit = 'kg' THEN 0 ELSE sil.quantity END)::numeric AS quantity_meters_num,
           (CASE WHEN sil.unit = 'kg' THEN sil.quantity ELSE 0 END)::numeric AS quantity_kg_num,
           ${SQL_NET_LINE_REVENUE_USD} AS net_sales_usd,
@@ -522,8 +523,8 @@ export async function reportSalesByItem(
       SELECT
         COALESCE(fi.id, fr.item_id) AS material_id,
         fi.name AS material_name,
-        fi.internal_code AS material_code,
-        COALESCE(fv.variant_code, fi.internal_code) AS design_name,
+        ${itemCodeDisplaySql('fi')} AS material_code,
+        COALESCE(fv.variant_code, ${itemCodeDisplaySql('fi')}) AS design_name,
         sil.id AS line_id,
         (CASE WHEN sil.unit = 'yard' THEN sil.quantity * 0.9144 WHEN sil.unit = 'kg' THEN 0 ELSE sil.quantity END)::numeric AS quantity_meters,
         (CASE WHEN sil.unit = 'kg' THEN sil.quantity ELSE 0 END)::numeric AS quantity_kg,
@@ -880,7 +881,7 @@ async function queryProfitTopCustomerInsight(
         c.name AS customer_name,
         COALESCE(fi.id, fr.item_id) AS material_id,
         fi.name AS material_name,
-        fi.internal_code AS material_code,
+        ${itemCodeDisplaySql('fi')} AS material_code,
         ${SQL_NET_LINE_REVENUE_USD} AS sales_amount,
         ${SQL_LINE_COST_USD} AS cost_amount,
         (CASE WHEN sil.unit = 'yard' THEN sil.quantity * 0.9144 WHEN sil.unit = 'kg' THEN 0 ELSE sil.quantity END)::numeric AS quantity_meters,
@@ -1060,7 +1061,7 @@ async function reportProfitDetailsByLine(
         fr.barcode,
         COALESCE(fi.id, fr.item_id) AS material_id,
         fi.name AS material_name,
-        fi.internal_code AS material_code,
+        ${itemCodeDisplaySql('fi')} AS material_code,
         fc.id AS color_id,
         COALESCE(fc.name_ar, fc.name_tr) AS color_name,
         fc.color_code,
@@ -2031,7 +2032,7 @@ export async function reportInventoryRollLevel(
   const data = await pool.query(
     `SELECT fr.barcode,
             fi.name AS item_name,
-            fi.internal_code,
+            ${itemCodeDisplaySql('fi')} AS internal_code,
             COALESCE(fc.name_ar, fc.name_tr, '') AS color_name,
             fc.color_code,
             fr.length_m,
@@ -2307,7 +2308,7 @@ export async function reportInventoryRemainingLengths(companyId: string, q: Reco
   const data = await pool.query(
     `SELECT
        fi.name AS item_name,
-       COALESCE(fi.internal_code, '') AS internal_code,
+       ${itemCodeDisplaySql('fi')} AS internal_code,
        COUNT(fr.id)::int AS rolls_count,
        COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN 0 ELSE fr.length_m END), 0)::numeric AS remaining_m,
        COALESCE(SUM(COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg, 0)), 0)::numeric AS remaining_weight_kg

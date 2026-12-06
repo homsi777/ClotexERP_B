@@ -5,6 +5,7 @@ import { authenticateRequest } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import { classFilterSql } from '../services/reportServiceMore.js';
+import { itemCodeDisplaySql } from '../utils/displayMaterialCode.js';
 
 const OPEN_STATUSES = `('AVAILABLE','RESERVED')`;
 
@@ -138,7 +139,7 @@ export const stocktakeRoutes: FastifyPluginAsync = async (app) => {
     if (!s) return sendError(reply, 404, 'جلسة الجرد غير موجودة', 'NOT_FOUND');
     const cls = req.query as Record<string, string | undefined>;
     const fr = classFilterSql(cls, 'fr.item_id');
-    const rollSql = `fr.barcode, fi.name AS item_name, fi.internal_code, COALESCE(fc.name_ar, fc.name_tr, fc.color_code) AS color_name, fr.length_m::float AS length_m, fr.status, wh.name AS warehouse_name`;
+    const rollSql = `fr.barcode, fi.name AS item_name, ${itemCodeDisplaySql('fi')} AS internal_code, COALESCE(fc.name_ar, fc.name_tr, fc.color_code) AS color_name, fr.length_m::float AS length_m, fr.status, wh.name AS warehouse_name`;
     const joins = `LEFT JOIN fabric_items fi ON fi.id = fr.item_id LEFT JOIN fabric_colors fc ON fc.id = fr.color_id LEFT JOIN warehouses wh ON wh.id = fr.warehouse_id`;
     const missing = await getPool().query(
       `SELECT ${rollSql} FROM fabric_rolls fr ${joins}

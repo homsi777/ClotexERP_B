@@ -1,3 +1,4 @@
+import { displayItemCode } from '../lib/importDisplay';
 import { DateInput } from '../components/common/DateInput';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useCurrencyWithBranchDefault } from '../hooks/useDefaultCurrency';
@@ -1133,7 +1134,7 @@ export const ReturnInvoices = () => {
                           <td className="px-2 py-2">
                             <div className="font-medium">{ln.description}</div>
                             <div className="text-slate-500 text-[10px]">
-                              {ln.barcode || ln.internal_code || '—'} {ln.color_name_ar ? `· ${ln.color_name_ar}` : ''}
+                              {ln.barcode || displayItemCode(ln.internal_code) || '—'} {ln.color_name_ar ? `· ${ln.color_name_ar}` : ''}
                             </div>
                           </td>
                           <td className="px-2 py-2 whitespace-nowrap">

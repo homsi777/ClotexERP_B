@@ -1,5 +1,5 @@
 import type { Invoice, InvoiceItem } from '../types';
-import { resolveDisplayMaterialCode } from './importDisplay';
+import { resolveDisplayMaterialCode, displayItemCode } from './importDisplay';
 
 /** عرض في نموذج إنشاء فاتورة جديدة قبل الحفظ — لا يُخزَّن كـ invoice_no. */
 export const INVOICE_NUMBER_PENDING_LABEL = 'سيتم توليده عند الحفظ';
@@ -75,7 +75,7 @@ function mapLineToInvoiceItem(l: Record<string, unknown>): InvoiceItem {
   const supplierMaterialCode =
     stringFromMeta(meta, ['supplierMaterialCode', 'supplierCode', 'supplier_code_item']) ||
     String(l.item_supplier_code ?? '').trim();
-  const itemInternalCode = String(l.item_internal_code ?? '').trim();
+  const itemInternalCode = displayItemCode(String(l.item_internal_code ?? '').trim());
   return {
     fabricId: rollId || String(l.id ?? ''),
     quantity: numFromDb(l.quantity),

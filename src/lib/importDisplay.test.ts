@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   displayImportedItemCode,
+  displayItemCode,
   displayInventoryMaterialCode,
   displayLabelMaterialCode,
   resolveDisplayMaterialCode,
@@ -45,3 +46,14 @@ assert.equal(
 );
 
 console.log('importDisplay tests passed');
+
+// كود الخامة للعرض: الموجود يُعرض كما هو، والمولَّد من النظام (IMP-/AUTO-/لاحقة معرّف) يختفي ويبقى الحقل فارغاً
+{
+  const assertEq = (a: unknown, b: unknown, m: string) => { if (a !== b) throw new Error(`${m}: expected ${JSON.stringify(b)} got ${JSON.stringify(a)}`); };
+  assertEq(displayItemCode('IMP-اوكرانيا-ساده'), '', 'مولَّد بلا كود مورد → فارغ');
+  assertEq(displayItemCode('IMP-AUTO-123', ''), '', 'AUTO → فارغ');
+  assertEq(displayItemCode('IMP-اوكرانيا-ساده', 'UK-195'), 'UK-195', 'مولَّد مع كود مورد → كود المورد');
+  assertEq(displayItemCode('2003-22 TOP'), '2003-22 TOP', 'كود حقيقي يُعرض كما هو');
+  assertEq(displayItemCode('DYED-0123456789ab', 'DYED'), 'DYED', 'لاحقة معرّف مضافة لكود مشترك → الكود الأصلي فقط');
+  assertEq(displayItemCode(null, null), '', 'لا كود → فارغ');
+}

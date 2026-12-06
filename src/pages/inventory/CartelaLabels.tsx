@@ -1,3 +1,4 @@
+import { displayItemCode } from '../../lib/importDisplay';
 import { CartelaWarehouseFilter } from '../../components/cartela/CartelaWarehouseFilter';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
@@ -1246,7 +1247,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                         >
                           <div className="font-bold text-slate-900">{item.name}</div>
                           <div className="text-xs text-slate-500" dir="ltr">
-                            {item.internal_code}
+                            {displayItemCode(item.internal_code, (item as { supplier_code?: string | null }).supplier_code)}
                           </div>
                         </button>
                       ))}
@@ -1260,7 +1261,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                     <div>
                       <div className="font-bold text-slate-900">{selectedFabricItem.name}</div>
                       <div className="text-xs text-slate-500" dir="ltr">
-                        {t('form.linkItemCodeLabel')}: {selectedFabricItem.internal_code}
+                        {t('form.linkItemCodeLabel')}: {displayItemCode(selectedFabricItem.internal_code, (selectedFabricItem as { supplier_code?: string | null }).supplier_code)}
                       </div>
                     </div>
                     {itemColorsLoading && <RefreshCw className="w-4 h-4 animate-spin text-emerald-600" />}

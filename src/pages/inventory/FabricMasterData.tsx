@@ -1,3 +1,4 @@
+import { displayItemCode } from '../../lib/importDisplay';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -303,7 +304,7 @@ function ItemsTab() {
                     {patterns.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                   </select>
                 </td>
-                <td className="px-4 py-3 font-mono text-xs text-slate-500">{it.internal_code}</td>
+                <td className="px-4 py-3 font-mono text-xs text-slate-500">{displayItemCode(it.internal_code, it.supplier_code)}</td>
                 <td className="px-4 py-3 font-semibold text-slate-900">{it.name}</td>
                 <td className="px-4 py-3 text-slate-600">{it.fabric_type || '—'}</td>
                 <td className="px-4 py-3 text-slate-500">{it.unit}</td>
@@ -1038,7 +1039,7 @@ function VariantsTab({ onOpenBulkBarcode }: VariantsTabProps) {
                            onClick={e => e.stopPropagation()}
                          />
                        </td>
-                       <td className="px-4 py-2 font-mono text-xs text-slate-600">{item.internal_code}</td>
+                       <td className="px-4 py-2 font-mono text-xs text-slate-600">{displayItemCode(item.internal_code, (item as { supplier_code?: string | null }).supplier_code)}</td>
                        <td className="px-4 py-2 font-bold text-slate-900">{item.name}</td>
                        <td className="px-4 py-2 text-slate-600">{item.fabric_type}</td>
                      </tr>

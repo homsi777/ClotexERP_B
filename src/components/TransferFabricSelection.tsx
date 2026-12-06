@@ -1,3 +1,4 @@
+import { displayItemCode } from '../lib/importDisplay';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { FabricRollDto } from '../lib/api/fabricRollsApi';
@@ -46,12 +47,12 @@ export function TransferFabricSelection({ warehouseId, locationId, selected, onC
     {error && <p role="alert" className="text-rose-700">{error}</p>}
     {mode !== 'single' && <>
       <label className="block text-sm">{t('bulk.fabric')}<select data-testid="transfer-fabric" value={itemId} disabled={blocked} onChange={(e) => setItemId(e.target.value)} className="mx-2 rounded border p-2">
-        <option value="">{t('form.chooseOption')}</option>{items.map((r) => <option key={r.item_id} value={r.item_id}>{r.item_name} — {r.internal_code}</option>)}
+        <option value="">{t('form.chooseOption')}</option>{items.map((r) => <option key={r.item_id} value={r.item_id}>{r.item_name} — {displayItemCode(r.internal_code)}</option>)}
       </select></label>
       {mode === 'multiple' && <div className="flex flex-wrap gap-3">{items.map((item) => {
         const fabricRows = rows.filter((r) => r.item_id === item.item_id);
         return <label key={item.item_id}><input type="checkbox" data-testid={`transfer-item-${item.item_id}`} disabled={blocked}
-          checked={fabricRows.every((r) => ids.has(r.id))} onChange={(e) => e.target.checked ? add(fabricRows) : remove(fabricRows)} /> {item.item_name} — {item.internal_code} ({fabricRows.length})</label>;
+          checked={fabricRows.every((r) => ids.has(r.id))} onChange={(e) => e.target.checked ? add(fabricRows) : remove(fabricRows)} /> {item.item_name} — {displayItemCode(item.internal_code)} ({fabricRows.length})</label>;
       })}</div>}
       {mode === 'entire' && <button type="button" data-testid="transfer-add-fabric" disabled={blocked || !itemId} onClick={() => add(itemRows)} className="rounded border p-2">{t('bulk.selectFabric', { count: itemRows.length })}</button>}
       {mode === 'color' && itemId && <div className="flex flex-wrap gap-3">{colors.map((c) => {
@@ -68,10 +69,10 @@ export function TransferFabricSelection({ warehouseId, locationId, selected, onC
     <p data-testid="transfer-totals" data-count={selected.length} className="font-bold">{t('bulk.totals', { count: totals.rolls, materials: totals.distinctItems, meters: number(totals.meters), kg: number(totals.kilograms) })}</p>
     {(totals.unknownWeight > 0 || totals.estimatedWeight > 0) && <p className="text-xs text-amber-700">{t('bulk.weightNote', { unknown: totals.unknownWeight, estimated: totals.estimatedWeight })}</p>}
     {groups.map((group) => <div key={`${group[0].item_id}:${group[0].color_id}`} className="overflow-x-auto rounded border p-2">
-      <h4 className="font-bold">{group[0].item_name} — {group[0].internal_code} — {color(group[0])}</h4>
+      <h4 className="font-bold">{group[0].item_name} — {displayItemCode(group[0].internal_code)} — {color(group[0])}</h4>
       <p className="text-xs">{t('bulk.totals', { count: group.length, materials: 1, meters: number(transferTotals(group).meters), kg: number(transferTotals(group).kilograms) })}</p>
       <table className="w-full text-right text-xs"><thead><tr>{['colBarcode', 'colMaterial', 'colColor', 'colMeter', 'colWeight', 'colWarehouse', 'colLocation'].map((key) => <th className="p-2" key={key}>{t(`form.${key}`)}</th>)}<th>{t('form.remove')}</th></tr></thead><tbody>
-        {group.map((r) => <tr className="border-t" key={r.id}><td className="p-2">{r.barcode}</td><td>{r.item_name} / {r.internal_code}</td><td>{color(r)} / {r.color_code}</td><td>{number(Number(r.length_m))}</td>
+        {group.map((r) => <tr className="border-t" key={r.id}><td className="p-2">{r.barcode}</td><td>{r.item_name}{displayItemCode(r.internal_code) ? ` / ${displayItemCode(r.internal_code)}` : ''}</td><td>{color(r)} / {r.color_code}</td><td>{number(Number(r.length_m))}</td>
           <td>{r.actual_weight_kg != null ? number(Number(r.actual_weight_kg)) : r.calculated_weight_kg != null ? `${number(Number(r.calculated_weight_kg))} (${t('bulk.estimated')})` : t('bulk.unknown')}</td>
           <td>{r.warehouse_name}</td><td>{r.location_name || '—'}</td><td><button type="button" data-testid={`transfer-remove-${r.id}`} disabled={disabled} onClick={() => remove([r])}>{t('form.remove')}</button></td></tr>)}
       </tbody></table>

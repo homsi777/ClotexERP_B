@@ -1,3 +1,4 @@
+import { displayItemCode } from '../../lib/importDisplay';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Loader2, Package, Palette, Printer, Search, X } from 'lucide-react';
@@ -403,7 +404,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
               <div className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-3">
                 <div><span className="text-slate-500">{t('roll.barcode')}: </span><span className="font-mono font-bold">{exactRoll.barcode}</span></div>
                 <div><span className="text-slate-500">{t('roll.material')}: </span><span className="font-bold">{exactRoll.item_name || '—'}</span></div>
-                <div><span className="text-slate-500">{t('roll.code')}: </span><span className="font-mono font-bold">{exactRoll.internal_code || '—'}</span></div>
+                <div><span className="text-slate-500">{t('roll.code')}: </span><span className="font-mono font-bold">{displayItemCode(exactRoll.internal_code, exactRoll.supplier_code_item) || '—'}</span></div>
                 <div><span className="text-slate-500">{t('roll.color')}: </span><span className="font-bold">{exactRoll.color_name_ar || '—'}</span></div>
                 <div><span className="text-slate-500">{t('roll.meters')}: </span><span className="font-mono font-bold">{exactRoll.entry_basis === 'WEIGHT' ? '—' : rollMeters(exactRoll).toFixed(2)}</span></div>
                 <div><span className="text-slate-500">{t('roll.warehouse')}: </span><span className="font-bold">{exactRoll.warehouse_name || '—'}</span></div>
@@ -498,7 +499,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
               <h4 className="mb-1.5 text-xs font-black text-amber-800">{t('noStock.sectionTitle')}</h4>
               <ul className="space-y-0.5 text-xs text-amber-900">
                 {itemsWithoutStock.slice(0, 20).map((item) => (
-                  <li key={item.id}>{t('noStock.line', { name: item.name, code: item.internal_code })}</li>
+                  <li key={item.id}>{t('noStock.line', { name: item.name, code: displayItemCode(item.internal_code, (item as { supplier_code?: string | null }).supplier_code) })}</li>
                 ))}
               </ul>
             </section>
@@ -554,7 +555,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
                         dir="ltr"
                         title={t('detail.showAllStockHint')}
                       >
-                        {detailItem.internal_code}
+                        {displayItemCode(detailItem.internal_code, (detailItem as { supplier_code?: string | null }).supplier_code)}
                       </button>
                     </dd>
                   </div>
