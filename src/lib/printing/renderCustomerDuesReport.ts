@@ -28,15 +28,12 @@ export interface CustomerDuesReportLabels {
   noData: string;
   noTotals: string;
   fetchFailed: string;
-  /** ملاحظة تفسيرية أسفل الملخص */
-  legend: string;
   page: string;
   of: string;
 }
 
 export interface CustomerDuesReportBrand {
   name: string;
-  description: string;
   logoSrc: string;
 }
 
@@ -65,14 +62,23 @@ export function renderCustomerDuesReportHtml(input: {
   /** نص أسفل الصفحة (يستعمله الخادم): «صفحة x من y» */
   noteSanitizer: (notes?: string | null) => string;
 }): string {
-  const { rows, reportDate, labels: L, brand } = input;
+  const { reportDate, labels: L, brand } = input;
+  // الترتيب: بحسب العملة ثم الأكبر رصيداً (بالقيمة المطلقة) إلى الأصغر؛ أسطر الفشل أخيراً
+  const rows = [...input.rows].sort((a, b) =>
+    Number(a.failed === true) - Number(b.failed === true)
+    || a.currency.localeCompare(b.currency)
+    || Math.abs(b.balance) - Math.abs(a.balance)
+    || a.name.localeCompare(b.name));
   const summary = summarizeDuesByCurrency(rows);
   const customers = distinctCustomerCount(rows);
 
+  // الرصيد: المدين بالأعلى والدائن بالأسفل بفاصل بينهما، بلا كلمتي مدين/دائن داخل الخلية.
   const balanceCell = (row: DuesRow): string => {
     if (row.failed) return '—';
-    if (Math.abs(row.balance) < 0.005) return money(0);
-    return `${money(Math.abs(row.balance))} ${row.balance > 0 ? esc(L.debitSide) : esc(L.creditSide)}`;
+    const d = row.balance > 0.005 ? money(row.balance) : '';
+    const c = row.balance < -0.005 ? money(-row.balance) : '';
+    if (!d && !c) return `<div class="bh">${money(0)}</div><div class="bl"></div>`;
+    return `<div class="bh">${d}</div><div class="bl">${c}</div>`;
   };
 
   const summaryRows = summary
@@ -94,7 +100,7 @@ export function renderCustomerDuesReportHtml(input: {
         <td class="cur">${esc(row.currency)}</td>
         <td class="num">${row.failed ? '—' : money(row.debit)}</td>
         <td class="num">${row.failed ? '—' : money(row.credit)}</td>
-        <td class="num bal">${balanceCell(row)}</td>
+        <td class="bal">${balanceCell(row)}</td>
         <td class="num">${row.lastPaymentAmount > 0 ? money(row.lastPaymentAmount) : '—'}</td>
         <td class="date">${row.lastPaymentDate ? esc(row.lastPaymentDate) : '—'}</td>
         <td class="note">${row.failed ? `<b>${esc(L.fetchFailed)}</b> ` : ''}${esc(input.noteSanitizer(row.notes))}</td>
@@ -107,27 +113,27 @@ export function renderCustomerDuesReportHtml(input: {
 <meta charset="utf-8" />
 <title>${esc(L.title)}</title>
 <style>
-  @page { size: A4 portrait; margin: 10mm 8mm 16mm 8mm; }
+  @page { size: A4 portrait; margin: 6mm 7mm 11mm 7mm; }
   * { box-sizing: border-box; }
   body { margin: 0; font-family: Tahoma, Arial, sans-serif; color: #0f172a; font-size: 12px; line-height: 1.35; }
-  .head { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 2px solid #1e293b; padding-bottom: 6px; margin-bottom: 8px; }
-  .head .brandbox { display: flex; align-items: center; gap: 10px; }
-  .logo { height: 44px; width: auto; object-fit: contain; }
-  .brand { font-weight: 800; font-size: 16px; color: #1e293b; }
-  .desc { font-size: 11px; color: #475569; }
-  .title { text-align: center; font-weight: 800; font-size: 18px; margin: 2px 0 6px; }
-  .meta { display: flex; justify-content: space-between; color: #334155; font-size: 11px; margin-bottom: 6px; }
+  .head { text-align: center; border-bottom: 2px solid #1e293b; padding-bottom: 4px; margin-bottom: 4px; }
+  .logo { height: 78px; width: auto; max-width: 70%; object-fit: contain; }
+  .title { text-align: center; font-weight: 800; font-size: 17px; margin: 0 0 4px; }
+  .meta { display: flex; justify-content: space-between; color: #334155; font-size: 11px; margin-bottom: 4px; }
   table { width: 100%; border-collapse: collapse; }
-  th, td { border: 1px solid #cbd5e1; padding: 4px 5px; text-align: right; vertical-align: middle; }
+  th, td { border: 1px solid #cbd5e1; padding: 3px 5px; text-align: right; vertical-align: middle; }
   th { background: #e2e8f0 !important; font-size: 11px; font-weight: 700; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   td { font-size: 12px; font-weight: 600; }
   thead { display: table-header-group; }
   tfoot { display: table-footer-group; }
   tr { page-break-inside: avoid; break-inside: avoid; }
   tbody tr:nth-child(even) { background: #f8fafc; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  .summary { margin-bottom: 4px; border: 1px solid #94a3b8; }
+  .summary { margin-bottom: 6px; border: 1px solid #94a3b8; }
   .summary td, .summary th { font-size: 12px; }
-  .legend { font-size: 10.5px; color: #475569; margin: 0 0 8px; }
+  .bh, .bl { direction: ltr; text-align: right; padding: 2px 6px; min-height: 17px; font-weight: 800; white-space: nowrap; }
+  .bh { border-bottom: 1.5px solid #64748b; color: #1e3a8a; }
+  .bl { color: #047857; }
+  .balsub { display: flex; flex-direction: column; font-size: 9.5px; font-weight: 600; color: #475569; line-height: 1.2; }
   .num { direction: ltr; text-align: right; white-space: nowrap; }
   .center { text-align: center; }
   .code { white-space: nowrap; width: 9%; }
@@ -135,15 +141,12 @@ export function renderCustomerDuesReportHtml(input: {
   .cur { width: 6%; text-align: center; font-weight: 700; }
   .date { white-space: nowrap; width: 9%; }
   .note { color: #334155; width: 14%; font-size: 11px; font-weight: 500; word-break: break-word; }
-  .bal { font-weight: 800; }
+  .bal { padding: 0; width: 15%; }
 </style>
 </head>
 <body>
   <div class="head">
-    <div class="brandbox">
-      ${brand.logoSrc ? `<img class="logo" src="${brand.logoSrc}" alt="${esc(brand.name)}" />` : ''}
-      <div><div class="brand">${esc(brand.name)}</div><div class="desc">${esc(brand.description)}</div></div>
-    </div>
+    ${brand.logoSrc ? `<img class="logo" src="${brand.logoSrc}" alt="${esc(brand.name)}" />` : ''}
   </div>
   <div class="title">${esc(L.title)}</div>
   <div class="meta">
@@ -157,11 +160,10 @@ export function renderCustomerDuesReportHtml(input: {
     </tr></thead>
     <tbody>${summaryRows}</tbody>
   </table>
-  <p class="legend">${esc(L.legend)}</p>
   <table>
     <thead><tr>
       <th>${esc(L.colCode)}</th><th>${esc(L.colName)}</th><th>${esc(L.colCurrency)}</th>
-      <th>${esc(L.colDebit)}</th><th>${esc(L.colCredit)}</th><th>${esc(L.colBalance)}</th>
+      <th>${esc(L.colDebit)}</th><th>${esc(L.colCredit)}</th><th class="balh">${esc(L.colBalance)}<div class="balsub"><span>${esc(L.debitSide)}</span><span>${esc(L.creditSide)}</span></div></th>
       <th>${esc(L.colLastPayment)}</th><th>${esc(L.colLastPaymentDate)}</th><th>${esc(L.colNote)}</th>
     </tr></thead>
     <tbody>${bodyRows}</tbody>

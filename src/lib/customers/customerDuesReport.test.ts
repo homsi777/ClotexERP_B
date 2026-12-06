@@ -72,11 +72,11 @@ const labels: CustomerDuesReportLabels = {
   colCode: 'الكود', colName: 'اسم العميل', colCurrency: 'العملة', colDebit: 'مدين', colCredit: 'دائن', colBalance: 'الرصيد',
   colLastPayment: 'آخر دفعة', colLastPaymentDate: 'تاريخ آخر دفعة', colNote: 'ملاحظة',
   sumCurrency: 'العملة', sumCustomerCount: 'عدد العملاء', sumDebitBalances: 'الأرصدة المدينة', sumCreditBalances: 'الأرصدة الدائنة', sumNet: 'الصافي',
-  debitSide: 'مدين', creditSide: 'دائن', noData: 'لا بيانات', noTotals: 'لا مجاميع', fetchFailed: 'تعذّر', legend: 'شرح', page: 'صفحة', of: 'من',
+  debitSide: 'مدين', creditSide: 'دائن', noData: 'لا بيانات', noTotals: 'لا مجاميع', fetchFailed: 'تعذّر', page: 'صفحة', of: 'من',
 };
 const html = renderCustomerDuesReportHtml({
   rows, reportDate: '06-12-2026', lang: 'ar', labels,
-  brand: { name: 'CLOTEX', description: 'وصف', logoSrc: '' },
+  brand: { name: 'CLOTEX', logoSrc: 'data:image/png;base64,AA==' },
   noteSanitizer: (n) => String(n ?? ''),
 });
 const bodyTrs = html.split('<tbody>')[2].split('</tbody>')[0].match(/<tr>/g)!.length;
@@ -88,5 +88,16 @@ assert.ok(html.includes('page-break-inside: avoid'));
 assert.ok(html.includes('<td class="cur">EGP</td>') && html.includes('<td class="cur">USD</td>'));
 // بلا عمود «مجموع» المكرر
 assert.ok(!html.includes('مجموع'));
+
+// تخطيط v2: الرصيد مدين بالأعلى/دائن بالأسفل بلا كلمتي مدين/دائن داخل الخلايا، بلا شرح ولا نص هوية، وترتيب من الأكبر
+const bodyHtml = html.split('<tbody>')[2].split('</tbody>')[0];
+assert.ok(!bodyHtml.includes('مدين') && !bodyHtml.includes('دائن'), 'لا كلمتا مدين/دائن داخل جدول الأسطر');
+assert.ok(html.includes('class="bh"') && html.includes('class="bl"'));
+assert.ok(!html.includes('class="legend"') && !html.includes('شرح'));
+assert.ok(!html.includes('class="brand"') && !html.includes('>CLOTEX<'), 'اللوغو فقط بلا نص');
+assert.ok(html.includes('<img class="logo"'));
+const names = [...bodyHtml.matchAll(/<td class="name">([^<]*)<\/td>\s*<td class="cur">EGP/g)].map((m) => m[1]);
+const balOf = (n: string) => Math.abs(rows.find((r) => r.name === n && r.currency === 'EGP')!.balance);
+for (let i = 1; i < names.length; i += 1) assert.ok(balOf(names[i - 1]) >= balOf(names[i]), 'ترتيب تنازلي بالرصيد');
 
 console.log('customerDuesReport tests passed');

@@ -564,7 +564,6 @@
   "duesReport.sumCreditBalances": "إجمالي الأرصدة الدائنة (للعملاء)",
   "duesReport.sumNet": "صافي الرصيد",
   "duesReport.fetchFailed": "تعذّر جلب الكشف.",
-  "duesReport.legend": "المدين = فواتير ومستحقات على العميل، الدائن = قبض ومرتجعات وحسومات، الرصيد = مدين − دائن (بعملة كل سطر دون تحويل). العميل متعدد العملات له سطر لكل عملة.",
   "duesReport.page": "صفحة",
   "duesReport.of": "من"
 }

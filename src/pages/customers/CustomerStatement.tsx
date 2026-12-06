@@ -612,7 +612,7 @@ const CustomerStatementInner = () => {
       reportDate: toDate,
       lang: i18n.language === 'ar' ? 'ar' : 'tr',
       noteSanitizer: sanitizePartyNotesForExport,
-      brand: { name: BRAND.name, description: BRAND.descriptionAr, logoSrc: BRAND.logoInline },
+      brand: { name: BRAND.name, logoSrc: BRAND.logoInline },
       labels: {
         title: t('duesReport.customerTitle', { ns: 'terminology' }),
         customerCount: t('duesReport.customerCount', { ns: 'terminology' }),
@@ -637,7 +637,6 @@ const CustomerStatementInner = () => {
         noData: t('duesReport.noData', { ns: 'terminology' }),
         noTotals: t('duesReport.noTotals', { ns: 'terminology' }),
         fetchFailed: t('duesReport.fetchFailed', { ns: 'terminology' }),
-        legend: t('duesReport.legend', { ns: 'terminology' }),
         page: t('duesReport.page', { ns: 'terminology' }),
         of: t('duesReport.of', { ns: 'terminology' }),
       },
