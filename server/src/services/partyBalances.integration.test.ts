@@ -139,6 +139,21 @@ test('party balances equal the statement for every party/currency; cheques, agin
     assert.deepEqual((await getPartyBalances(db, c1, 'CUSTOMER', { search: 'C2' })).rows.map((r) => r.id), [cust2]);
     assert.deepEqual((await getPartyBalances(db, c1, 'CUSTOMER', { onlyWithBalance: true })).rows.map((r) => r.id), [cust]);
     assert.equal((await getPartyBalances(db, c1, 'CUSTOMER', { currency: 'USD' })).rows.length, 1);
+
+    // سند قبض مستورد من كشف قديم (قيد يدوي دائن) يُعدّ آخر دفعة؛ مرتجع مستورد لا
+    const cust3 = randomUUID();
+    await q("INSERT INTO customers(id,company_id,code,name) VALUES ($1,$2,'C3','عميل مستورد')", [cust3, c1]);
+    const imp = async (no: string, date: string, desc: string, credit: number) => {
+      const id = randomUUID();
+      await q(`INSERT INTO journal_entries(id,company_id,entry_no,entry_date,source_type,status,description) VALUES ($1,$2,$3,$4,'MANUAL','POSTED',$5)`, [id, c1, no, date, desc]);
+      await q(`INSERT INTO journal_lines(company_id,entry_id,line_no,gl_account_id,party_type,party_id,debit,credit,currency_code,description) VALUES ($1,$2,1,$3,'CUSTOMER',$4,0,$5,'EGP',$6)`, [c1, id, acct, cust3, credit, desc]);
+    };
+    await imp('JE-IMP1', ago(9), 'سند قبض R1 — مستورد من بركات.xlsx', 40);
+    await imp('JE-IMP2', ago(3), 'مرتجع بيع M1 — مستورد من بركات.xlsx', 10);
+    await imp('JE-IMP3', ago(1), 'قيد يدوي سند قبض بلا مصدر', 5);
+    const c3 = (await getPartyBalances(db, c1, 'CUSTOMER', {})).rows.find((r) => r.id === cust3)!.currencies.find((c) => c.currency === 'EGP')!;
+    assert.equal(c3.lastPaymentDate, ago(9), 'سند القبض المستورد فقط');
+    assert.equal(c3.lastOperationDate, ago(1));
   } finally {
     stm.__setStatementDbForTests(null);
     await db.query('ROLLBACK');

@@ -15,6 +15,7 @@ export interface DuesStatementRow {
   debitOriginal?: number;
   creditOriginal?: number;
   currency: string;
+  description?: string;
 }
 
 export interface DuesRow {
@@ -34,6 +35,17 @@ export interface DuesRow {
 
 /** أنواع الحركات التي تُعدّ دفعة من العميل */
 export const DUES_PAYMENT_TYPES = ['RECEIPT_VOUCHER', 'CHECK_COLLECTION'] as const;
+
+/**
+ * سند قبض مستورد من كشف حساب قديم: قيد مالي دائن وصفه «<نوع السند> <رقم> — مستورد من <ملف>» ونوع السند قبض/تحصيل/سداد
+ * (نفس شرط الخادم IMPORTED_RECEIPT_COND بلوحة الأرصدة).
+ */
+export function isImportedReceiptRow(r: Pick<DuesStatementRow, 'type' | 'description'>): boolean {
+  if (r.type !== 'CUSTOMER_JOURNAL') return false;
+  const d = String(r.description ?? '');
+  const i = d.indexOf(' — مستورد من ');
+  return i > 0 && /(قبض|تحصيل|دفعة|سداد)/.test(d.slice(0, i));
+}
 
 export const DUES_NO_CURRENCY = '—';
 
@@ -65,7 +77,7 @@ export function buildCustomerDuesRows(
     const credit = Number(r.creditOriginal ?? r.credit ?? 0);
     acc.debit += debit;
     acc.credit += credit;
-    if ((DUES_PAYMENT_TYPES as readonly string[]).includes(r.type) && credit > 0) {
+    if (credit > 0 && ((DUES_PAYMENT_TYPES as readonly string[]).includes(r.type) || isImportedReceiptRow(r))) {
       if (!acc.lastPaymentDate || r.date >= acc.lastPaymentDate) {
         acc.lastPaymentDate = r.date;
         acc.lastPaymentAmount = credit;

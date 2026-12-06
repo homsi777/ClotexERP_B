@@ -34,6 +34,16 @@ assert.equal(usd.lastPaymentDate, null);
 // دفعة بعملة لا تظهر على سطر عملة أخرى
 assert.equal(usd.lastPaymentAmount, 0);
 
+// سند قبض مستورد من كشف قديم (قيد دائن) يُحتسب آخر دفعة؛ قيد آخر مستورد (مرتجع) لا
+const imp = buildCustomerDuesRows({ code: 'C9', name: 'مستورد' }, [
+  row({ type: 'SALES_INVOICE', currency: 'EGP', debit: 1000, date: '2026-01-01' }),
+  row({ type: 'CUSTOMER_JOURNAL', currency: 'EGP', credit: 300, date: '2026-02-10', description: 'سند قبض R1 — مستورد من بركات.xlsx' }),
+  row({ type: 'CUSTOMER_JOURNAL', currency: 'EGP', credit: 50, date: '2026-03-10', description: 'مرتجع بيع M1 — مستورد من بركات.xlsx' }),
+  row({ type: 'CUSTOMER_JOURNAL', currency: 'EGP', credit: 70, date: '2026-04-10', description: 'سند قبض يدوي بلا مصدر' }),
+]);
+assert.equal(imp[0].lastPaymentDate, '2026-02-10');
+assert.equal(imp[0].lastPaymentAmount, 300);
+
 // قيد/حسم لا يُحتسب «آخر دفعة»
 const disc = buildCustomerDuesRows({ code: 'C2', name: 'ب' }, [
   row({ type: 'SALES_INVOICE', currency: 'EGP', debit: 100 }),
