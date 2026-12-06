@@ -173,7 +173,16 @@ const ROLL_COLUMNS = `
   w.name           AS warehouse_name,
   wl.name          AS location_name,
   draft_sale.draft_sales_invoice_id,
-  draft_sale.draft_sales_invoice_no
+  draft_sale.draft_sales_invoice_no,
+  -- الكمية المحجوزة فعلياً (كشف الجرد): التوب المحجوز بالكامل = كامل كميته؛ وإن كان بند المسودة بجزء منه فالجزء فقط.
+  -- كمية توب الوزن بالكيلو (length_m)، وغيره بالمتر؛ بند اليارد يُحوَّل للمتر. غير المحجوز = 0.
+  CASE WHEN fr.status = 'RESERVED' THEN
+    LEAST(fr.length_m, COALESCE(NULLIF(
+      CASE WHEN fr.entry_basis = 'WEIGHT'
+             THEN CASE WHEN draft_sale.draft_line_unit = 'kg' THEN draft_sale.draft_line_qty END
+           ELSE CASE draft_sale.draft_line_unit WHEN 'meter' THEN draft_sale.draft_line_qty WHEN 'yard' THEN draft_sale.draft_line_qty * 0.9144 END
+      END, 0), fr.length_m))
+  ELSE 0 END AS reserved_qty
 `;
 
 const ROLL_JOINS = `

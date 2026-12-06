@@ -60,6 +60,8 @@ export interface FabricRollDto {
   /** مربوط بفاتورة مبيعات مسودة (لم تُؤكَّد بعد). */
   draft_sales_invoice_id?: string | null;
   draft_sales_invoice_no?: string | null;
+  /** الكمية المحجوزة فعلياً (م أو كغ بحسب وحدة التوب): كامل التوب أو جزء بند المسودة؛ 0 لغير المحجوز. */
+  reserved_qty?: string | number | null;
 }
 
 export interface InventoryMovementDto {

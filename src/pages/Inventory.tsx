@@ -38,8 +38,8 @@ import {
 } from '../lib/importDisplay';
 import { rollColorSwatch } from '../lib/colorDisplay';
 import { getRollLengthMeters, isRollInDraftSalesInvoice } from '../lib/inventory/rollAvailability';
-import { renderInventoryRollsAuditA4Html } from '../lib/printing/renderInventoryRollsAuditA4';
-import { openDocumentPrintWindow } from '../lib/printing/documentPrint';
+import { RollsReportModal } from '../components/inventory/RollsReportModal';
+import { listPatterns, SEASON_LABELS, type FabricPattern } from '../lib/api/seasonApi';
 import { RepairVoidedPurchaseRollsButton } from '../components/purchases/RepairVoidedPurchaseRollsButton';
 import { SoldMaterialsReportModal } from '../components/inventory/SoldMaterialsReportModal';
 import { useTranslation } from 'react-i18next';
@@ -792,6 +792,9 @@ export const Inventory = () => {
    } | null>(null);
    const [showBulkBarcodeModal, setShowBulkBarcodeModal] = useState(false);
    const [soldMaterialsReportOpen, setSoldMaterialsReportOpen] = useState(false);
+   const [rollsReportOpen, setRollsReportOpen] = useState(false);
+   const [patternOptions, setPatternOptions] = useState<FabricPattern[]>([]);
+   useEffect(() => { void listPatterns(true).then(setPatternOptions).catch(() => setPatternOptions([])); }, []);
 
   // إحصائيات الصفحة الحالية فقط (مع توضيح نطاق العرض في التسميات)
   const stats = {
@@ -851,7 +854,8 @@ export const Inventory = () => {
           const res = await listFabricRolls(filters);
           expectedTotal = res.total;
           allRows.push(...res.data);
-          if (res.data.length < PAGE_SIZE || allRows.length >= expectedTotal) break;
+          // الخادم قد يقصّ حجم الصفحة (200 لغير «المتاح»): لا نتوقف إلا عند فراغ الصفحة أو اكتمال العدد
+          if (res.data.length === 0 || allRows.length >= expectedTotal) break;
           currentPage += 1;
         }
 
@@ -943,22 +947,31 @@ export const Inventory = () => {
     });
   }, [rolls]);
 
+  // كشف الجرد: يطبع كامل النتائج المفلترة (rolls تحوي كل الصفحات) بالفلاتر الظاهرة على الشاشة
+  const rollsReportFilters = useMemo(() => {
+    const patternName = !classFilter.patternId
+      ? ''
+      : classFilter.patternId === 'none'
+        ? 'غير مصنف'
+        : patternOptions.find((p) => p.id === classFilter.patternId)?.name ?? '';
+    const colorName = filterColorId
+      ? String(rolls.find((r) => r.color_id === filterColorId)?.color_name_ar || rolls.find((r) => r.color_id === filterColorId)?.color_name_tr || '').trim()
+      : '';
+    return {
+      warehouses: filterWarehouseId ? warehouseFilterLabel : 'كل المستودعات',
+      season: classFilter.season ? SEASON_LABELS[classFilter.season] : 'الكل',
+      patterns: patternName || 'الكل',
+      lot: filterLot || undefined,
+      scope: SCOPE_LABELS[inventoryScope],
+      search: debouncedSearch || undefined,
+      color: colorName || undefined,
+      materialCode: selectedMaterialCode || undefined,
+    };
+  }, [classFilter, patternOptions, filterWarehouseId, warehouseFilterLabel, filterLot, SCOPE_LABELS, inventoryScope, debouncedSearch, filterColorId, selectedMaterialCode, rolls]);
+
   const handlePrintVisibleRollsA4 = () => {
     if (loading || rolls.length === 0) return;
-    const html = renderInventoryRollsAuditA4Html({
-      rolls,
-      searchQuery: debouncedSearch,
-      scopeLabel: SCOPE_LABELS[inventoryScope],
-      warehouseLabel: warehouseFilterLabel,
-      printedAt: new Date(),
-    });
-    const title = debouncedSearch
-      ? t('main.printTitleWithSearch', { search: debouncedSearch })
-      : t('main.printTitleDefault');
-    const ok = openDocumentPrintWindow(html, title);
-    if (!ok) {
-      window.alert(t('main.printPopupBlocked'));
-    }
+    setRollsReportOpen(true);
   };
 
   const handleSort = (field: InventorySortableField) => {
@@ -1201,6 +1214,7 @@ return (
       </div>
 
       <SoldMaterialsReportModal open={soldMaterialsReportOpen} onClose={() => setSoldMaterialsReportOpen(false)} />
+      {rollsReportOpen && <RollsReportModal rolls={rolls} filters={rollsReportFilters} onClose={() => setRollsReportOpen(false)} />}
 
       {/* Stats */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
