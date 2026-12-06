@@ -121,7 +121,8 @@ test('party balances equal the statement for every party/currency; cheques, agin
     assert.equal(srow.balance, sstmt.byCurrency.find((x) => x.currency === 'EGP')!.totals.closingBalance);
     assert.equal(srow.balance, 800 - 300 - 100 + 20);
     assert.equal(srow.side, 'WE_OWE');
-    assert.equal(srow.aging.d0_30, 500);
+    assert.equal(srow.aging.d0_30, 420, 'فاتورة 500 مفتوحة − 80 مدفوعات/مرتجع غير مربوطة (FIFO) = الرصيد');
+    assert.equal(srow.aging.unallocated, 0);
 
     // حد الائتمان + موعد التحصيل + الملاحظات (ملف المتابعة)
     await savePartyProfile(db, c1, user, 'CUSTOMER', cust, { ownerUserId: user, creditLimit: 1000, creditLimitCurrency: 'EGP', expectedCollectionDate: ago(2), promisedAmount: 500, promisedCurrency: 'EGP' });
@@ -154,6 +155,20 @@ test('party balances equal the statement for every party/currency; cheques, agin
     const c3 = (await getPartyBalances(db, c1, 'CUSTOMER', {})).rows.find((r) => r.id === cust3)!.currencies.find((c) => c.currency === 'EGP')!;
     assert.equal(c3.lastPaymentDate, ago(9), 'سند القبض المستورد فقط');
     assert.equal(c3.lastOperationDate, ago(1));
+
+    // سند قبض مستورد 600 غير مربوط بفاتورة: يُخصم من أقدم الفواتير (FIFO) والرصيد لا يتغير
+    const cust4 = randomUUID();
+    await q("INSERT INTO customers(id,company_id,code,name) VALUES ($1,$2,'C4','عميل أعمار')", [cust4, c1]);
+    await invoice(cust4, 'F1', ago(120), 'EGP', 500, 500);
+    await invoice(cust4, 'F2', ago(45), 'EGP', 300, 300);
+    await invoice(cust4, 'F3', ago(10), 'EGP', 200, 200);
+    const id4 = randomUUID();
+    await q(`INSERT INTO journal_entries(id,company_id,entry_no,entry_date,source_type,status,description) VALUES ($1,$2,'JE-IMP4',$3,'MANUAL','POSTED','سند قبض R9 — مستورد من ملف.xlsx')`, [id4, c1, ago(2)]);
+    await q(`INSERT INTO journal_lines(company_id,entry_id,line_no,gl_account_id,party_type,party_id,debit,credit,currency_code,description) VALUES ($1,$2,1,$3,'CUSTOMER',$4,0,600,'EGP','x')`, [c1, id4, acct, cust4]);
+    const c4 = (await getPartyBalances(db, c1, 'CUSTOMER', {})).rows.find((r) => r.id === cust4)!.currencies.find((c) => c.currency === 'EGP')!;
+    assert.equal(c4.balance, 400);
+    assert.deepEqual([c4.aging.d0_30, c4.aging.d31_60, c4.aging.d61_90, c4.aging.d90plus], [200, 200, 0, 0]);
+    assert.equal(c4.aging.unallocated, 0);
   } finally {
     stm.__setStatementDbForTests(null);
     await db.query('ROLLBACK');
