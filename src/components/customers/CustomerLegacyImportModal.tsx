@@ -4,6 +4,7 @@ import { parseLegacyStatementWorkbook, type ParsedLegacyStatement } from '../../
 import { importCustomerLegacyStatementChunked, type LegacyImportResult } from '../../lib/api/customerLegacyImportApi';
 import { listExchangeRates, type ExchangeRateDto } from '../../lib/api/exchangeRatesApi';
 import i18n from '../../i18n/config';
+import { useCurrencyWithBranchDefault } from '../../hooks/useDefaultCurrency';
 
 const t = (key: string, options?: Record<string, unknown>) => i18n.t(key, { ns: 'customerLegacyStatement', ...options });
 
@@ -33,7 +34,8 @@ export function CustomerLegacyImportModal({ open, customerId, onClose, onImporte
   const [importing, setImporting] = useState(false);
   const [progress, setProgress] = useState('');
   const [currencies, setCurrencies] = useState<ExchangeRateDto[]>([]);
-  const [currencyCode, setCurrencyCode] = useState('USD');
+  // عملة الملف تبدأ بعملة الفرع الافتراضية (الجنيه بفرع مصر) ويمكن تغييرها يدوياً
+  const [currencyCode, setCurrencyCode] = useCurrencyWithBranchDefault();
   const [completeMissing, setCompleteMissing] = useState(false);
 
   useEffect(() => {
