@@ -10,13 +10,13 @@ const STATUS: Record<string, string> = { AVAILABLE: '', RESERVED: 'محجوز', 
 
 /** الأتواب مجمَّعة بحسب اللون وكوده، ومرتبة بالباركود (منطق مشترك للكشف الحراري). */
 export function groupRollsByColor(rolls: FabricRollDto[]) {
-  const groups = new Map<string, { colorName: string; colorCode: string; rows: Array<{ barcode: string; meters: number; kg: number; status: string; warehouse: string; byW: boolean }> }>();
+  const groups = new Map<string, { colorName: string; colorCode: string; rows: Array<{ barcode: string; meters: number; kg: number; status: string; warehouse: string; byW: boolean; lot: string }> }>();
   for (const r of rolls) {
     const colorName = displayImportedColorName(r.color_name_ar || r.color_name_tr);
     const colorCode = displayImportedColorCode(r.color_code);
     const k = `${colorName}\u0000${colorCode}`;
     const g = groups.get(k) ?? { colorName, colorCode, rows: [] };
-    g.rows.push({ barcode: String(r.barcode || '—'), meters: getRollLengthMeters(r), kg: kgOf(r), status: STATUS[r.status] ?? r.status ?? '', warehouse: String(r.warehouse_name ?? ''), byW: r.entry_basis === 'WEIGHT' });
+    g.rows.push({ barcode: String(r.barcode || '—'), meters: getRollLengthMeters(r), kg: kgOf(r), status: STATUS[r.status] ?? r.status ?? '', warehouse: String(r.warehouse_name ?? ''), byW: r.entry_basis === 'WEIGHT', lot: String(r.lot_no ?? '').trim() });
     groups.set(k, g);
   }
   const cmp = (a: string, b: string) => a.localeCompare(b, 'ar', { numeric: true, sensitivity: 'base' });
@@ -57,7 +57,7 @@ export function renderInventoryRollsThermal78(o: ThermalStatementOptions): { htm
   const rollsHtml = summary ? summaryHtml : groups.map((g) => {
     const gm = g.rows.filter((r) => !r.byW).reduce((a, r) => a + r.meters, 0), gk = g.rows.reduce((a, r) => a + r.kg, 0), allW = g.rows.every((r) => r.byW);
     const cells = g.rows.map((r, i) => {
-      const extra = [r.kg > 0 && !r.byW ? `${fmt(r.kg, 1)} كغ` : '', r.status, warehouses.size > 1 ? r.warehouse : ''].filter(Boolean).join(' · ');
+      const extra = [r.lot ? `LOT ${r.lot}` : '', r.kg > 0 && !r.byW ? `${fmt(r.kg, 1)} كغ` : '', r.status, warehouses.size > 1 ? r.warehouse : ''].filter(Boolean).join(' · ');
       return `<div class="cell"><div class="m">${r.byW ? fmt(r.kg, 1) : fmt(r.meters)}<small> ${r.byW ? 'kg' : 'm'}</small></div><div class="bc"><span class="n">#${i + 1}</span> ${esc(r.barcode)}</div>${extra ? `<div class="x">${esc(extra)}</div>` : ''}</div>`;
     });
     const rows: string[] = [];

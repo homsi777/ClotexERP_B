@@ -16,7 +16,7 @@ interface RollLabelRow {
   length_m: string | null; width_cm: string | null; gsm: string | null; entry_basis?: string;
   calculated_weight_kg: string | null; actual_weight_kg: string | null;
   supplier_name: string | null; warehouse_name: string | null; location_name: string | null;
-  batch_no: string | null; container_no: string | null;
+  batch_no: string | null; lot_no: string | null; container_no: string | null;
   purchase_invoice_no: string | null; supplier_roll_ref: string | null;
   status: string; currency_code: string | null; unit_cost: string | null;
 }
@@ -72,6 +72,8 @@ function toDto(row: RollLabelRow) {
     warehouseName: row.warehouse_name,
     locationName: row.location_name,
     batchNo: row.batch_no,
+    /** اللوط الفعلي (lot_no المستورد، أو batch_no للأتواب اليدوية) — يظهر على اللصاقة. */
+    lotNo: row.lot_no,
     containerNo: row.container_no,
     purchaseInvoiceNo: row.purchase_invoice_no,
     supplierRollRef: row.supplier_roll_ref,
@@ -97,7 +99,7 @@ const ROLL_LABEL_SELECT = `
     s.name           AS supplier_name,
     w.name           AS warehouse_name,
     wl.name          AS location_name,
-    fr.batch_no, fr.container_no,
+    fr.batch_no, COALESCE(fr.lot_no, CASE WHEN fr.import_batch_id IS NULL THEN fr.batch_no END) AS lot_no, fr.container_no,
     fr.purchase_invoice_no, fr.supplier_roll_ref,
     fr.status, fr.currency_code, fr.unit_cost
   FROM fabric_rolls fr

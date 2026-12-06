@@ -72,6 +72,8 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
 
   /** فلتر التصنيف الداخلي (موسم / نمط) للاستعلام — داخلي فقط. */
   const [classFilter, setClassFilter] = useState<ClassFilter>(EMPTY_CLASS_FILTER);
+  /** فلتر اللوط (على الأتواب المجلوبة): فارغ = كل اللوطات. */
+  const [lotFilter, setLotFilter] = useState('');
 
   const openItemDetail = async (fabricItemId: string) => {
     setDetailOpen(true);
@@ -207,13 +209,21 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
   }, [rolls, t]);
 
   /** الأتواب المعروضة فعلاً بعد التصفية الداخلية — تُستخدم للطباعة أيضاً. */
+  const lotOptions = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const r of rolls) { const l = String(r.lot_no ?? '').trim(); if (l) m.set(l, (m.get(l) ?? 0) + 1); }
+    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })).map(([lot, n]) => ({ lot, n }));
+  }, [rolls]);
+  useEffect(() => { if (lotFilter && !lotOptions.some((o) => o.lot === lotFilter)) setLotFilter(''); }, [lotOptions, lotFilter]);
+
   const visibleRolls = useMemo(() => {
-    if (!focus) return rolls;
+    const byLot = lotFilter ? rolls.filter((r) => String(r.lot_no ?? '').trim() === lotFilter) : rolls;
+    if (!focus) return byLot;
     if (focus.kind === 'code') {
-      return rolls.filter((r) => ((r.internal_code ?? '').trim() || '—') === focus.value);
+      return byLot.filter((r) => ((r.internal_code ?? '').trim() || '—') === focus.value);
     }
-    return rolls.filter((r) => ((r.color_name_ar ?? '').trim() || t('material.noColor')) === focus.value);
-  }, [rolls, focus, t]);
+    return byLot.filter((r) => ((r.color_name_ar ?? '').trim() || t('material.noColor')) === focus.value);
+  }, [rolls, focus, lotFilter, t]);
 
   /** توب واحد مطابق تماماً للباركود المكتوب — يُبرز أعلى النتائج. */
   const exactRoll = useMemo(() => {
@@ -298,7 +308,19 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
             <p className="mt-1.5 text-xs text-slate-500">
               {loading ? t('search.searching') : t('search.hint')}
             </p>
-            <div className="mt-2"><ClassificationFilter value={classFilter} onChange={setClassFilter} compact /></div>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <ClassificationFilter value={classFilter} onChange={setClassFilter} compact />
+              {lotOptions.length > 0 && (
+                <label className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600" data-testid="inquiry-lot-filter">
+                  اللوط
+                  <select value={lotFilter} onChange={(e) => setLotFilter(e.target.value)} dir="ltr"
+                    className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-bold text-slate-800">
+                    <option value="">كل اللوطات ({lotOptions.length})</option>
+                    {lotOptions.map((o) => <option key={o.lot} value={o.lot}>{o.lot} ({o.n})</option>)}
+                  </select>
+                </label>
+              )}
+            </div>
           </div>
 
           {cartela && (

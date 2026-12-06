@@ -99,6 +99,8 @@ export interface FabricRollListFilters {
   variantId?: string;
   supplierId?: string;
   batchNo?: string;
+  /** اللوط الفعلي (lot_no المستورد أو batch_no اليدوي) — مطابقة جزئية. */
+  lotNo?: string;
   containerNo?: string;
   labelPrinted?: 'true' | 'false' | '';
   purchaseScope?: 'all' | 'purchased' | 'recent';
@@ -255,6 +257,7 @@ export async function listFabricRolls(filters: FabricRollListFilters = {}): Prom
   if (filters.variantId)   q.set('variantId',    filters.variantId);
   if (filters.supplierId)  q.set('supplierId',   filters.supplierId);
   if (filters.batchNo)     q.set('batchNo',      filters.batchNo);
+  if (filters.lotNo)       q.set('lotNo',        filters.lotNo);
   if (filters.containerNo) q.set('containerNo',  filters.containerNo);
   if (filters.labelPrinted) q.set('labelPrinted', filters.labelPrinted);
   if (filters.purchaseScope && filters.purchaseScope !== 'all') q.set('purchaseScope', filters.purchaseScope);
@@ -424,4 +427,16 @@ export async function completeMissingRollFields(
     body: JSON.stringify(payload),
   });
   return { applied: res.applied, message: res.message ?? null, data: res.data };
+}
+
+export interface RollLotOption { lot: string; rolls: number }
+/** اللوطات المتوفرة لبحث/مستودع/خامة (لفلتر اللوط). */
+export async function listRollLots(params: { search?: string; warehouseId?: string; itemId?: string; status?: string } = {}): Promise<RollLotOption[]> {
+  const q = new URLSearchParams();
+  if (params.search) q.set('search', params.search);
+  if (params.warehouseId) q.set('warehouseId', params.warehouseId);
+  if (params.itemId) q.set('itemId', params.itemId);
+  if (params.status) q.set('status', params.status);
+  const res = await apiFetch<{ ok: boolean; data: RollLotOption[] }>(`/api/inventory/rolls/lots${q.toString() ? `?${q}` : ''}`);
+  return res.data;
 }
