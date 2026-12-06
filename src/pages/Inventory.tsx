@@ -8,6 +8,8 @@ import {
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   listFabricRolls,
+  listRollLots,
+  type RollLotOption,
   updateFabricRoll,
   updateFabricRollStatus,
   type FabricRollDto,
@@ -751,6 +753,8 @@ export const Inventory = () => {
   const [error, setError] = useState('');
 
    const [searchParams] = useSearchParams();
+   const [filterLot, setFilterLot] = useState('');
+   const [lotOptions, setLotOptions] = useState<RollLotOption[]>([]);
    const [search, setSearch] = useState(() => searchParams.get('search') ?? '');
    const [debouncedSearch, setDebouncedSearch] = useState(() => (searchParams.get('search') ?? '').trim());
    const [filterColorId, setFilterColorId] = useState(() => searchParams.get('colorId') ?? '');
@@ -831,6 +835,7 @@ export const Inventory = () => {
             search: requestedSearch || undefined,
             warehouseId: filterWarehouseId || undefined,
             colorId: filterColorId || undefined,
+            lotNo: filterLot || undefined,
             season: classFilter.season || undefined,
             patternId: classFilter.patternId || undefined,
             page: currentPage,
@@ -903,7 +908,16 @@ export const Inventory = () => {
       } finally {
         if (requestId === rollsRequestIdRef.current) setLoading(false);
       }
-   }, [debouncedSearch, inventoryScope, filterWarehouseId, filterColorId, classFilter, sortBy, sortDir, materialSort, selectedMaterialCode]);
+   }, [debouncedSearch, inventoryScope, filterWarehouseId, filterColorId, filterLot, classFilter, sortBy, sortDir, materialSort, selectedMaterialCode]);
+
+  // خيارات فلتر اللوط: لوطات الخامة/البحث والمستودع الحاليين
+  useEffect(() => {
+    let cancelled = false;
+    void listRollLots({ search: debouncedSearch || undefined, warehouseId: filterWarehouseId || undefined })
+      .then((r) => { if (!cancelled) { setLotOptions(r); setFilterLot((cur) => (cur && !r.some((o) => o.lot === cur) ? '' : cur)); } })
+      .catch(() => { if (!cancelled) setLotOptions([]); });
+    return () => { cancelled = true; };
+  }, [debouncedSearch, filterWarehouseId]);
 
   useEffect(() => {
     fetchWarehouses();
@@ -1290,6 +1304,22 @@ return (
                   {w.name}
                   {w.code ? ` (${w.code})` : ''}
                 </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex flex-col gap-1 min-w-[160px]" data-testid="lot-filter">
+            <label className="text-xs font-bold text-slate-600">اللوط</label>
+            <select
+              value={filterLot}
+              onChange={(e) => setFilterLot(e.target.value)}
+              disabled={lotOptions.length === 0}
+              data-testid="lot-filter-select"
+              className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg focus:ring-1 focus:ring-indigo-500 text-sm min-w-[160px] disabled:opacity-50"
+              dir="ltr"
+            >
+              <option value="">{lotOptions.length ? 'كل اللوطات' : 'لا لوطات'}</option>
+              {lotOptions.map((o) => (
+                <option key={o.lot} value={o.lot}>{o.lot} ({o.rolls})</option>
               ))}
             </select>
           </div>

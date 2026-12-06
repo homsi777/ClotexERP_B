@@ -328,6 +328,30 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
   });
 
   // ── A. List rolls ────────────────────────────────────────────────────────
+  /** قائمة اللوطات المتاحة لخامة/بحث/مستودع (لفلتر اللوط): لوط + عدد الأتواب. */
+  app.get('/lots', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const q = req.query as Record<string, string>;
+    const conds: string[] = ['fr.company_id = $1', `COALESCE(fr.lot_no, CASE WHEN fr.import_batch_id IS NULL THEN fr.batch_no END) IS NOT NULL`, `btrim(COALESCE(fr.lot_no, CASE WHEN fr.import_batch_id IS NULL THEN fr.batch_no END)) <> ''`];
+    const params: unknown[] = [companyId];
+    let p = 2;
+    if (req.user!.warehouseIds) { conds.push(`fr.warehouse_id = ANY($${p}::uuid[])`); params.push(req.user!.warehouseIds); p++; }
+    if (q.itemId?.trim()) { conds.push(`fr.item_id = $${p}`); params.push(q.itemId.trim()); p++; }
+    if (q.warehouseId?.trim()) { conds.push(`fr.warehouse_id = $${p}`); params.push(q.warehouseId.trim()); p++; }
+    if (q.status?.trim()) { conds.push(`fr.status = $${p}`); params.push(q.status.trim()); p++; }
+    const search = q.search?.trim();
+    if (search) {
+      conds.push(`(fi.name ILIKE $${p} OR fi.internal_code ILIKE $${p} OR fi.supplier_code ILIKE $${p} OR fr.barcode ILIKE $${p})`);
+      params.push(`%${search}%`); p++;
+    }
+    const r = await getPool().query(
+      `SELECT btrim(COALESCE(fr.lot_no, CASE WHEN fr.import_batch_id IS NULL THEN fr.batch_no END)) AS lot, count(*)::int AS rolls
+         FROM fabric_rolls fr LEFT JOIN fabric_items fi ON fi.id = fr.item_id
+        WHERE ${conds.join(' AND ')}
+        GROUP BY 1 ORDER BY 1 LIMIT 300`, params);
+    return reply.send({ ok: true, data: r.rows });
+  });
+
   app.get('/', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
     const q = req.query as Record<string, string>;
@@ -345,6 +369,7 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
     const variantId = q.variantId?.trim() || '';
     const supplierId = q.supplierId?.trim() || '';
     const batchNo = q.batchNo?.trim() || '';
+    const lotNo = q.lotNo?.trim() || '';
     const containerNo = q.containerNo?.trim() || '';
     const labelPrinted = q.labelPrinted?.trim() || '';
     const purchaseScope = q.purchaseScope?.trim() || '';
@@ -371,7 +396,7 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
           OR fi.supplier_code ILIKE $${p}
           OR fc.name_ar ILIKE $${p} OR fc.color_code ILIKE $${p}
           OR fr.supplier_roll_ref ILIKE $${p}
-          OR fr.batch_no ILIKE $${p} OR fr.container_no ILIKE $${p})`,
+          OR fr.batch_no ILIKE $${p} OR fr.lot_no ILIKE $${p} OR fr.container_no ILIKE $${p})`,
       );
       params.push(`%${search}%`); p++;
     }
@@ -411,6 +436,8 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
     if (variantId)   { conds.push(`fr.variant_id = $${p}`);        params.push(variantId);         p++; }
     if (supplierId)  { conds.push(`fr.supplier_id = $${p}`);       params.push(supplierId);        p++; }
     if (batchNo)     { conds.push(`fr.batch_no ILIKE $${p}`);      params.push(`%${batchNo}%`);    p++; }
+    // فلتر اللوط: اللوط الفعلي = lot_no (المستورد) أو batch_no للأتواب اليدوية
+    if (lotNo)       { conds.push(`COALESCE(fr.lot_no, CASE WHEN fr.import_batch_id IS NULL THEN fr.batch_no END) ILIKE $${p}`); params.push(`%${lotNo}%`); p++; }
     if (containerNo) { conds.push(`fr.container_no ILIKE $${p}`);  params.push(`%${containerNo}%`); p++; }
     if (labelPrinted === 'true') conds.push('COALESCE(pl.label_print_count, 0) > 0');
     if (labelPrinted === 'false') conds.push('COALESCE(pl.label_print_count, 0) = 0');

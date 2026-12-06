@@ -42,6 +42,8 @@ export interface RollLabelPreviewDto {
   warehouseName: string | null;
   locationName: string | null;
   batchNo: string | null;
+  /** اللوط الفعلي للتوب (lot_no المستورد أو batch_no اليدوي). */
+  lotNo?: string | null;
   containerNo: string | null;
   purchaseInvoiceNo: string | null;
   supplierRollRef: string | null;

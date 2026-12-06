@@ -152,7 +152,8 @@ function pickColorName(roll: RollLabelPreviewDto): string {
 }
 
 function pickLot(roll: RollLabelPreviewDto): string {
-  const lot = String(roll.batchNo ?? '').trim();
+  // اللوط الفعلي أولاً (lot_no المستورد)، ثم batch_no للأتواب اليدوية
+  const lot = String(roll.lotNo ?? roll.batchNo ?? '').trim();
   const isImportNoise = /(\.xlsx?|excel|import|استيراد|وارد|مستودعات|warehouse)/i.test(lot);
   if (!lot || isImportNoise || lot.length > 24 || /^-+$/.test(lot)) return '-';
   return /^lot\b/i.test(lot) ? lot : `LOT ${lot}`;
