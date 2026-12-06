@@ -1,7 +1,6 @@
 {
   "labels.creditToSupplier": "Tedarikçiye Alacak",
   "labels.debitToUs": "Bize Borç",
-
   "toast.openedReturnsPage": "İadeler sayfası açıldı. Belge no: {{documentNo}}",
   "toast.loadStatementFailed": "Hesap ekstresi sunucudan yüklenemedi",
   "toast.loadDataOrChooseSupplier": "Lütfen ekstre verilerini yükleyin veya dönem içinde alış faturası olan bir tedarikçi seçin",
@@ -17,12 +16,9 @@
   "toast.chooseCashboxForVoucher": "Makbuzu kasaya kaydetmek için sunucuya bağlı bir kasa seçin.",
   "toast.paymentVoucherRecorded": "Ödeme makbuzu kaydedildi ve sunucudaki kasada onaylandı.",
   "toast.voucherCreateFailed": "Makbuz oluşturulamadı veya onaylanamadı",
-
   "print.a4Title": "A4 Hesap Ekstresi Yazdır",
-
   "page.title": "Tedarikçi Hesap Ekstresi",
   "page.subtitle": "Şirketin tedarikçiden satın aldığı kumaş ve uzunlukları, ödeme ve kalan bakiyeyle görüntüleyin",
-
   "toolbar.printPdf": "Yazdır / PDF",
   "toolbar.exportDuesPdf": "Tedarikçi Borçları PDF'i Dışa Aktar",
   "toolbar.batchExport": "Toplu Dışa Aktar",
@@ -31,15 +27,12 @@
   "toolbar.shareWhatsApp": "WhatsApp'ta Paylaş",
   "toolbar.sendTelegram": "Telegram'a Gönder",
   "toolbar.paymentVoucher": "Ödeme Makbuzu",
-
   "filters.chooseSupplierLabel": "Tedarikçi Seç",
   "filters.chooseSupplierOption": "— Tedarikçi seçin —",
   "filters.fromDateLabel": "Başlangıç Tarihi",
   "filters.toDateLabel": "Bitiş Tarihi",
-
   "supplierCard.repAndPhone": "Şirket Temsilcisi: {{name}} | İletişim No: {{phone}}",
   "supplierCard.finalPurchaseBalance": "Nihai Satın Alma Bakiyesi",
-
   "summary.title": "Ekstre Özeti",
   "summary.itemCount": "Kumaş Sayısı",
   "summary.lineCountSuffix": "ekstredeki satır sayısı",
@@ -49,7 +42,6 @@
   "summary.totalPurchases": "Toplam Satın Alma",
   "summary.totalPayments": "Toplam Ödeme",
   "summary.balanceWithType": "Bakiye ({{type}})",
-
   "itemsTable.colDate": "Tarih",
   "itemsTable.colReference": "Referans",
   "itemsTable.colFabricName": "Kumaş Adı",
@@ -62,7 +54,6 @@
   "itemsTable.colPayments": "Ödeme",
   "itemsTable.colRemaining": "Tedarikçiye Kalan",
   "itemsTable.noPurchases": "Ekstre döneminde kumaş alımı yok — bu tedarikçi için yerel sistemde alış faturası kaydedin veya tarih aralığını genişletin.",
-
   "statementTable.title": "Hesap Ekstresi (mali hareketler - sunucu)",
   "statementTable.subtitle": "Faturalar + makbuzlar + iadeler — veritabanına dayalı",
   "statementTable.loading": "Yükleniyor…",
@@ -83,10 +74,8 @@
   "statementTable.totalDebit": "Toplam Borç (USD): {{amount}}",
   "statementTable.totalCredit": "Toplam Alacak (USD): {{amount}}",
   "statementTable.finalBalance": "Nihai Bakiye (USD): {{amount}}",
-
   "common.close": "Kapat",
   "common.cancel": "İptal",
-
   "paymentModal.title": "Tedarikçiye Ödeme Makbuzu",
   "paymentModal.description": "Alacak bakiyemizin bir kısmını kapatmak için tedarikçiye ödediğimiz tutarı kaydedin.",
   "paymentModal.supplierLabel": "Tedarikçi",
@@ -98,8 +87,17 @@
   "paymentModal.statementLabel": "Açıklama (isteğe bağlı)",
   "paymentModal.statementPlaceholder": "Ödeme sebebi veya alış faturası numarası...",
   "paymentModal.saveAndRecord": "Kaydet ve Kaydı Gir",
-
   "labels.supplierFallback": "Tedarikçi",
   "voucherDescription.statementSuffix": "tedarikçi hesap özetinden",
-  "fileName.supplierDuesPrefix": "Tedarikci_Alacaklari"
+  "fileName.supplierDuesPrefix": "Tedarikci_Alacaklari",
+  "summary.totalDebit": "Toplam Borç",
+  "summary.paymentsReturnsSuffix": "{{currency}} — ödemeler ve iadeler",
+  "summary.totalCredit": "Toplam Alacak",
+  "summary.purchasesDuesSuffix": "{{currency}} — alışlar ve borçlar",
+  "summary.lastPayment": "Son Ödeme",
+  "summary.noPaymentsInPeriod": "Dönemde ödeme yok",
+  "summary.finalBalance": "Nihai Bakiye ({{type}})",
+  "summary.fromServerStatementSuffix": "{{currency}} — hesap ekstresinden (sunucu)",
+  "summary.quantityFromPurchasesSuffix": "dönemdeki alış faturalarından",
+  "summary.rollsFromPurchasesSuffix": "top — dönemdeki alış faturalarından"
 }

@@ -3,7 +3,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { CheckSquare, Download, Loader2, Plus, Send, Trash2, X } from 'lucide-react';
 import type { Customer, Invoice, Supplier } from '../../types';
 import { exportPrintHtmlToPdf } from '../../lib/printing/documentPrint';
-import { exportPdfFromHtmlString, type FabricStatementItem, renderCustomerStatementPdfHtml, renderSupplierAccountStatementPdfHtml, renderSupplierStatementPdfHtml, type StatementTotals } from '../../lib/pdfExport';
+import { type FabricStatementItem, renderCustomerStatementPdfHtml, renderSupplierAccountStatementPdfHtml, renderSupplierStatementPdfHtml, type StatementTotals } from '../../lib/pdfExport';
 import { buildTelegramCustomerAccountStatementHtml } from '../../lib/printing/telegramDocumentHtml';
 import {
   buildCustomerStatementFileName,
@@ -396,7 +396,7 @@ export function BatchStatementExportModal({
         const exportData = buildExport(item);
         if (!exportData) continue;
         setStatus(t('batchExport.progressLine', { current: index + 1, total: validRows.length, name: exportData.partyName }));
-        await exportPdfFromHtmlString(exportData.pdfHtml, exportData.fileName.replace(/\.pdf$/i, ''), { orientation: 'portrait' });
+        await exportPrintHtmlToPdf(exportData.pdfHtml, exportData.fileName.replace(/\.pdf$/i, ''), { orientation: 'portrait' });
         if (sendTelegram) {
           await sendTelegramStatementPdf({
             partyType: type,

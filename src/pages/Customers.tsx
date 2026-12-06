@@ -31,7 +31,7 @@ import { getCustomerStatement } from '../lib/api/partyStatementsApi';
 import { fetchMe, type AuthUser } from '../lib/api/authApi';
 import { canEditDirectUser, canSeeCustomerFinanceUser, canSeeFinanceUser } from '../lib/priceAccess';
 import { EditRequestBar } from '../components/EditRequestBar';
-import { exportPdfFromHtmlString } from '../lib/pdfExport';
+import { exportPrintHtmlToPdf } from '../lib/printing/documentPrint';
 import { buildTelegramCustomerAccountStatementHtml } from '../lib/printing/telegramDocumentHtml';
 import { DUES_REPORT_TABLE_HEAD_CSS, sanitizePartyNotesForExport } from '../lib/printing/sanitizeExportNotes';
 import { loadCustomerSaleInvoiceDetails } from '../lib/customerStatementInvoiceDetails';
@@ -309,7 +309,7 @@ export const Customers = () => {
 
   const handleExportCustomersPdf = async () => {
     const html = renderCustomersReminderHtml();
-    await exportPdfFromHtmlString(html, `${t('fileName.customerDuesPrefix')}_${reminderDate}`, { orientation: 'portrait' });
+    await exportPrintHtmlToPdf(html, `${t('fileName.customerDuesPrefix')}_${reminderDate}`, { orientation: 'portrait' });
   };
 
   const handlePrintCustomersA4 = () => {

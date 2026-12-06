@@ -1,7 +1,6 @@
 {
   "labels.creditToSupplier": "دائن للمورد",
   "labels.debitToUs": "مدين لنا",
-
   "toast.openedReturnsPage": "تم فتح صفحة المرتجعات. رقم المستند: {{documentNo}}",
   "toast.loadStatementFailed": "تعذر تحميل كشف الحساب من الخادم",
   "toast.loadDataOrChooseSupplier": "الرجاء تحميل بيانات الكشف أو اختيار مورد لديه فواتير شراء ضمن الفترة",
@@ -17,12 +16,9 @@
   "toast.chooseCashboxForVoucher": "اختر صندوقاً مرتبطاً بالخادم لتسجيل السند في الخزينة.",
   "toast.paymentVoucherRecorded": "تم تسجيل سند الدفع وتأكيده في الصندوق على الخادم.",
   "toast.voucherCreateFailed": "تعذر إنشاء أو تأكيد السند",
-
   "print.a4Title": "طباعة كشف حساب A4",
-
   "page.title": "كشف حساب مورد",
   "page.subtitle": "عرض الخامات والأطوال التي اشترتها الشركة من المورد مع السداد والرصيد المتبقي",
-
   "toolbar.printPdf": "طباعة / PDF",
   "toolbar.exportDuesPdf": "تصدير ذمم موردين PDF",
   "toolbar.batchExport": "تصدير جماعي",
@@ -31,15 +27,12 @@
   "toolbar.shareWhatsApp": "مشاركة واتساب",
   "toolbar.sendTelegram": "إرسال تيليغرام",
   "toolbar.paymentVoucher": "سند دفع",
-
   "filters.chooseSupplierLabel": "اختر المورد",
   "filters.chooseSupplierOption": "— اختر المورد —",
   "filters.fromDateLabel": "تاريخ من",
   "filters.toDateLabel": "تاريخ إلى",
-
   "supplierCard.repAndPhone": "ممثل الشركة: {{name}} | رقم الاتصال: {{phone}}",
   "supplierCard.finalPurchaseBalance": "الرصيد النهائي للمشتريات",
-
   "summary.title": "ملخص الكشف",
   "summary.itemCount": "عدد الخامات",
   "summary.lineCountSuffix": "عدد الأسطر في الكشف",
@@ -49,7 +42,6 @@
   "summary.totalPurchases": "إجمالي المشتريات",
   "summary.totalPayments": "إجمالي السداد",
   "summary.balanceWithType": "الرصيد ({{type}})",
-
   "itemsTable.colDate": "التاريخ",
   "itemsTable.colReference": "المرجع",
   "itemsTable.colFabricName": "اسم الخامة",
@@ -62,7 +54,6 @@
   "itemsTable.colPayments": "السداد",
   "itemsTable.colRemaining": "الباقي للمورد",
   "itemsTable.noPurchases": "لا توجد مشتريات خامات ضمن فترة الكشف — سجّل فواتير شراء لهذا المورد في النظام المحلي أو وسّع نطاق التواريخ.",
-
   "statementTable.title": "كشف حساب (حركات مالية - الخادم)",
   "statementTable.subtitle": "فواتير + سندات + مرتجعات — مبني على قاعدة البيانات",
   "statementTable.loading": "جاري التحميل…",
@@ -83,10 +74,8 @@
   "statementTable.totalDebit": "إجمالي المدين (USD): {{amount}}",
   "statementTable.totalCredit": "إجمالي الدائن (USD): {{amount}}",
   "statementTable.finalBalance": "الرصيد النهائي (USD): {{amount}}",
-
   "common.close": "إغلاق",
   "common.cancel": "إلغاء",
-
   "paymentModal.title": "سند دفع لمورد",
   "paymentModal.description": "تسجيل مبلغ دفعناه للمورد لتسوية جزء من ذمتنا الدائنة.",
   "paymentModal.supplierLabel": "المورد",
@@ -98,8 +87,17 @@
   "paymentModal.statementLabel": "البيان (اختياري)",
   "paymentModal.statementPlaceholder": "سبب الدفع أو رقم فاتورة الشراء...",
   "paymentModal.saveAndRecord": "حفظ وتسجيل القيد",
-
   "labels.supplierFallback": "مورد",
   "voucherDescription.statementSuffix": "من كشف حساب مورد",
-  "fileName.supplierDuesPrefix": "ذمم_الموردين"
+  "fileName.supplierDuesPrefix": "ذمم_الموردين",
+  "summary.totalDebit": "إجمالي المدين",
+  "summary.paymentsReturnsSuffix": "{{currency}} — سداد ومرتجعات",
+  "summary.totalCredit": "إجمالي الدائن",
+  "summary.purchasesDuesSuffix": "{{currency}} — مشتريات ومستحقات",
+  "summary.lastPayment": "آخر دفعة",
+  "summary.noPaymentsInPeriod": "لا توجد دفعات سداد ضمن الفترة",
+  "summary.finalBalance": "الرصيد النهائي ({{type}})",
+  "summary.fromServerStatementSuffix": "{{currency}} — من كشف الحساب (الخادم)",
+  "summary.quantityFromPurchasesSuffix": "من فواتير الشراء ضمن الفترة",
+  "summary.rollsFromPurchasesSuffix": "بكر — من فواتير الشراء ضمن الفترة"
 }
