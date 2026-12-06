@@ -564,7 +564,6 @@
   "duesReport.sumCreditBalances": "Toplam Alacaklı Bakiyeler (müşteriye)",
   "duesReport.sumNet": "Net Bakiye",
   "duesReport.fetchFailed": "Ekstre alınamadı.",
-  "duesReport.legend": "Borç = müşteriye kesilen fatura ve alacaklar, Alacak = tahsilat, iade ve indirimler, Bakiye = borç − alacak (her satırın kendi para biriminde, dönüşüm yok). Birden fazla para birimi olan müşteri için her para birimine ayrı satır.",
   "duesReport.page": "Sayfa",
   "duesReport.of": "/"
 }

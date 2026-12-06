@@ -213,11 +213,11 @@ function attr(html: string, name: string): string {
 /** كشف الذمم: تذييل بالتاريخ ورقم الصفحة «صفحة x من y» (الهوامش من @page بالمستند). */
 export function buildPartyDuesFooter(html: string): string | null {
   if (!/data-clotex-doc\s*=\s*["']party-dues-a4["']/.test(html.slice(0, 600))) return null;
-  const date = attr(html, 'data-report-date');
   const page = attr(html, 'data-page-label') || 'Page';
   const of = attr(html, 'data-of-label') || '/';
-  return `<div style="width:100%;font-size:9px;color:#475569;padding:0 8mm;display:flex;justify-content:space-between;direction:rtl;font-family:Tahoma,Arial,sans-serif;">`
-    + `<span>${date}</span><span>${page} <span class="pageNumber"></span> ${of} <span class="totalPages"></span></span></div>`;
+  // التاريخ مرة واحدة بأعلى المستند؛ هنا رقم الصفحة فقط، أسفل اليسار.
+  return `<div style="width:100%;font-size:9px;color:#475569;padding:0 7mm;direction:ltr;text-align:left;font-family:Tahoma,Arial,sans-serif;">`
+    + `<span dir="rtl">${page} <span class="pageNumber"></span> ${of} <span class="totalPages"></span></span></div>`;
 }
 
 /** نفس محرك الطباعة (Chromium) — يحترم @page و printBackground */
