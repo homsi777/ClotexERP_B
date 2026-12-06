@@ -205,6 +205,21 @@ function resolvePdfViewport(html: string): { width: number; height: number } {
   return { width: 794, height: 1123 };
 }
 
+function attr(html: string, name: string): string {
+  const m = new RegExp(`${name}\\s*=\\s*"([^"]*)"`).exec(html.slice(0, 600));
+  return (m?.[1] ?? '').replace(/[<>&]/g, '');
+}
+
+/** كشف الذمم: تذييل بالتاريخ ورقم الصفحة «صفحة x من y» (الهوامش من @page بالمستند). */
+export function buildPartyDuesFooter(html: string): string | null {
+  if (!/data-clotex-doc\s*=\s*["']party-dues-a4["']/.test(html.slice(0, 600))) return null;
+  const date = attr(html, 'data-report-date');
+  const page = attr(html, 'data-page-label') || 'Page';
+  const of = attr(html, 'data-of-label') || '/';
+  return `<div style="width:100%;font-size:9px;color:#475569;padding:0 8mm;display:flex;justify-content:space-between;direction:rtl;font-family:Tahoma,Arial,sans-serif;">`
+    + `<span>${date}</span><span>${page} <span class="pageNumber"></span> ${of} <span class="totalPages"></span></span></div>`;
+}
+
 /** نفس محرك الطباعة (Chromium) — يحترم @page و printBackground */
 export async function renderHtmlToPrintPdf(html: string): Promise<Buffer> {
   const browser = await getBrowser();
@@ -217,10 +232,12 @@ export async function renderHtmlToPrintPdf(html: string): Promise<Buffer> {
     await waitForDocumentAssets(page);
     await page.emulateMediaType('print');
 
+    const footer = buildPartyDuesFooter(html);
     const pdf = await page.pdf({
       printBackground: true,
       preferCSSPageSize: true,
       margin: { top: '0', right: '0', bottom: '0', left: '0' },
+      ...(footer ? { displayHeaderFooter: true, headerTemplate: '<span></span>', footerTemplate: footer } : {}),
     });
 
     return Buffer.from(pdf);

@@ -1,17 +1,14 @@
 {
   "labels.debit": "Borç",
   "labels.credit": "Alacak",
-
   "presets.manual": "Müşteriyi manuel seç",
   "presets.highest_debt": "En borçlu müşteri (en büyük bakiye)",
   "presets.most_payments": "En çok ödeme yapan müşteri (dönem içinde)",
   "presets.top_buyer_fabric": "Belirli bir kumaşı en çok satın alan müşteri",
-
   "banner.highestDebt": "Müşteri şu anki en yüksek alacak bakiyesine göre ayarlandı: {{name}}",
   "banner.mostPayments": "Müşteri dönem içindeki en yüksek tahsilat toplamına göre ayarlandı (gerekirse tüm dönemlerden yedekle): {{name}}",
   "banner.topBuyerFabricPrompt": "En çok satın alan müşteriyi belirlemek için listeden bir kumaş türü veya tasarım kodu seçin.",
   "banner.topBuyerFabricResult": "Müşteri, dönem içinde «{{fabric}}» kumaşından en çok satın alana göre ayarlandı: {{name}}",
-
   "toast.loadInvoiceDetailsFailed": "Fatura detayları yüklenemedi. Detaylar PDF'te görünmeyecek.",
   "toast.loadStatementFailed": "Hesap ekstresi sunucudan yüklenemedi",
   "toast.openedReturnsPage": "İadeler sayfası açıldı. Belge no: {{documentNo}}",
@@ -37,12 +34,9 @@
   "toast.invalidExchangeRate": "Geçerli bir döviz kuru girin",
   "toast.discountRecorded": "{{discountNo}} kaydedildi ve muhasebeleştirildi — hesap ekstresinde görünecek.",
   "toast.discountRecordFailed": "Müşteri indirimi kaydedilemedi",
-
   "print.a4Title": "A4 Hesap Ekstresi Yazdır",
-
   "page.title": "Müşteri Hesap Ekstresi",
   "page.subtitle": "Alacak ve borç bakiyeleriyle hareketleri ve satılan kumaşları görüntüleyin",
-
   "toolbar.printPdf": "Yazdır / PDF",
   "toolbar.exportDuesPdf": "Müşteri Alacakları PDF'i Dışa Aktar",
   "toolbar.batchExport": "Toplu Dışa Aktar",
@@ -53,7 +47,6 @@
   "toolbar.receivePayment": "Ödeme Al",
   "toolbar.paymentVoucher": "Ödeme Makbuzu",
   "toolbar.customerDiscount": "Müşteri İndirimi",
-
   "filters.chooseCustomerLabel": "Müşteri Seç",
   "filters.customerSearchPlaceholder": "Müşterinin adının ilk harfini veya telefon numarasını yazın",
   "filters.customerEmptyLabel": "Aramak için yazın, ardından sonuçlardan müşteriyi seçin",
@@ -63,15 +56,12 @@
   "filters.chooseFabricOption": "— Listeden bir kumaş seçin —",
   "filters.fromDateLabel": "Başlangıç Tarihi",
   "filters.toDateLabel": "Bitiş Tarihi",
-
   "customerCard.phoneAddressLabel": "Telefon: {{phone}} | {{address}}",
-
   "balanceCards.invoiceBalanceLocal": "Fatura Bakiyesi (yerel)",
   "balanceCards.vouchersServerPeriod": "Makbuzlar (sunucuda, dönem içinde)",
   "balanceCards.receiptsPaymentsNet": "Tahsilat {{receipts}} — Ödeme {{payments}} — Net {{net}}",
   "balanceCards.balanceAfterVouchers": "Makbuzlar Sonrası Bakiye (tahmini)",
   "balanceCards.loadingVouchers": "Makbuzlar yükleniyor…",
-
   "summary.title": "📊 Ekstre Özeti",
   "summary.totalDebit": "Toplam Borç",
   "summary.invoicesDuesSuffix": "{{currency}} — faturalar ve alacaklar",
@@ -85,7 +75,6 @@
   "summary.metersFromSalesSuffix": "m — dönem içindeki satış faturalarından",
   "summary.totalRolls": "Toplam Top",
   "summary.rollsFromSalesSuffix": "top — dönem içindeki satış faturalarından",
-
   "statementTable.title": "Hesap Ekstresi (mali hareketler - sunucu)",
   "detailView.currentViewLabel": "Mevcut Görünüm",
   "detailView.detailViewLabel": "Ayrıntılı Görünüm",
@@ -120,7 +109,6 @@
   "statementTable.finalBalance": "Nihai Bakiye ({{currency}}): {{amount}}",
   "statementTable.noConversionOption": "Dönüşümsüz (her para birimi ayrı)",
   "statementTable.displayCurrencyLabel": "Görüntüleme para birimi:",
-
   "byCurrency.title": "Her Para Birimi İçin Bağımsız Bakiye",
   "byCurrency.loading": "Yükleniyor…",
   "byCurrency.empty": "Bu müşteri için seçili dönemde herhangi bir para biriminde hareket bulunmuyor.",
@@ -131,7 +119,6 @@
   "byCurrency.usdEquivalentLine": "≈ {{amount}} USD (kur: {{rate}})",
   "byCurrency.noRateAvailable": "Bu para birimi için aktif merkezi kur bulunmuyor.",
   "byCurrency.hide": "Gizle",
-
   "itemsTable.colDate": "Tarih",
   "itemsTable.colReference": "Referans",
   "itemsTable.colFabricName": "Kumaş Adı",
@@ -144,7 +131,6 @@
   "itemsTable.colPayments": "Ödemeler",
   "itemsTable.colRemaining": "Kalan Bakiye",
   "itemsTable.noLines": "Bu dönemde satır yok — bu müşteri için yerel sistemde satış faturası kaydedin veya tarih aralığını ayarlayın.",
-
   "vouchersTable.title": "Onaylı Tahsilat ve Ödeme Makbuzları (sunucu) — Dönem",
   "vouchersTable.subtitle": "Sistem kasalarına bağlıdır ve hesap planında ve işletme yevmiye defterinde görünür.",
   "vouchersTable.colDate": "Tarih",
@@ -155,10 +141,8 @@
   "vouchersTable.colStatement": "Açıklama",
   "vouchersTable.receiptBadge": "Tahsilat",
   "vouchersTable.paymentBadge": "Ödeme",
-
   "common.close": "Kapat",
   "common.cancel": "İptal",
-
   "paymentModal.titlePayment": "Müşteriye Ödeme Makbuzu",
   "paymentModal.titleReceipt": "Müşteriden Ödeme Al",
   "paymentModal.descPayment": "Kasadan müşteriye ödenen tutarı kaydedin ve hesap ekstresine bağlayın.",
@@ -175,7 +159,6 @@
   "paymentModal.placeholderPayment": "Örnek: müşteriye ödeme makbuzu veya mali mutabakat...",
   "paymentModal.placeholderReceipt": "Örnek: ekstre hesabına ödeme veya fatura numarası...",
   "paymentModal.saveAndRecord": "Kaydet ve Kaydı Gir",
-
   "discountModal.title": "Müşteri İndirimi (indirim makbuzu)",
   "discountModal.description": "Müşterinin alacağını azaltır ve muhasebeleştirilir (indirim hesabı ← alacak hesapları) — hesap ekstresinde bir satır olarak görünür.",
   "discountModal.customerLabel": "Müşteri",
@@ -193,18 +176,17 @@
   "discountModal.notesLabel": "Dahili Notlar (isteğe bağlı)",
   "discountModal.saving": "Kaydediliyor...",
   "discountModal.saveAndPost": "İndirimi Kaydet ve Muhasebeleştir",
-
   "duesExportModal.title": "Müşteri Alacaklarını Dışa Aktar",
   "duesExportModal.chooseType": "İstenen dışa aktarma türünü seçin:",
   "duesExportModal.fullExport": "Tam Dışa Aktarma",
   "duesExportModal.fullExportDesc": "Bakiyesi sıfır olanlar dahil tüm aktif müşterileri kapsar",
   "duesExportModal.duesOnlyExport": "Yalnızca Alacaklar",
   "duesExportModal.duesOnlyExportDesc": "Hiç alacağı olmayan müşterileri hariç tutar (sıfır bakiye)",
-
   "voucherDescription.statementSuffix": "müşteri hesap özetinden",
   "voucherDescription.customerFallback": "Müşteri",
   "discount.defaultDescription": "İndirim — {{name}}",
   "fileName.duesOnlySuffix": "Sadece_Alacaklar",
   "fileName.comprehensiveSuffix": "Kapsamli",
-  "fileName.customerDuesPrefix": "Musteri_Alacaklari"
+  "fileName.customerDuesPrefix": "Musteri_Alacaklari",
+  "toast.duesExportedWithFailures": "Dışa aktarıldı ancak {{count}} müşterinin ekstresi alınamadı — \"Ekstre alınamadı\" satırıyla gösterildi, tekrar deneyin."
 }

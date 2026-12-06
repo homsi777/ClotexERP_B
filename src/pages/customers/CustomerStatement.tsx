@@ -11,7 +11,9 @@ import { format } from 'date-fns';
 import { exportPrintHtmlToPdf } from '../../lib/printing/documentPrint';
 import { exportToPDF, renderCustomerStatementPdfHtml } from '../../lib/pdfExport';
 import { buildTelegramCustomerAccountStatementHtml } from '../../lib/printing/telegramDocumentHtml';
-import { DUES_REPORT_TABLE_HEAD_CSS, sanitizePartyNotesForExport } from '../../lib/printing/sanitizeExportNotes';
+import { sanitizePartyNotesForExport } from '../../lib/printing/sanitizeExportNotes';
+import { renderCustomerDuesReportHtml } from '../../lib/printing/renderCustomerDuesReport';
+import { buildCustomerDuesRows, failedDuesRow, isNonZeroDuesRow, type DuesRow } from '../../lib/customers/customerDuesReport';
 import { buildCustomerStatementFileName } from '../../lib/printing/documentFileNames';
 import { sendTelegramAccountStatementPdf, sendTelegramStatementPdf } from '../../lib/telegramStatement';
 import { BatchStatementExportModal } from '../../components/statements/BatchStatementExportModal';
@@ -604,207 +606,68 @@ const CustomerStatementInner = () => {
       ? { amount: balanceAfterVouchersNet, type: 'مدين' as const, color: 'indigo' as const }
       : { amount: Math.abs(balanceAfterVouchersNet), type: 'دائن' as const, color: 'emerald' as const };
 
-  const formatDuesMoney = (value: number) =>
-    value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-  const escapeDuesHtml = (value: unknown) =>
-    String(value ?? '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#039;');
-
-  const renderCustomerDuesPdfHtml = (
-    rows: Array<{
-      code: string;
-      name: string;
-      total: number;
-      credit: number;
-      debit: number;
-      remaining: number;
-      balance: number;
-      lastPaymentDate: string | null;
-      lastPaymentAmount: number;
-      currency: string;
-      notes?: string | null;
-    }>,
-  ) => {
-    const totalsByCurrency = rows.reduce<Record<string, { debit: number; credit: number; remaining: number; balance: number; count: number }>>(
-      (acc, row) => {
-        const currency = row.currency || 'USD';
-        const cur = acc[currency] ?? { debit: 0, credit: 0, remaining: 0, balance: 0, count: 0 };
-        cur.debit += row.debit;
-        cur.credit += row.credit;
-        // إجمالي المتبقي = الذمم المستحقة للتحصيل فقط (متبقي > 0)
-        cur.remaining += row.remaining > 0 ? row.remaining : 0;
-        // الرصيد الصافي = مجموع كل المتبقيات موجباً وسالباً
-        cur.balance += row.balance;
-        cur.count += 1;
-        acc[currency] = cur;
-        return acc;
+  const renderCustomerDuesPdfHtml = (rows: DuesRow[]) =>
+    renderCustomerDuesReportHtml({
+      rows,
+      reportDate: toDate,
+      lang: i18n.language === 'ar' ? 'ar' : 'tr',
+      noteSanitizer: sanitizePartyNotesForExport,
+      brand: { name: BRAND.name, description: BRAND.descriptionAr, logoSrc: BRAND.logoInline },
+      labels: {
+        title: t('duesReport.customerTitle', { ns: 'terminology' }),
+        customerCount: t('duesReport.customerCount', { ns: 'terminology' }),
+        lineCount: t('duesReport.lineCount', { ns: 'terminology' }),
+        reportDate: t('duesReport.reminderDate', { ns: 'terminology' }),
+        colCode: t('duesReport.colCode', { ns: 'terminology' }),
+        colName: t('duesReport.colCustomerName', { ns: 'terminology' }),
+        colCurrency: t('duesReport.colCurrency', { ns: 'terminology' }),
+        colDebit: t('duesReport.colDebit', { ns: 'terminology' }),
+        colCredit: t('duesReport.colCredit', { ns: 'terminology' }),
+        colBalance: t('duesReport.colBalance', { ns: 'terminology' }),
+        colLastPayment: t('duesReport.colLastPayment', { ns: 'terminology' }),
+        colLastPaymentDate: t('duesReport.colLastPaymentDate', { ns: 'terminology' }),
+        colNote: t('duesReport.colNote', { ns: 'terminology' }),
+        sumCurrency: t('duesReport.colCurrency', { ns: 'terminology' }),
+        sumCustomerCount: t('duesReport.colPartyCount', { ns: 'terminology' }),
+        sumDebitBalances: t('duesReport.sumDebitBalances', { ns: 'terminology' }),
+        sumCreditBalances: t('duesReport.sumCreditBalances', { ns: 'terminology' }),
+        sumNet: t('duesReport.sumNet', { ns: 'terminology' }),
+        debitSide: arAccountingDebitSide(),
+        creditSide: arAccountingCreditSide(),
+        noData: t('duesReport.noData', { ns: 'terminology' }),
+        noTotals: t('duesReport.noTotals', { ns: 'terminology' }),
+        fetchFailed: t('duesReport.fetchFailed', { ns: 'terminology' }),
+        legend: t('duesReport.legend', { ns: 'terminology' }),
+        page: t('duesReport.page', { ns: 'terminology' }),
+        of: t('duesReport.of', { ns: 'terminology' }),
       },
-      {},
-    );
-    const totalsRows = Object.entries(totalsByCurrency);
-
-    return `
-    <!doctype html>
-    <html lang="${i18n.language === 'ar' ? 'ar' : 'tr'}" dir="rtl">
-      <head>
-        <meta charset="utf-8" />
-        <title>${t('duesReport.customerTitle', { ns: 'terminology' })}</title>
-        <style>
-          @page { size: A4; margin: 10mm; }
-          body { font-family: Arial, Tahoma, sans-serif; color: #0f172a; font-size: 14px; }
-          .head { text-align:center; border-bottom:2px solid #1e293b; padding-bottom:8px; margin-bottom:10px; }
-          .logo { height:109px; width:auto; object-fit:contain; display:block; margin:0 auto 4px; }
-          .brand { font-weight:900; font-size:18px; color:#1e293b; }
-          .title { text-align:center; margin: 22px 0 20px; font-weight:900; font-size:20px; }
-          .meta { display:flex; justify-content:space-between; margin-bottom:8px; color:#334155; font-size:12px; }
-          .summary { margin: 0 0 12px; border:1px solid #94a3b8; }
-          .summary th { background:#e2e8f0; color:#0f172a; }
-          .summary td, .summary th { padding:8px 6px; font-size:14px; font-weight:700; }
-          table { width:100%; border-collapse:collapse; }
-          th, td { border:1px solid #cbd5e1; padding:7px 6px; text-align:right; font-size:14px; font-weight:700; }
-          .customer-name { font-size:20px; font-weight:700; }
-          ${DUES_REPORT_TABLE_HEAD_CSS}
-          tbody tr:nth-child(even) { background:#f8fafc; }
-          .num { direction:ltr; text-align:right; white-space:nowrap; }
-          .note { color:#334155; }
-        </style>
-      </head>
-      <body>
-        <div class="head">
-          <img class="logo" src="${BRAND.logoInline}" alt="${escapeDuesHtml(BRAND.name)}" />
-          <div class="brand">${escapeDuesHtml(BRAND.name)}</div>
-          <div>${escapeDuesHtml(BRAND.descriptionAr)}</div>
-        </div>
-        <div class="title">${t('duesReport.customerTitle', { ns: 'terminology' })}</div>
-        <div class="meta">
-          <div>${t('duesReport.customerCount', { ns: 'terminology' })} ${rows.length}</div>
-          <div>${t('duesReport.reminderDate', { ns: 'terminology' })} ${escapeDuesHtml(toDate)}</div>
-        </div>
-        <table class="summary">
-          <thead>
-            <tr>
-              <th>${t('duesReport.colCurrency', { ns: 'terminology' })}</th>
-              <th>${t('duesReport.colPartyCount', { ns: 'terminology' })}</th>
-              <th>${t('duesReport.colTotalDebit', { ns: 'terminology' })}</th>
-              <th>${t('duesReport.colTotalCredit', { ns: 'terminology' })}</th>
-              <th>${t('duesReport.colTotalRemaining', { ns: 'terminology' })}</th>
-              <th>${t('duesReport.colNetBalance', { ns: 'terminology' })}</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${
-              totalsRows
-                .map(([currency, total]) => `
-                  <tr>
-                    <td>${escapeDuesHtml(currency)}</td>
-                    <td class="num">${total.count}</td>
-                    <td class="num">${formatDuesMoney(total.debit)}</td>
-                    <td class="num">${formatDuesMoney(total.credit)}</td>
-                    <td class="num">${formatDuesMoney(total.remaining)}</td>
-                    <td class="num">${formatDuesMoney(Math.abs(total.balance))} ${total.balance >= 0 ? arAccountingDebitSide() : arAccountingCreditSide()}</td>
-                  </tr>
-                `)
-                .join('') || `<tr><td colspan="6" style="text-align:center;">${t('duesReport.noTotals', { ns: 'terminology' })}</td></tr>`
-            }
-          </tbody>
-        </table>
-        <table>
-          <thead>
-            <tr>
-              <th>${t('duesReport.colCode', { ns: 'terminology' })}</th>
-              <th class="customer-name">${t('duesReport.colCustomerName', { ns: 'terminology' })}</th>
-              <th>${t('duesReport.colTotal', { ns: 'terminology' })}</th>
-              <th>${t('duesReport.colCredit', { ns: 'terminology' })}</th>
-              <th>${t('duesReport.colDebit', { ns: 'terminology' })}</th>
-              <th>${t('duesReport.colRemaining', { ns: 'terminology' })}</th>
-              <th>${t('duesReport.colLastPayment', { ns: 'terminology' })}</th>
-              <th>${t('duesReport.colLastPaymentDate', { ns: 'terminology' })}</th>
-              <th>${t('duesReport.colCurrency', { ns: 'terminology' })}</th>
-              <th>${t('duesReport.colNote', { ns: 'terminology' })}</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${
-              rows
-                .map(
-                  (row) => `
-                    <tr>
-                      <td>${escapeDuesHtml(row.code)}</td>
-                      <td class="customer-name">${escapeDuesHtml(row.name)}</td>
-                      <td class="num">${formatDuesMoney(row.total)}</td>
-                      <td class="num">${formatDuesMoney(row.credit)}</td>
-                      <td class="num">${formatDuesMoney(row.debit)}</td>
-                      <td class="num">${formatDuesMoney(row.remaining)}</td>
-                      <td class="num">${row.lastPaymentAmount > 0 ? formatDuesMoney(row.lastPaymentAmount) : '—'}</td>
-                      <td>${row.lastPaymentDate ? escapeDuesHtml(row.lastPaymentDate) : '—'}</td>
-                      <td>${escapeDuesHtml(row.currency)}</td>
-                      <td class="note">${escapeDuesHtml(sanitizePartyNotesForExport(row.notes))}</td>
-                    </tr>
-                  `,
-                )
-                .join('') || `<tr><td colspan="10" style="text-align:center;">${t('duesReport.noData', { ns: 'terminology' })}</td></tr>`
-            }
-          </tbody>
-        </table>
-      </body>
-    </html>
-  `;
-  };
+    });
 
   const handleExportCustomerDuesPDF = async (mode: 'all' | 'non-zero') => {
     setCustomerDuesExportChoiceOpen(false);
     setCustomerDuesExporting(true);
     try {
       const res = await listCustomers({ status: 'active', page: 1, pageSize: 1000 });
-      const rows = await Promise.all(
-        res.data.map(async (customer) => {
-          try {
-            const statementRes = await getCustomerStatement(customer.id, { toDate });
-            const statement = statementRes.data;
-            const debit = Number(statement.totals.debit || 0);
-            const credit = Number(statement.totals.credit || 0);
-            const lastPayment = [...statement.rows]
-              .filter((row) => row.type === 'RECEIPT_VOUCHER' && Number(row.credit || 0) > 0)
-              .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())[0];
-            return {
-              code: customer.code,
-              name: customer.name,
-              total: debit,
-              credit,
-              debit,
-              remaining: debit - credit,
-              balance: debit - credit,
-              lastPaymentDate: lastPayment?.date ?? null,
-              lastPaymentAmount: Number(lastPayment?.credit || 0),
-              currency: String(statement.rows[0]?.currency || 'USD'),
-              notes: customer.notes,
-            };
-          } catch {
-            return {
-              code: customer.code,
-              name: customer.name,
-              total: 0,
-              credit: 0,
-              debit: 0,
-              remaining: 0,
-              balance: 0,
-              lastPaymentDate: null,
-              lastPaymentAmount: 0,
-              currency: 'USD',
-              notes: customer.notes,
-            };
-          }
-        }),
-      );
-      const exportRows =
-        mode === 'non-zero'
-          ? rows.filter((row) => Math.abs(row.balance) >= 0.005)
-          : rows;
+      const customers = res.data;
+      const perCustomer: DuesRow[][] = new Array(customers.length);
+      let failedCount = 0;
+      // على دفعات صغيرة حتى لا نُغرق الخادم بمئات الطلبات المتزامنة
+      const BATCH = 8;
+      for (let i = 0; i < customers.length; i += BATCH) {
+        await Promise.all(
+          customers.slice(i, i + BATCH).map(async (customer, j) => {
+            try {
+              const statementRes = await getCustomerStatement(customer.id, { toDate });
+              perCustomer[i + j] = buildCustomerDuesRows(customer, statementRes.data.rows);
+            } catch {
+              failedCount += 1;
+              perCustomer[i + j] = [failedDuesRow(customer)];
+            }
+          }),
+        );
+      }
+      const rows = perCustomer.flat();
+      const exportRows = mode === 'non-zero' ? rows.filter(isNonZeroDuesRow) : rows;
       if (!exportRows.length) {
         showToast({ type: 'warning', message: t('toast.noDuesToExport') });
         return;
@@ -815,13 +678,17 @@ const CustomerStatementInner = () => {
         `${t('fileName.customerDuesPrefix')}_${fileSuffix}_${toDate}`,
         { orientation: 'portrait' },
       );
-      showToast({
-        type: 'success',
-        message:
-          mode === 'non-zero'
-            ? t('toast.duesExportedNonZero', { count: exportRows.length })
-            : t('toast.duesExportedAll'),
-      });
+      showToast(
+        failedCount > 0
+          ? { type: 'warning', message: t('toast.duesExportedWithFailures', { count: failedCount }) }
+          : {
+              type: 'success',
+              message:
+                mode === 'non-zero'
+                  ? t('toast.duesExportedNonZero', { count: exportRows.length })
+                  : t('toast.duesExportedAll'),
+            },
+      );
     } catch (error) {
       showToast({ type: 'error', message: error instanceof Error ? error.message : t('toast.duesExportFailed') });
     } finally {
