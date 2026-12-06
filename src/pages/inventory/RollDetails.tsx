@@ -16,7 +16,7 @@ import {
 } from '../../lib/api/fabricRollsApi';
 import { listWarehouses, listLocations, type ApiWarehouse, type ApiWarehouseLocation } from '../../lib/api/warehousesApi';
 import { listSuppliers, type ApiSupplier } from '../../lib/api/suppliersApi';
-import { displayImportedColorCode, displayImportedColorName } from '../../lib/importDisplay';
+import { displayImportedColorCode, displayImportedColorName, displayItemCode } from '../../lib/importDisplay';
 import i18n from '../../i18n/config';
 
 // ─── Status helpers ───────────────────────────────────────────────────────────
@@ -485,7 +485,7 @@ export const RollDetails = () => {
           <DataRow label={t('page.rollNoLabel')} value={roll.roll_no} />
           <DataRow label={t('page.statusLabel')} value={<StatusBadge status={roll.status} />} />
           <DataRow label={t('page.materialLabel')} value={roll.item_name} />
-          <DataRow label={t('page.internalCodeLabel')} value={<span className="font-mono">{roll.internal_code}</span>} />
+          <DataRow label={t('page.internalCodeLabel')} value={<span className="font-mono">{displayItemCode(roll.internal_code, roll.supplier_code_item)}</span>} />
           <DataRow label={t('page.colorLabel')} value={
             <div className="flex items-center gap-2">
               {roll.hex_color && roll.color_name_ar && (

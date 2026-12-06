@@ -1,3 +1,4 @@
+import { displayItemCode } from '../../lib/importDisplay';
 import { useDefaultCurrency } from '../../hooks/useDefaultCurrency';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -446,7 +447,7 @@ export const BulkPricing = () => {
                           </div>
                         )}
                       </td>
-                      <td className="p-3 font-mono text-xs">{group.internal_code}</td>
+                      <td className="p-3 font-mono text-xs">{displayItemCode(group.internal_code)}</td>
                       <td className="p-3 font-mono">{group.roll_count}</td>
                       <td className="p-3 font-mono">{group.available_roll_count}</td>
                       <td className="p-3 font-mono">{group.color_count}</td>

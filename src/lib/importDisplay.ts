@@ -38,6 +38,14 @@ export function displayInventoryMaterialCode(roll: {
   return supplier;
 }
 
+/**
+ * كود الخامة للعرض فقط: ما يخصّ الخامة فعلاً (كود المورد/الكود المُدخَل)، أما الرموز التي يولّدها النظام
+ * (IMP-…/AUTO-… أو لاحقة معرّف مضافة لكود مشترك) فلا تُعرض أبداً — يبقى الحقل فارغاً إن لم يوجد كود حقيقي.
+ */
+export function displayItemCode(internal?: string | null, supplier?: string | null): string {
+  return displayInventoryMaterialCode({ internal_code: internal, supplier_code_item: supplier });
+}
+
 /** كود الخامة على اللصاقة / DTO — نفس منطق المخزون (يتجنّب IMP-AUTO-*). */
 export function displayLabelMaterialCode(input: {
   internalCode?: string | null;

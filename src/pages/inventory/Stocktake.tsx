@@ -1,3 +1,4 @@
+import { displayItemCode } from '../../lib/importDisplay';
 import { ClassificationFilter, classFilterParams, EMPTY_CLASS_FILTER, type ClassFilter } from '../../components/inventory/ClassificationFilter';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -111,7 +112,7 @@ export const StocktakeDetailPage = () => {
     if (!report) return;
     const XLSX = await import('xlsx');
     const wb = XLSX.utils.book_new();
-    const roll = (r: StocktakeReport['missing'][number]) => ({ الباركود: r.barcode, الخامة: r.item_name ?? '', الكود: r.internal_code ?? '', اللون: r.color_name ?? '', 'الطول (م)': r.length_m, الحالة: r.status });
+    const roll = (r: StocktakeReport['missing'][number]) => ({ الباركود: r.barcode, الخامة: r.item_name ?? '', الكود: displayItemCode(r.internal_code), اللون: r.color_name ?? '', 'الطول (م)': r.length_m, الحالة: r.status });
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(report.missing.map(roll)), 'الناقص');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(report.extras.map((e) => ({ الباركود: e.barcode, النتيجة: RESULT_LABEL[e.result as ScanResultKind]?.text ?? e.result, الخامة: e.item_name ?? '', المستودع: e.warehouse_name ?? '' }))), 'الزائد');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(report.counted.map(roll)), 'المجرود');

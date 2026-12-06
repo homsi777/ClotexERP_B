@@ -1,3 +1,4 @@
+import { displayItemCode } from '../../lib/importDisplay';
 import { useState } from 'react';
 import { Download, FileText, Loader2, Printer } from 'lucide-react';
 import type { ReceiptView } from '../../lib/api/purchaseReceivingApi';
@@ -30,7 +31,7 @@ export function ReceiptRollActions({ receipt }: { receipt: ReceiptView }) {
         const XLSX = await import('xlsx');
         const rows = pv.data.map((r, i) => {
           const q = rollMainQty(r);
-          return { '#': i + 1, 'الباركود': r.barcode, 'المادة': r.itemName ?? '', 'كود الخامة': r.internalCode ?? '', 'اللون': r.colorNameAr ?? r.colorNameTr ?? '', 'كود اللون': r.colorCode ?? '', 'الأمتار': q.unit === 'm' ? q.value : null, 'الوزن (كغ)': q.unit === 'kg' ? q.value : (r.actualWeightKg ?? r.calculatedWeightKg), 'المستودع': r.warehouseName ?? '', 'رقم الإيصال': receipt.receiptNo };
+          return { '#': i + 1, 'الباركود': r.barcode, 'المادة': r.itemName ?? '', 'كود الخامة': displayItemCode(r.internalCode), 'اللون': r.colorNameAr ?? r.colorNameTr ?? '', 'كود اللون': r.colorCode ?? '', 'الأمتار': q.unit === 'm' ? q.value : null, 'الوزن (كغ)': q.unit === 'kg' ? q.value : (r.actualWeightKg ?? r.calculatedWeightKg), 'المستودع': r.warehouseName ?? '', 'رقم الإيصال': receipt.receiptNo };
         });
         const ws = XLSX.utils.json_to_sheet(rows);
         const wb = XLSX.utils.book_new();

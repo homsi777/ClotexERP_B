@@ -1,3 +1,4 @@
+import { itemCodeDisplaySql } from '../utils/displayMaterialCode.js';
 import { formatTotalsByCurrency } from './currencyTotals.js';
 import { getPool } from '../db/pool.js';
 import type { UnifiedReportPayload } from './reportTypes.js';
@@ -186,7 +187,7 @@ export async function reportInventoryRolls(
     `${rollLengthCte}
      SELECT fr.barcode,
             fi.name AS item_name,
-            fi.internal_code,
+            ${itemCodeDisplaySql('fi')} AS internal_code,
             COALESCE(fc.name_ar, fc.name_tr, '') AS color_name,
             fc.color_code,
             COALESCE(NULLIF(rl.positive_length_m, 0), COALESCE(fr.length_m, 0) + COALESCE(rl.sold_length_m, 0), COALESCE(fr.length_m, 0), 0)::numeric AS length_m,
