@@ -1752,7 +1752,7 @@ const CustomerStatementInner = () => {
                       </td>
                       {canEditPrices && (
                         <td className={cellBase}>
-                          {row.sourceType === 'SALES_INVOICE' && row.sourceId && (
+                          {row.sourceType === 'SALES_INVOICE' && row.sourceId && (idx === 0 || accountStatementDisplayRows[idx - 1]?.sourceId !== row.sourceId) && (
                             <button type="button" onClick={() => setPriceEditInvoiceId(row.sourceId)} data-testid="statement-edit-prices"
                               className="rounded-lg bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-800 hover:bg-amber-100">تعديل الأسعار</button>
                           )}

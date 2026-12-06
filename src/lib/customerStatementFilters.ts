@@ -167,7 +167,8 @@ export function buildFabricRowsFromSaleInvoices(
         id: `${inv.id}-${idx}`,
         date: inv.date,
         fabricName: line.fabricName || line.materialName || '—',
-        fabricCode: line.designCode || line.fabricId || '—',
+        // بلا كود خامة يبقى الحقل فارغاً (لا نملؤه برقم داخلي)
+        fabricCode: line.designCode || '',
         rollsCount: rolls,
         quantity: line.quantity,
         unit: line.unitType === 'yard' ? 'يارد' : 'متر',

@@ -149,6 +149,9 @@ export function flattenAccountStatementDisplayRows(args: {
         for (const line of expanded) {
           pending.push({
             ...line,
+            // كل سطر مُوسَّع يحمل مصدر الفاتورة (لزر «تعديل الأسعار» وفتح المستند)
+            sourceType: row.sourceType,
+            sourceId: row.sourceId,
             currency: row.currency,
             balance: 0,
             sortDate: line.date,
