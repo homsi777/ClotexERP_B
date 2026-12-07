@@ -6,6 +6,7 @@ import { ArabicErrors } from '../utils/arabicErrors.js';
 import { getPool } from '../db/pool.js';
 import { applyRelink, editDefinition, listOperations, mergeDefinitions, previewRelink, undoOperation, withTx } from '../services/fabricTaxonomyService.js';
 import { loadTaxonomyTree, runTaxonomyAudit } from '../services/fabricTaxonomyAuditService.js';
+import { applyDecision, listConflictGroups, previewDecision } from '../services/fabricTaxonomyDecisionService.js';
 import { applyCorrection, planCorrection } from '../services/fabricTaxonomyCorrectionService.js';
 
 export type TaxonomyAction = 'edit' | 'merge' | 'move' | 'delete' | 'audit' | 'audit_imports' | 'approve_bulk' | 'view_log' | 'undo';
@@ -110,6 +111,28 @@ export const fabricTaxonomyRoutes: FastifyPluginAsync = async (app) => {
     if (!b.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     try {
       const data = await withTx((c) => applyCorrection(c, { companyId: req.user!.companyId, userId: req.user!.sub, ...b.data }));
+      return reply.send({ ok: true, data });
+    } catch (e) { return fail(reply, e); }
+  });
+  // ── قرارات تعارض الألوان (مجموعة ← قرار واحد)
+  const target = z.union([z.object({ colorId: uuid }), z.object({ name: z.string().trim().min(1).max(200), code: z.string().trim().min(1).max(100) })]);
+  const decisionBody = z.object({ itemId: uuid, colorIds: z.array(uuid).min(1).max(100), target });
+
+  app.get('/conflicts', { preHandler: guard('audit') }, async (req, reply) =>
+    reply.send({ ok: true, data: await listConflictGroups(req.user!.companyId, getPool() as never) }));
+
+  app.post('/conflicts/preview', { preHandler: guard('audit') }, async (req, reply) => {
+    const b = decisionBody.safeParse(req.body);
+    if (!b.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    try { return reply.send({ ok: true, data: await previewDecision(getPool() as never, { companyId: req.user!.companyId, ...b.data }) }); }
+    catch (e) { return fail(reply, e); }
+  });
+
+  app.post('/conflicts/apply', { preHandler: guard('approve_bulk') }, async (req, reply) => {
+    const b = decisionBody.extend({ reason, requestKey: key }).safeParse(req.body);
+    if (!b.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    try {
+      const data = await withTx((c) => applyDecision(c as never, { companyId: req.user!.companyId, userId: req.user!.sub, ...b.data }));
       return reply.send({ ok: true, data });
     } catch (e) { return fail(reply, e); }
   });

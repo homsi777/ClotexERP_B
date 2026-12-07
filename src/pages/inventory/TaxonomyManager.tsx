@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronLeft, Loader2, RotateCcw } from 'lucide-react';
 import {
-  taxonomyApi, type CorrectionPlan, type Finding, type Operation, type RollRow, type TreeRow,
+  taxonomyApi, type ConflictGroup, type DecisionPreview, type CorrectionPlan, type Finding, type Operation, type RollRow, type TreeRow,
 } from '../../lib/api/taxonomyApi';
 
-type Tab = 'tree' | 'audit' | 'correction' | 'log';
+type Tab = 'tree' | 'audit' | 'conflicts' | 'correction' | 'log';
 type Action =
   | { kind: 'edit-item'; itemId: string; name: string; code: string }
   | { kind: 'edit-color'; colorId: string; nameAr: string; code: string }
@@ -39,6 +39,11 @@ export default function TaxonomyManager() {
   const [targetColor, setTargetColor] = useState('');
   const [f1, setF1] = useState(''); const [f2, setF2] = useState(''); const [reason, setReason] = useState('');
   const [preview, setPreview] = useState('');
+  const [groups, setGroups] = useState<ConflictGroup[]>([]);
+  const [pick, setPick] = useState<Record<string, string>>({});
+  const [custom, setCustom] = useState<Record<string, { name: string; code: string }>>({});
+  const [gPreview, setGPreview] = useState<Record<string, DecisionPreview>>({});
+  const [gReason, setGReason] = useState('');
 
   const guard = async (fn: () => Promise<void>) => {
     setBusy(true); setMsg(null);
@@ -48,6 +53,7 @@ export default function TaxonomyManager() {
   useEffect(() => { void loadTree(); }, [loadTree]);
   useEffect(() => {
     if (tab === 'log') void guard(async () => setOps(await taxonomyApi.operations()));
+    if (tab === 'conflicts') void guard(async () => setGroups(await taxonomyApi.conflicts()));
     if (tab === 'audit') void guard(async () => setFindings((await taxonomyApi.audit()).findings));
   }, [tab]);
 
@@ -114,7 +120,7 @@ export default function TaxonomyManager() {
       <h1 className="text-xl font-bold">إدارة تصنيفات الخامات</h1>
       <p className="text-sm text-slate-600">الهرمية: اسم الخامة ← كود الخامة ← اسم اللون ← كود اللون. كل العمليات تعيد الربط فقط (لا تغيّر الباركود ولا الكميات ولا التكلفة) وتُسجَّل وقابلة للتراجع.</p>
       <div className="flex gap-2 border-b">
-        {([['tree', 'الشجرة'], ['audit', 'تدقيق التصنيفات'], ['correction', 'تصحيح من تدقيق الاستيراد'], ['log', 'سجل العمليات']] as const).map(([k, l]) => (
+        {([['tree', 'الشجرة'], ['audit', 'تدقيق التصنيفات'], ['conflicts', 'قرارات التعارض'], ['correction', 'تصحيح من تدقيق الاستيراد'], ['log', 'سجل العمليات']] as const).map(([k, l]) => (
           <button key={k} type="button" onClick={() => setTab(k)} className={`px-3 py-2 text-sm ${tab === k ? 'border-b-2 border-blue-600 font-semibold' : 'text-slate-500'}`}>{l}</button>
         ))}
         {busy && <Loader2 className="mt-2 h-4 w-4 animate-spin" />}
@@ -216,6 +222,50 @@ export default function TaxonomyManager() {
               {f.kind === 'UNUSED_ITEM' && <Btn danger onClick={() => { setTab('tree'); startAction({ kind: 'deactivate', entity: 'item', id: f.itemIds[0], name: itemName(f.itemIds[0]) }); }}>تعطيل</Btn>}
             </div>
           ))}
+        </div>
+      )}
+
+      {tab === 'conflicts' && (
+        <div className="space-y-3 text-sm">
+          <p>كل مجموعة = خامة بألوان متعارضة (مثل اللون نفسه بكودين V1 وV4). اختر الصحيح مرة واحدة، عاين، ثم أكّد: تُوحَّد كل أتواب المجموعة. لا يتغير باركود ولا كمية، ويمكن التراجع من السجل.</p>
+          <input className="w-full rounded border px-2 py-1" value={gReason} onChange={(e) => setGReason(e.target.value)} placeholder="سبب القرار (إلزامي)" />
+          <div className="text-slate-500">{groups.length} مجموعة تعارض</div>
+          {groups.map((g) => {
+            const sel = pick[g.id]; const cu = custom[g.id] ?? { name: '', code: '' };
+            const target = sel === 'custom' ? { name: cu.name, code: cu.code } : sel ? { colorId: sel } : null;
+            const pv = gPreview[g.id];
+            return (
+              <div key={g.id} className="rounded border p-2">
+                <div className="font-medium">{g.itemName} / {g.itemCode} — {g.label} <span className="text-slate-500">({g.totalRolls} توب، {fmt(g.totalMeters)} م)</span></div>
+                {g.options.map((o) => (
+                  <label key={o.colorId} className="flex gap-3 py-0.5">
+                    <input type="radio" name={g.id} checked={sel === o.colorId} onChange={() => { setPick({ ...pick, [g.id]: o.colorId }); const n = { ...gPreview }; delete n[g.id]; setGPreview(n); }} />
+                    <span className="w-48">{o.name} / {o.code}</span><span>{o.rolls} توب — {fmt(o.meters)} م</span>
+                    <span className="text-slate-500">يطابق مصدر الاستيراد: {o.sourceRolls}</span>
+                  </label>
+                ))}
+                <label className="flex items-center gap-2 py-0.5">
+                  <input type="radio" name={g.id} checked={sel === 'custom'} onChange={() => setPick({ ...pick, [g.id]: 'custom' })} /> كود/اسم آخر:
+                  <input className="w-32 rounded border px-1" placeholder="الاسم" value={cu.name} onChange={(e) => setCustom({ ...custom, [g.id]: { ...cu, name: e.target.value } })} />
+                  <input className="w-24 rounded border px-1" placeholder="الكود" value={cu.code} onChange={(e) => setCustom({ ...custom, [g.id]: { ...cu, code: e.target.value } })} />
+                </label>
+                <div className="mt-1 flex items-center gap-2">
+                  <Btn onClick={() => void guard(async () => { if (!target) throw new Error('اختر الصحيح أولاً'); setGPreview({ ...gPreview, [g.id]: await taxonomyApi.previewDecision(g.itemId, g.options.map((o) => o.colorId), target) }); })}>معاينة</Btn>
+                  {pv && (pv.conflict
+                    ? <span className="text-red-700">{pv.conflict}</span>
+                    : <>
+                      <span className="rounded bg-blue-50 px-2 text-blue-900">سيُوحَّد {pv.rolls} توب ({fmt(pv.meters)} م، {fmt(pv.kg)} كغ) على «{pv.target.name} / {pv.target.code}»{pv.target.willCreate ? ' (لون جديد)' : ''}</span>
+                      <Btn onClick={() => void guard(async () => {
+                        if (gReason.trim().length < 3) throw new Error('اكتب سبب القرار');
+                        const r = await taxonomyApi.applyDecision(g.itemId, g.options.map((o) => o.colorId), target!, gReason);
+                        setMsg({ ok: true, text: `نُفّذ القرار: ${r.summary.rolls} توب` });
+                        setGroups(await taxonomyApi.conflicts());
+                      })}>تأكيد وتنفيذ</Btn>
+                    </>)}
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
 
