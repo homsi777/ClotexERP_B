@@ -50,9 +50,15 @@ function cleanText(v: unknown): string {
   return String(v ?? '').trim();
 }
 
-function cleanNum(v: unknown): number | null {
+/**
+ * حقل مواصفة اختياري (عرض / GSM / وزن): الفارغ والصفر والسالب يعني «غير مُدخل» فيُحفظ NULL.
+ * (Number('') و Number(null) يعطيان 0 فكان القيد gsm > 0 يفشل استلام الفاتورة.)
+ */
+export function cleanOptionalPositive(v: unknown): number | null {
+  if (v === null || v === undefined) return null;
+  if (typeof v === 'string' && v.trim() === '') return null;
   const n = Number(v);
-  return Number.isFinite(n) ? n : null;
+  return Number.isFinite(n) && n > 0 ? n : null;
 }
 
 function slugCode(v: string): string {
@@ -1069,8 +1075,8 @@ export async function confirmPurchaseInvoice(
       const designCode = cleanText(meta.designCode ?? meta.dsamNumber ?? meta.articleCode);
       const colorName = cleanText(meta.colorName ?? meta.fabricColor);
       const colorCode = cleanText(meta.colorCode);
-      const widthCm = cleanNum(meta.widthCm);
-      const gsm = cleanNum(meta.gsm);
+      const widthCm = cleanOptionalPositive(meta.widthCm);
+      const gsm = cleanOptionalPositive(meta.gsm);
       const qty = Number(ln.quantity ?? 0);
       const unit = (String(ln.unit || 'meter').toLowerCase() === 'yard' ? 'yard' : 'meter') as 'meter' | 'yard';
       const fabricByKg = String(ln.unit || '').toLowerCase() === 'kg';
@@ -1078,7 +1084,7 @@ export async function confirmPurchaseInvoice(
       const lengthM = fabricByKg
         ? Math.max(0, qty)
         : Math.max(0, quantityToMeters(Number.isFinite(qty) ? qty : 0, unit));
-      const actualWeight = fabricByKg ? qty : cleanNum(meta.weightKg ?? meta.weight);
+      const actualWeight = fabricByKg ? qty : cleanOptionalPositive(meta.weightKg ?? meta.weight);
       const calcWt = fabricByKg ? null : calcWeight(lengthM, widthCm, gsm);
 
       const itemId = await findOrCreateFabricItem(client, companyId, materialName, designCode);
@@ -1478,12 +1484,12 @@ async function createRollFromPurchaseLine(
   const designCode = cleanText(meta.designCode ?? meta.dsamNumber ?? meta.articleCode);
   const colorName = cleanText(meta.colorName ?? meta.fabricColor);
   const colorCode = cleanText(meta.colorCode);
-  const widthCm = cleanNum(meta.widthCm);
-  const gsm = cleanNum(meta.gsm);
+  const widthCm = cleanOptionalPositive(meta.widthCm);
+  const gsm = cleanOptionalPositive(meta.gsm);
   const qty = Number(ln.quantity ?? 0);
   const unit = (String(ln.unit || 'meter').toLowerCase() === 'yard' ? 'yard' : 'meter') as 'meter' | 'yard';
   const lengthM = Math.max(0, quantityToMeters(Number.isFinite(qty) ? qty : 0, unit));
-  const actualWeight = cleanNum(meta.weightKg ?? meta.weight);
+  const actualWeight = cleanOptionalPositive(meta.weightKg ?? meta.weight);
   const calcWt = calcWeight(lengthM, widthCm, gsm);
 
   const itemId = await findOrCreateFabricItem(client, companyId, materialName, designCode);
@@ -1565,12 +1571,12 @@ async function syncExistingPurchaseRoll(
   const designCode = cleanText(meta.designCode ?? meta.dsamNumber ?? meta.articleCode);
   const colorName = cleanText(meta.colorName ?? meta.fabricColor);
   const colorCode = cleanText(meta.colorCode);
-  const widthCm = cleanNum(meta.widthCm);
-  const gsm = cleanNum(meta.gsm);
+  const widthCm = cleanOptionalPositive(meta.widthCm);
+  const gsm = cleanOptionalPositive(meta.gsm);
   const qty = Number(ln.quantity ?? 0);
   const unit = (String(ln.unit || 'meter').toLowerCase() === 'yard' ? 'yard' : 'meter') as 'meter' | 'yard';
   const lengthM = Math.max(0, quantityToMeters(Number.isFinite(qty) ? qty : 0, unit));
-  const actualWeight = cleanNum(meta.weightKg ?? meta.weight);
+  const actualWeight = cleanOptionalPositive(meta.weightKg ?? meta.weight);
   const calcWt = calcWeight(lengthM, widthCm, gsm);
 
   const itemId = await findOrCreateFabricItem(client, companyId, materialName, designCode);

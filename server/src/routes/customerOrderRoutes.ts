@@ -308,7 +308,7 @@ async function prepareOrderLineUpdate(client: PoolClient, companyId: string, ord
     EXISTS(SELECT 1 FROM inventory_roll_reservations r WHERE r.company_id=l.company_id AND r.reference_type='CUSTOMER_ORDER_LINE' AND r.reference_id=l.id AND r.released_at IS NULL) AS reserved,
     EXISTS(SELECT 1 FROM sales_invoice_lines s WHERE s.company_id=l.company_id AND s.customer_order_line_id=l.id) AS invoiced,
     EXISTS(SELECT 1 FROM manufacturing_work_order_allocations a WHERE a.company_id=l.company_id AND a.customer_order_line_id=l.id) AS allocated,
-    COALESCE((SELECT SUM(fr.length_m) FROM inventory_roll_reservations rr JOIN fabric_rolls fr ON fr.id=rr.roll_id AND fr.company_id=rr.company_id WHERE rr.company_id=l.company_id AND rr.reference_type='CUSTOMER_ORDER_LINE' AND rr.reference_id=l.id AND rr.released_at IS NULL),0) AS reserved_m,
+    COALESCE((SELECT SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN 0 ELSE fr.length_m END) FROM inventory_roll_reservations rr JOIN fabric_rolls fr ON fr.id=rr.roll_id AND fr.company_id=rr.company_id WHERE rr.company_id=l.company_id AND rr.reference_type='CUSTOMER_ORDER_LINE' AND rr.reference_id=l.id AND rr.released_at IS NULL),0) AS reserved_m,
     COALESCE((SELECT SUM(a.allocated_length_m) FROM manufacturing_work_order_allocations a
       JOIN manufacturing_work_orders w ON w.id=a.work_order_id AND w.company_id=a.company_id
       WHERE a.company_id=l.company_id AND a.customer_order_line_id=l.id AND a.is_active AND w.status<>'CANCELLED'),0) AS allocated_m

@@ -108,7 +108,7 @@ export async function loadTaxonomyTree(companyId: string, db: Db = getPool() as 
   const r = await db.query(
     `SELECT fi.id AS item_id, fi.name AS item_name, fi.internal_code, fi.supplier_code, fi.is_active AS item_active,
             fc.id AS color_id, fc.name_ar, fc.name_tr, fc.color_code, fc.supplier_color_code,
-            count(r.id)::int AS rolls, COALESCE(sum(r.length_m),0)::float AS meters, COALESCE(sum(r.actual_weight_kg),0)::float AS kg
+            count(r.id)::int AS rolls, COALESCE(sum(CASE WHEN r.entry_basis='WEIGHT' THEN 0 ELSE r.length_m END),0)::float AS meters, COALESCE(sum(CASE WHEN r.entry_basis='WEIGHT' THEN r.length_m ELSE 0 END),0)::float AS kg
        FROM fabric_items fi
        LEFT JOIN fabric_rolls r ON r.item_id=fi.id AND r.company_id=fi.company_id AND r.status<>'INACTIVE'
        LEFT JOIN fabric_colors fc ON fc.id=r.color_id

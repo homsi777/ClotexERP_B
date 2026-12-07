@@ -52,7 +52,7 @@ export async function previewRelink(db: Db, input: Pick<RelinkInput, 'companyId'
   await loadTarget(db, input.companyId, input.targetItemId, input.targetColorId);
   const ids = [...new Set(input.rollIds)];
   const r = await db.query(
-    `SELECT id, item_id, color_id, length_m, actual_weight_kg, warehouse_id
+    `SELECT id, item_id, color_id, length_m, entry_basis, warehouse_id
        FROM fabric_rolls WHERE company_id=$1 AND id = ANY($2::uuid[])`,
     [input.companyId, ids],
   );
@@ -63,8 +63,7 @@ export async function previewRelink(db: Db, input: Pick<RelinkInput, 'companyId'
   const items = new Map<string, number>();
   for (const x of r.rows) {
     if (x.item_id === input.targetItemId && (!input.targetColorId || x.color_id === input.targetColorId)) { already += 1; continue; }
-    meters += Number(x.length_m) || 0;
-    kg += Number(x.actual_weight_kg) || 0;
+    if (x.entry_basis === 'WEIGHT') kg += Number(x.length_m) || 0; else meters += Number(x.length_m) || 0;
     if (x.warehouse_id) wh.add(String(x.warehouse_id));
     items.set(x.item_id, (items.get(x.item_id) || 0) + 1);
   }
@@ -118,7 +117,7 @@ export async function applyRelink(client: Db, input: RelinkInput) {
   await client.query("SELECT set_config('app.taxonomy_bulk','on',true)");
   const ids = [...new Set(input.rollIds)];
   const rolls = await client.query(
-    `SELECT id, barcode, item_id, color_id, variant_id, length_m, actual_weight_kg
+    `SELECT id, barcode, item_id, color_id, variant_id, length_m, entry_basis
        FROM fabric_rolls WHERE company_id=$1 AND id = ANY($2::uuid[]) FOR UPDATE`,
     [input.companyId, ids],
   );
@@ -146,8 +145,7 @@ export async function applyRelink(client: Db, input: RelinkInput) {
       `UPDATE fabric_rolls SET item_id=$1, color_id=$2, variant_id=$3 WHERE id=$4 AND company_id=$5`,
       [input.targetItemId, colorId, variantId, x.id, input.companyId],
     );
-    meters += Number(x.length_m) || 0;
-    kg += Number(x.actual_weight_kg) || 0;
+    if (x.entry_basis === 'WEIGHT') kg += Number(x.length_m) || 0; else meters += Number(x.length_m) || 0;
   }
   const summary = { rolls: todo.length, alreadyCorrect: rolls.rows.length - todo.length, meters, kg,
     targetItemId: input.targetItemId, targetColorId: input.targetColorId ?? null };
