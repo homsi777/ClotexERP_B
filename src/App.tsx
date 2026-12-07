@@ -172,6 +172,7 @@ import { Dashboard } from './pages/Dashboard';
 import { Inventory } from './pages/Inventory';
 import { CreateItem } from './pages/inventory/CreateItem';
 import { IntakeDispatchSlips } from './pages/inventory/IntakeDispatchSlips';
+import ImportAudit from './pages/inventory/ImportAudit';
 import { InventoryMovementsLog } from './pages/inventory/InventoryMovementsLog';
 import { YarnManagement } from './pages/inventory/YarnManagement';
 import { InventorySettings } from './pages/inventory/InventorySettings';
@@ -286,6 +287,7 @@ export default function App() {
             <Route path="inventory/create" element={<CreateItem />} />
             <Route path="inventory/edit/:id" element={<CreateItem />} />
             <Route path="inventory/intake-dispatch-slips" element={<IntakeDispatchSlips />} />
+            <Route path="inventory/import-audit" element={<ImportAudit />} />
             <Route path="inventory/movements-log" element={<InventoryMovementsLog />} />
             <Route path="inventory/yarn" element={<YarnManagement />} />
             <Route path="inventory/settings" element={<InventorySettings />} />

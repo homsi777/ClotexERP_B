@@ -276,6 +276,7 @@ const Topbar = () => {
     { labelKey: 'partners', to: '/partners', icon: Handshake },
     ...(navUser && (['admin', 'manager', 'accountant'].includes(navUser.role) || navUser.permissions.includes('users.manage')) ? [{ labelKey: 'permissions', to: '/permissions', icon: ShieldCheck } as NavItem] : []),
     ...(navUser && (navUser.role === 'admin' || navUser.permissions.includes('users.manage')) ? [{ labelKey: 'approvalsCenter', to: '/approvals-center', icon: ShieldCheck } as NavItem] : []),
+    ...(navUser?.role === 'admin' ? [{ labelKey: 'importAudit', to: '/inventory/import-audit', icon: ShieldCheck } as NavItem] : []),
     { labelKey: 'settings', to: '/settings', icon: Settings },
   ];
   const navItems: NavItem[] = navItemsAll.flatMap((item): NavItem[] => {
