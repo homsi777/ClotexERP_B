@@ -62,7 +62,6 @@ try {
   console.log('نسخ البيانات (قراءة فقط من المصدر):');
   for (const t of ['warehouses', 'fabric_items', 'fabric_colors', 'purchase_import_batches', 'purchase_import_rows', 'fabric_rolls', 'inventory_movements']) await copy(t);
   await src.query('ROLLBACK');
-  await dst.query('SET LOCAL session_replication_role = origin');
 
   const metrics = async (company: string) => (await dst.query(
     `SELECT count(*)::int rolls, COALESCE(sum(length_m),0)::float meters, COALESCE(sum(actual_weight_kg),0)::float kg,

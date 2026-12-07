@@ -9,8 +9,9 @@ Under no condition, no justification, no "safe" variant. This includes but is no
 `rm` (any flags), `rmdir`, `find ... -delete`, `find ... -exec rm`, `shred`, `unlink`, `truncate`, `dd`, `mkfs`, `wipefs`, `rsync --delete`, `git clean`, `docker system prune` / `docker volume rm`, redirection that overwrites existing files (`> file`) on system or deployment paths, `DROP DATABASE`, `DROP TABLE`, `TRUNCATE`, `DELETE` without `WHERE`.
 If something must be deleted on a server: write the exact command, explain why, and STOP. The project owner executes it manually. Never run it yourself.
 
-## Rule 2: No production command without explicit approval
-Before ANY command on a remote/production server, print the full literal command (with all variables already expanded to their real values) and wait for explicit approval. No approval, no execution.
+## Rule 2: Production commands — owner delegated execution (updated 2026-12-07 by the owner, Nabil)
+The owner explicitly cancelled "deploy by owner only" and "approval before every command". Claude now runs production work itself, without asking each time: read-only queries, log reads, `pg_dump` backups (Rule 6), running the project's deploy script (`scripts/deploy-clotex-vps.sh`), and applying the app's own migrations/features.
+Still required: print the full literal command before running it (no wait for approval), report the result, and ask the owner first ONLY for destructive or irreversible data changes (anything in Rule 1, manual data fixes outside the app's own audited tools, rotating credentials). Rules 1, 3, 4, 5, 6, 7 are unchanged.
 
 ## Rule 3: Never build destructive or file-system paths from variables or command substitution on a server
 Paths must be written literally and absolutely.
