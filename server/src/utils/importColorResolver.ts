@@ -43,12 +43,13 @@ export async function resolveFabricColorForImport(
     return { id: null, created: false };
   }
 
-  const tryFind = async (sql: string, value: string): Promise<string | null> => {
-    const r = await client.query<{ id: string }>(sql, [companyId, value]);
+  const tryFind = async (sql: string, value: string, extra?: string): Promise<string | null> => {
+    const r = await client.query<{ id: string }>(sql, extra === undefined ? [companyId, value] : [companyId, value, extra]);
     return r.rows[0]?.id ?? null;
   };
 
-  // Excel «اللون» wins over shared «كود اللون» (e.g. many rows with ورق شجر).
+  // هوية اللون = الاسم + الكود معاً. كود اللون الوارد بالملف لا يُستبدل بكود أول لون يحمل الاسم نفسه:
+  // «بيج/V2» و«بيج/V3» لونان مستقلان. عند غياب الكود في الملف يُعاد استخدام لون بالاسم (دون ادّعاء كود).
   for (const name of [nameAr, nameTr]) {
     if (!name) continue;
     const id = await tryFind(
@@ -58,9 +59,16 @@ export async function resolveFabricColorForImport(
            lower(trim(coalesce(name_ar, '')))=lower(trim($2))
            OR lower(trim(coalesce(name_tr, '')))=lower(trim($2))
          )
-       ORDER BY company_id NULLS LAST, created_at
+         AND (
+           $3::text = ''
+           OR lower(trim(coalesce(color_code, '')))=lower(trim($3))
+         )
+       ORDER BY company_id NULLS LAST,
+         (CASE WHEN lower(trim(coalesce(color_code, '')))=lower(trim($3)) THEN 0 ELSE 1 END),
+         created_at
        LIMIT 1`,
       name,
+      colorCode,
     );
     if (id) return { id, created: false };
   }

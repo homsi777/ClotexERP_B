@@ -793,6 +793,25 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
                 </div>
               )}
 
+              {activeSheet.classificationConflicts.length > 0 && (
+                <details className="bg-amber-50 border border-amber-200 text-amber-900 rounded-xl p-3 text-sm">
+                  <summary className="cursor-pointer font-bold">
+                    تعارضات شجرة التصنيف ({activeSheet.classificationConflicts.length}) — راجعها قبل الاعتماد
+                  </summary>
+                  <ul className="list-disc pr-5 mt-2 space-y-0.5 max-h-48 overflow-auto">
+                    {activeSheet.classificationConflicts.map((c, i) => (
+                      <li key={i}>
+                        <span className="font-semibold">{c.itemName}{c.itemCode ? ` / ${c.itemCode}` : ''}</span>
+                        {c.kind === 'COLOR_MULTI_CODE'
+                          ? ` — اللون «${c.subject}» بأكثر من كود: ${c.values.join('، ')}`
+                          : ` — كود اللون «${c.subject}» لأكثر من لون: ${c.values.join('، ')}`}
+                        {` (${c.rowCount} صف)`}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+
               {activeSheet.kind !== 'incoming' && (
                 <div className="bg-rose-50 border border-rose-200 text-rose-700 rounded-xl p-3 text-sm">
                   {t('sheetRestriction.prefix')} <span className="font-bold">{sheetKindLabel('incoming')}</span> {t('sheetRestriction.suffix')}

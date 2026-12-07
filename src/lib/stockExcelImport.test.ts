@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import {
+  detectClassificationConflicts,
   detectImportLayout,
   parseStockWorkbook,
   pickDefaultSheet,
@@ -60,6 +61,21 @@ if (fs.existsSync(halab15)) {
 
   const itemNames = new Set(incoming.rows.map((r) => r.itemName).filter(Boolean));
   assert.equal(itemNames.size, 13);
+}
+
+// تعارضات شجرة التصنيف: الهوية = اسم خامة + كود خامة؛ نفس كود الخامة لخامتين مختلفتين ليس تعارضاً
+{
+  const r = (itemName: string, itemCode: string, colorName: string, colorCode: string) => ({ itemName, itemCode, colorName, colorNameTr: '', colorCode });
+  const ok = detectClassificationConflicts([
+    r('COMO', '1001', 'بيج', 'V2'), r('COMO', '1001', 'بيج', 'V2'),
+    r('POPLIN 50*50', '1001', 'بيج', 'V3'), // نفس اسم اللون بكود مختلف تحت خامة أخرى: مسموح
+  ]);
+  assert.equal(ok.length, 0);
+  const conflicts = detectClassificationConflicts([
+    r('MOSOLIN LINEN', '2601', 'بيج', 'V1'), r('MOSOLIN LINEN', '2601', 'بيج', 'V4'),
+    r('MOSOLIN LINEN', '2601', 'أصفر', 'V4'),
+  ]);
+  assert.deepEqual(conflicts.map((c) => c.kind).sort(), ['CODE_MULTI_COLOR', 'COLOR_MULTI_CODE']);
 }
 
 console.log('stockExcelImport.test.ts: OK');
