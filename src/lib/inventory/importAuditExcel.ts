@@ -7,6 +7,7 @@ export const AUDIT_CATEGORY_LABEL: Record<AuditCategory, string> = {
   WRONG_COLOR_NAME: 'اسم لون خاطئ',
   WRONG_COLOR_CODE: 'كود لون خاطئ',
   MULTI: 'أكثر من مشكلة',
+  FORMAT_ONLY: 'اختلاف تنسيق فقط',
   UNDETERMINED: 'تعذر تحديد المصدر',
 };
 export const AUDIT_CONF_LABEL = { HIGH: 'عالية', MEDIUM: 'متوسطة', LOW: 'منخفضة' } as const;

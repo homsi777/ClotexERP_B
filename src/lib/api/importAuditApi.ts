@@ -1,6 +1,6 @@
 import { apiFetch } from './client';
 
-export type AuditCategory = 'MATCH' | 'WRONG_ITEM_NAME' | 'WRONG_ITEM_CODE' | 'WRONG_COLOR_NAME' | 'WRONG_COLOR_CODE' | 'MULTI' | 'UNDETERMINED';
+export type AuditCategory = 'MATCH' | 'WRONG_ITEM_NAME' | 'WRONG_ITEM_CODE' | 'WRONG_COLOR_NAME' | 'WRONG_COLOR_CODE' | 'MULTI' | 'FORMAT_ONLY' | 'UNDETERMINED';
 
 export interface AuditBatch {
   id: string; file_name: string; sheet_name: string | null; status: string; created_at: string;
@@ -24,7 +24,7 @@ export interface AuditReport {
   }>;
   conflictingClassifications: Array<{ kind: 'COLOR_MULTI_CODE' | 'CODE_MULTI_COLOR'; itemName: string; itemCode: string; subject: string; values: string[]; rolls: number }>;
   duplicateItems: Array<{ name: string; code: string; itemIds: string[]; rolls: number }>;
-  summary: Record<'totalRows' | 'matched' | 'wrongItemName' | 'wrongItemCode' | 'wrongColorName' | 'wrongColorCode' | 'multiIssue' | 'undetermined' | 'lotMismatch' | 'qtyChangedSinceImport' | 'withLaterMovements' | 'uploadedFileMismatch' | 'auditedRolls' | 'affectedRolls' | 'duplicateRollLinks', number> & {
+  summary: Record<'totalRows' | 'matched' | 'wrongItemName' | 'wrongItemCode' | 'wrongColorName' | 'wrongColorCode' | 'multiIssue' | 'formatOnly' | 'undetermined' | 'lotMismatch' | 'qtyChangedSinceImport' | 'withLaterMovements' | 'uploadedFileMismatch' | 'auditedRolls' | 'affectedRolls' | 'duplicateRollLinks', number> & {
     exclusive: { itemNameOnly: number; itemCodeOnly: number; colorNameOnly: number; colorCodeOnly: number; multiIssue: number };
   };
   mergedItems: Array<{ itemId: string; itemName: string; itemCode: string; correctRolls: number; foreignRolls: number;

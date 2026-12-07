@@ -18,7 +18,7 @@ test('taxonomy relink: preserves identity/qty, idempotent, company-scoped, safe 
     await db.query(`SET LOCAL search_path TO ${schema},public`);
     const dir = new URL('../db/migrations/', import.meta.url);
     for (const f of (await readdir(dir)).filter((x) => x.endsWith('.sql')).sort()) await db.query(await readFile(new URL(f, dir), 'utf8'));
-    const { applyRelink, previewRelink, undoOperation } = await import('./fabricTaxonomyService.js');
+    const { applyRelink, previewRelink, undoOperation, editDefinition, mergeDefinitions } = await import('./fabricTaxonomyService.js');
     const q = async (s: string, p: unknown[] = []) => (await db.query(s, p)).rows;
     const co = randomUUID(), co2 = randomUUID(), wh = randomUUID();
     await q("INSERT INTO companies(id,code,name) VALUES ($1,'T1','a'),($2,'T2','b')", [co, co2]);
@@ -56,6 +56,23 @@ test('taxonomy relink: preserves identity/qty, idempotent, company-scoped, safe 
     const back = await q('SELECT item_id,color_id FROM fabric_rolls WHERE id=$1', [r1]);
     assert.equal(back[0].item_id, iA); assert.equal(back[0].color_id, cA);
     assert.deepEqual(await snap(), before);
+
+    // ── تعديل/دمج التعريفات + التراجع عنها
+    const ed = await editDefinition(db as never, { companyId: co, userId: null, entity: 'item', id: iA, patch: { name: 'A2' }, reason: 'r', requestKey: 'e1' });
+    assert.equal((await q('SELECT name FROM fabric_items WHERE id=$1', [iA]))[0].name, 'A2');
+    await assert.rejects(editDefinition(db as never, { companyId: co, userId: null, entity: 'item', id: iA, patch: { name: 'B', supplier_code: '261300' }, reason: 'r', requestKey: 'e2' }), /مطابق/);
+    await undoOperation(db as never, co, ed.operationId, null);
+    assert.equal((await q('SELECT name FROM fabric_items WHERE id=$1', [iA]))[0].name, 'A');
+
+    const mg = await mergeDefinitions(db as never, { companyId: co, userId: null, entity: 'item', sourceId: iA, targetId: iB, reason: 'دمج', requestKey: 'm1' });
+    assert.equal(mg.summary.movedRolls, 2); assert.equal(mg.summary.deactivatedSource, true);
+    assert.equal((await q('SELECT is_active FROM fabric_items WHERE id=$1', [iA]))[0].is_active, false);
+    assert.deepEqual(await snap(), before, 'merge keeps identity/qty');
+    assert.equal((await mergeDefinitions(db as never, { companyId: co, userId: null, entity: 'item', sourceId: iA, targetId: iB, reason: 'دمج', requestKey: 'm1' })).duplicate, true);
+    await undoOperation(db as never, co, mg.operationId, null);
+    assert.equal((await q('SELECT is_active FROM fabric_items WHERE id=$1', [iA]))[0].is_active, true);
+    assert.equal((await q('SELECT count(*)::int n FROM fabric_rolls WHERE item_id=$1', [iA]))[0].n, 2);
+    await assert.rejects(mergeDefinitions(db as never, { companyId: co2, userId: null, entity: 'item', sourceId: iA, targetId: iB, reason: 'x', requestKey: 'm2' }), /غير موجود/);
     await db.query('ROLLBACK');
   } finally { await db.end(); }
 });

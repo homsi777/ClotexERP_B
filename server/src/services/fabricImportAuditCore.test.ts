@@ -37,3 +37,10 @@ assert.equal(qtyChanged(50, 12.5), true);
 assert.equal(sameSourceRow(src(), src({ quantity: 50 })), true);
 assert.equal(sameSourceRow(src(), src({ quantity: 51 })), false);
 console.log('fabricImportAuditCore.test.ts: OK');
+
+// اختلاف تنسيق الكود فقط (CLO1 مقابل CLO-1) ← فئة مستقلة وليست مطابقة
+{
+  const fm = classifyAuditRow(src({ itemCode: 'CLO1' }), act({ supplierCode: 'CLO-1', internalCode: 'CLO-1' }));
+  assert.equal(fm.category, 'FORMAT_ONLY');
+  assert.deepEqual(fm.issues, ['ITEM_CODE']);
+}

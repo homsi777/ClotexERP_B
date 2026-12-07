@@ -13,7 +13,8 @@ export interface RelinkInput {
   userId: string | null;
   rollIds: string[];
   targetItemId: string;
-  targetColorId: string;
+  /** null/غائب = إبقاء لون كل توب كما هو (دمج خامات) */
+  targetColorId?: string | null;
   reason: string;
   requestKey: string;
   opType?: string;
@@ -31,7 +32,12 @@ export interface RelinkPreview {
 
 const err = (message: string, code = 'VALIDATION') => Object.assign(new Error(message), { code });
 
-async function loadTarget(db: Db, companyId: string, itemId: string, colorId: string) {
+async function loadTarget(db: Db, companyId: string, itemId: string, colorId: string | null | undefined) {
+  if (!colorId) {
+    const i = await db.query('SELECT 1 FROM fabric_items WHERE id=$1 AND company_id=$2', [itemId, companyId]);
+    if (!i.rows.length) throw err('الخامة الهدف غير موجودة ضمن هذه الشركة', 'NOT_FOUND');
+    return;
+  }
   const r = await db.query(
     `SELECT fi.id AS item_id, fc.id AS color_id
        FROM fabric_items fi, fabric_colors fc
@@ -42,7 +48,7 @@ async function loadTarget(db: Db, companyId: string, itemId: string, colorId: st
   if (!r.rows.length) throw err('الخامة أو اللون الهدف غير موجود ضمن هذه الشركة', 'NOT_FOUND');
 }
 
-export async function previewRelink(db: Db, input: Pick<RelinkInput, 'companyId' | 'rollIds' | 'targetItemId' | 'targetColorId'>): Promise<RelinkPreview> {
+export async function previewRelink(db: Db, input: Pick<RelinkInput, 'companyId' | 'rollIds' | 'targetItemId'> & { targetColorId?: string | null }): Promise<RelinkPreview> {
   await loadTarget(db, input.companyId, input.targetItemId, input.targetColorId);
   const ids = [...new Set(input.rollIds)];
   const r = await db.query(
@@ -56,7 +62,7 @@ export async function previewRelink(db: Db, input: Pick<RelinkInput, 'companyId'
   const wh = new Set<string>();
   const items = new Map<string, number>();
   for (const x of r.rows) {
-    if (x.item_id === input.targetItemId && x.color_id === input.targetColorId) { already += 1; continue; }
+    if (x.item_id === input.targetItemId && (!input.targetColorId || x.color_id === input.targetColorId)) { already += 1; continue; }
     meters += Number(x.length_m) || 0;
     kg += Number(x.actual_weight_kg) || 0;
     if (x.warehouse_id) wh.add(String(x.warehouse_id));
@@ -116,30 +122,34 @@ export async function applyRelink(client: Db, input: RelinkInput) {
     [input.companyId, ids],
   );
   if (rolls.rows.length !== ids.length) throw err('بعض الأتواب غير موجودة ضمن هذه الشركة', 'NOT_FOUND');
-  const todo = rolls.rows.filter((x) => !(x.item_id === input.targetItemId && x.color_id === input.targetColorId));
+  const todo = rolls.rows.filter((x) => !(x.item_id === input.targetItemId && (!input.targetColorId || x.color_id === input.targetColorId)));
 
   const op = await client.query(
     `INSERT INTO taxonomy_operations(company_id,op_type,request_key,reason,user_id) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
     [input.companyId, input.opType || 'RELINK', input.requestKey, input.reason.trim(), input.userId],
   );
   const opId = op.rows[0].id as string;
-  const variantId = todo.length ? await ensureVariant(client, input.companyId, input.targetItemId, input.targetColorId) : null;
+  const variantCache = new Map<string, string | null>();
   let meters = 0, kg = 0;
   for (const x of todo) {
+    const colorId: string | null = input.targetColorId || x.color_id;
+    const vk = String(colorId);
+    if (!variantCache.has(vk)) variantCache.set(vk, colorId ? await ensureVariant(client, input.companyId, input.targetItemId, colorId) : null);
+    const variantId = variantCache.get(vk) ?? null;
     await client.query(
       `INSERT INTO taxonomy_operation_rolls(operation_id,roll_id,barcode,before_item_id,before_color_id,before_variant_id,after_item_id,after_color_id,after_variant_id)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-      [opId, x.id, x.barcode, x.item_id, x.color_id, x.variant_id, input.targetItemId, input.targetColorId, variantId],
+      [opId, x.id, x.barcode, x.item_id, x.color_id, x.variant_id, input.targetItemId, colorId, variantId],
     );
     await client.query(
       `UPDATE fabric_rolls SET item_id=$1, color_id=$2, variant_id=$3 WHERE id=$4 AND company_id=$5`,
-      [input.targetItemId, input.targetColorId, variantId, x.id, input.companyId],
+      [input.targetItemId, colorId, variantId, x.id, input.companyId],
     );
     meters += Number(x.length_m) || 0;
     kg += Number(x.actual_weight_kg) || 0;
   }
   const summary = { rolls: todo.length, alreadyCorrect: rolls.rows.length - todo.length, meters, kg,
-    targetItemId: input.targetItemId, targetColorId: input.targetColorId };
+    targetItemId: input.targetItemId, targetColorId: input.targetColorId ?? null };
   await client.query(`UPDATE taxonomy_operations SET summary=$2::jsonb WHERE id=$1`, [opId, JSON.stringify(summary)]);
   return { operationId: opId, duplicate: false, summary };
 }
@@ -160,6 +170,15 @@ export async function undoOperation(client: Db, companyId: string, operationId: 
   if (conflicts.length) {
     throw Object.assign(err(`لا يمكن التراجع: ${conflicts.length} توب تغيّر تصنيفه بعد العملية`, 'CONFLICT'), { conflicts: conflicts.map((c) => c.roll_id) });
   }
+  const changes = await client.query(
+    `SELECT entity_type, entity_id, before_data, after_data FROM taxonomy_operation_changes WHERE operation_id=$1 ORDER BY id DESC`, [operationId]);
+  for (const c of changes.rows) {
+    const cur = await readDefinition(client, companyId, c.entity_type, c.entity_id);
+    if (!cur || !sameFields(cur, c.after_data)) {
+      throw Object.assign(err('لا يمكن التراجع: تعريف تغيّر بعد العملية', 'CONFLICT'), { conflicts: [c.entity_id] });
+    }
+  }
+  for (const c of changes.rows) await writeDefinition(client, companyId, c.entity_type, c.entity_id, c.before_data);
   for (const x of rows.rows) {
     await client.query(
       `UPDATE fabric_rolls SET item_id=$1,color_id=$2,variant_id=$3 WHERE id=$4 AND company_id=$5`,
@@ -189,4 +208,151 @@ export async function withTx<T>(fn: (c: PoolClient) => Promise<T>): Promise<T> {
   } finally {
     c.release();
   }
+}
+
+// ───────── تعريفات الخامات/الألوان: تعديل، دمج، تعطيل (مع لقطة قبل/بعد) ─────────
+type Entity = 'item' | 'color';
+const FIELDS: Record<Entity, string[]> = {
+  item: ['name', 'supplier_code', 'is_active', 'category_id'],
+  color: ['name_ar', 'name_tr', 'color_code', 'supplier_color_code', 'is_active'],
+};
+const TABLE: Record<Entity, string> = { item: 'fabric_items', color: 'fabric_colors' };
+
+function sameFields(a: Record<string, unknown>, b: Record<string, unknown>) {
+  return Object.keys(b).every((k) => (a[k] ?? null) === (b[k] ?? null));
+}
+
+async function readDefinition(db: Db, companyId: string, e: Entity, id: string) {
+  const scope = e === 'item' ? 'company_id=$2' : '(company_id=$2 OR company_id IS NULL)';
+  const r = await db.query(`SELECT ${FIELDS[e].join(',')} FROM ${TABLE[e]} WHERE id=$1 AND ${scope}`, [id, companyId]);
+  return (r.rows[0] as Record<string, unknown> | undefined) ?? null;
+}
+
+async function writeDefinition(db: Db, companyId: string, e: Entity, id: string, data: Record<string, unknown>) {
+  const keys = FIELDS[e].filter((k) => k in data);
+  if (!keys.length) return;
+  const scope = e === 'item' ? 'company_id=$2' : '(company_id=$2 OR company_id IS NULL)';
+  await db.query(
+    `UPDATE ${TABLE[e]} SET ${keys.map((k, i) => `${k}=$${i + 3}`).join(',')} WHERE id=$1 AND ${scope}`,
+    [id, companyId, ...keys.map((k) => data[k] ?? null)]);
+}
+
+const norm = (v: unknown) => String(v ?? '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+
+export interface DefinitionEdit {
+  companyId: string; userId: string | null; entity: Entity; id: string;
+  patch: Record<string, unknown>; reason: string; requestKey: string;
+}
+
+/** اكتشاف تكرار بعد التعديل: خامة بنفس الاسم+الكود التجاري، أو لون بنفس الاسم+الكود داخل الشركة. */
+async function findDuplicate(db: Db, companyId: string, e: Entity, id: string, next: Record<string, unknown>) {
+  if (e === 'item') {
+    const r = await db.query(`SELECT id,name,supplier_code FROM fabric_items WHERE company_id=$1 AND id<>$2`, [companyId, id]);
+    return r.rows.find((x) => norm(x.name) === norm(next.name) && norm(x.supplier_code) === norm(next.supplier_code)) ?? null;
+  }
+  const r = await db.query(`SELECT id,name_ar,name_tr,color_code FROM fabric_colors WHERE (company_id=$1 OR company_id IS NULL) AND id<>$2`, [companyId, id]);
+  return r.rows.find((x) => norm(x.color_code) === norm(next.color_code)
+    && (norm(x.name_ar) === norm(next.name_ar) || (norm(next.name_tr) && norm(x.name_tr) === norm(next.name_tr)))) ?? null;
+}
+
+async function logOperation(client: Db, companyId: string, opType: string, requestKey: string, reason: string, userId: string | null) {
+  const op = await client.query(
+    `INSERT INTO taxonomy_operations(company_id,op_type,request_key,reason,user_id) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
+    [companyId, opType, requestKey, reason.trim(), userId]);
+  return op.rows[0].id as string;
+}
+
+async function logChange(client: Db, opId: string, e: Entity, id: string, before: unknown, after: unknown) {
+  await client.query(
+    `INSERT INTO taxonomy_operation_changes(operation_id,entity_type,entity_id,before_data,after_data) VALUES ($1,$2,$3,$4::jsonb,$5::jsonb)`,
+    [opId, e, id, JSON.stringify(before), JSON.stringify(after)]);
+}
+
+async function priorOperation(client: Db, companyId: string, requestKey: string) {
+  const d = await client.query(`SELECT id, summary FROM taxonomy_operations WHERE company_id=$1 AND request_key=$2`, [companyId, requestKey]);
+  return d.rows[0] ? { operationId: d.rows[0].id as string, duplicate: true, summary: d.rows[0].summary } : null;
+}
+
+export async function editDefinition(client: Db, input: DefinitionEdit) {
+  if (!input.reason?.trim()) throw err('سبب العملية مطلوب');
+  const dup0 = await priorOperation(client, input.companyId, input.requestKey);
+  if (dup0) return dup0;
+  const allowed = FIELDS[input.entity];
+  const patch = Object.fromEntries(Object.entries(input.patch).filter(([k]) => allowed.includes(k)));
+  if (!Object.keys(patch).length) throw err('لا توجد حقول صالحة للتعديل');
+  const before = await readDefinition(client, input.companyId, input.entity, input.id);
+  if (!before) throw err('التعريف غير موجود ضمن هذه الشركة', 'NOT_FOUND');
+  const after = { ...before, ...patch };
+  const dup = await findDuplicate(client, input.companyId, input.entity, input.id, after);
+  if (dup && !(patch.is_active === false && Object.keys(patch).length === 1)) {
+    throw Object.assign(err('يوجد تعريف مطابق بعد التعديل — استخدم الدمج بدل التعديل', 'DUPLICATE'), { duplicateId: dup.id });
+  }
+  const opId = await logOperation(client, input.companyId, 'EDIT_' + input.entity.toUpperCase(), input.requestKey, input.reason, input.userId);
+  const b: Record<string, unknown> = {}, a: Record<string, unknown> = {};
+  for (const k of Object.keys(patch)) { b[k] = before[k] ?? null; a[k] = patch[k] ?? null; }
+  await writeDefinition(client, input.companyId, input.entity, input.id, a);
+  await logChange(client, opId, input.entity, input.id, b, a);
+  return { operationId: opId, duplicate: false, summary: { changed: Object.keys(patch) } };
+}
+
+export interface MergeInput {
+  companyId: string; userId: string | null; entity: Entity;
+  sourceId: string; targetId: string;
+  /** للألوان: الخامة التي يتم الدمج داخلها (اللون عام للشركة) */
+  withinItemId?: string;
+  reason: string; requestKey: string;
+}
+
+/** دمج: يُعاد ربط أتواب المصدر بالهدف، ثم يُعطَّل المصدر إن لم يبقَ ما يستخدمه (لا حذف). */
+export async function mergeDefinitions(client: Db, input: MergeInput) {
+  if (!input.reason?.trim()) throw err('سبب العملية مطلوب');
+  const dup0 = await priorOperation(client, input.companyId, input.requestKey);
+  if (dup0) return dup0;
+  if (input.sourceId === input.targetId) throw err('المصدر والهدف متطابقان');
+  const src = await readDefinition(client, input.companyId, input.entity, input.sourceId);
+  const tgt = await readDefinition(client, input.companyId, input.entity, input.targetId);
+  if (!src || !tgt) throw err('المصدر أو الهدف غير موجود ضمن هذه الشركة', 'NOT_FOUND');
+  let rolls: any[];
+  if (input.entity === 'item') {
+    rolls = (await client.query(`SELECT id FROM fabric_rolls WHERE company_id=$1 AND item_id=$2`, [input.companyId, input.sourceId])).rows;
+  } else {
+    if (!input.withinItemId) throw err('دمج الألوان يتطلب تحديد الخامة');
+    rolls = (await client.query(`SELECT id FROM fabric_rolls WHERE company_id=$1 AND item_id=$2 AND color_id=$3`, [input.companyId, input.withinItemId, input.sourceId])).rows;
+  }
+  const opId = await logOperation(client, input.companyId, 'MERGE_' + input.entity.toUpperCase(), input.requestKey, input.reason, input.userId);
+  let movedRolls = 0;
+  if (rolls.length) {
+    const ids = rolls.map((r) => r.id);
+    const targetItemId = input.entity === 'item' ? input.targetId : input.withinItemId!;
+    const targetColorId = input.entity === 'item' ? null : input.targetId;
+    const locked = await client.query(
+      `SELECT id, barcode, item_id, color_id, variant_id FROM fabric_rolls WHERE company_id=$1 AND id = ANY($2::uuid[]) FOR UPDATE`,
+      [input.companyId, ids]);
+    const cache = new Map<string, string | null>();
+    for (const x of locked.rows) {
+      const colorId: string | null = targetColorId || x.color_id;
+      const k = String(colorId);
+      if (!cache.has(k)) cache.set(k, colorId ? await ensureVariant(client, input.companyId, targetItemId, colorId) : null);
+      const variantId = cache.get(k) ?? null;
+      await client.query(
+        `INSERT INTO taxonomy_operation_rolls(operation_id,roll_id,barcode,before_item_id,before_color_id,before_variant_id,after_item_id,after_color_id,after_variant_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [opId, x.id, x.barcode, x.item_id, x.color_id, x.variant_id, targetItemId, colorId, variantId]);
+      await client.query(`UPDATE fabric_rolls SET item_id=$1,color_id=$2,variant_id=$3 WHERE id=$4 AND company_id=$5`,
+        [targetItemId, colorId, variantId, x.id, input.companyId]);
+      movedRolls += 1;
+    }
+  }
+  const left = input.entity === 'item'
+    ? await client.query(`SELECT 1 FROM fabric_rolls WHERE company_id=$1 AND item_id=$2 LIMIT 1`, [input.companyId, input.sourceId])
+    : await client.query(`SELECT 1 FROM fabric_rolls WHERE company_id=$1 AND color_id=$2 LIMIT 1`, [input.companyId, input.sourceId]);
+  let deactivated = false;
+  if (!left.rows.length && src.is_active !== false) {
+    await writeDefinition(client, input.companyId, input.entity, input.sourceId, { is_active: false });
+    await logChange(client, opId, input.entity, input.sourceId, { is_active: src.is_active ?? true }, { is_active: false });
+    deactivated = true;
+  }
+  const summary = { movedRolls, deactivatedSource: deactivated, sourceId: input.sourceId, targetId: input.targetId };
+  await client.query(`UPDATE taxonomy_operations SET summary=$2::jsonb WHERE id=$1`, [opId, JSON.stringify(summary)]);
+  return { operationId: opId, duplicate: false, summary };
 }

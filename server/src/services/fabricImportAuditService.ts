@@ -442,6 +442,7 @@ export async function runImportAudit(
     wrongColorName: out.filter((r) => has(r, 'COLOR_NAME')).length,
     wrongColorCode: out.filter((r) => has(r, 'COLOR_CODE')).length,
     multiIssue: out.filter((r) => r.category === 'MULTI').length,
+    formatOnly: out.filter((r) => r.category === 'FORMAT_ONLY').length,
     undetermined: out.filter((r) => r.category === 'UNDETERMINED').length,
     lotMismatch: out.filter((r) => r.lotMismatch).length,
     qtyChangedSinceImport: out.filter((r) => r.qtyChanged).length,

@@ -37,3 +37,14 @@ INSERT INTO permissions(code, name, category) VALUES
  ('taxonomy.view_log','عرض سجل عمليات التصنيف','inventory'),
  ('taxonomy.undo','التراجع عن عمليات التصنيف','inventory')
 ON CONFLICT (code) DO NOTHING;
+
+-- تغييرات التعريفات نفسها (خامة/لون/تصنيف): لقطة قبل/بعد لاستعادتها عند التراجع.
+CREATE TABLE IF NOT EXISTS taxonomy_operation_changes (
+  id bigserial PRIMARY KEY,
+  operation_id uuid NOT NULL REFERENCES taxonomy_operations(id) ON DELETE CASCADE,
+  entity_type text NOT NULL CHECK (entity_type IN ('item','color','category')),
+  entity_id uuid NOT NULL,
+  before_data jsonb NOT NULL,
+  after_data jsonb NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_taxonomy_op_changes_op ON taxonomy_operation_changes(operation_id);

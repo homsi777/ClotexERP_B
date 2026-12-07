@@ -15,6 +15,7 @@ export type AuditCategory =
   | 'WRONG_COLOR_NAME'
   | 'WRONG_COLOR_CODE'
   | 'MULTI'
+  | 'FORMAT_ONLY'
   | 'UNDETERMINED';
 export type AuditConfidence = 'HIGH' | 'MEDIUM' | 'LOW';
 
@@ -99,8 +100,15 @@ export function classifyAuditRow(src: AuditSource, act: AuditActual): AuditVerdi
 
   const lotMismatch = normText(src.lotNo) !== normText(act.lotNo) && Boolean(normText(src.lotNo));
 
+  const fmt = (v: string) => normCode(v).replace(/[^a-z0-9؀-ۿ]/g, '');
+  const codeFormatOnly = issues.length > 0 && issues.every((i) => {
+    if (i === 'ITEM_CODE') return [act.supplierCode, act.internalCode].some((c) => fmt(c) && fmt(c) === fmt(src.itemCode));
+    if (i === 'COLOR_CODE') return [act.colorCode, act.supplierColorCode].some((c) => fmt(c) && fmt(c) === fmt(src.colorCode));
+    return false;
+  });
   let category: AuditCategory;
   if (issues.length === 0) category = 'MATCH';
+  else if (codeFormatOnly) category = 'FORMAT_ONLY';
   else if (issues.length > 1) category = 'MULTI';
   else if (issues[0] === 'ITEM_NAME') category = 'WRONG_ITEM_NAME';
   else if (issues[0] === 'ITEM_CODE') category = 'WRONG_ITEM_CODE';
@@ -108,7 +116,7 @@ export function classifyAuditRow(src: AuditSource, act: AuditActual): AuditVerdi
   else category = 'WRONG_COLOR_CODE';
 
   const reason = issues.length
-    ? `اختلاف في: ${issues.map((i) => ISSUE_LABEL[i]).join('، ')}`
+    ? `${codeFormatOnly ? 'اختلاف تنسيق فقط (ليس دليل تطابق) في: ' : 'اختلاف في: '}${issues.map((i) => ISSUE_LABEL[i]).join('، ')}`
     : lotMismatch ? 'التصنيف مطابق، واللوط يختلف عن الملف' : 'مطابق للمصدر';
   return { issues, category, lotMismatch, reason };
 }
