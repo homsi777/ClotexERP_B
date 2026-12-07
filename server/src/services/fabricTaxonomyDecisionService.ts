@@ -17,7 +17,7 @@ export interface ConflictGroup {
 
 export async function listConflictGroups(companyId: string, db: Db): Promise<ConflictGroup[]> {
   const r = await db.query(
-    `SELECT i.id AS item_id, i.name AS item_name, COALESCE(NULLIF(i.supplier_code,''), i.internal_code) AS item_code,
+    `SELECT i.id AS item_id, i.name AS item_name, COALESCE(NULLIF(i.supplier_code,''), CASE WHEN i.internal_code ~* '^(IMP|AUTO)-' THEN '' ELSE i.internal_code END) AS item_code,
             c.id AS color_id, COALESCE(NULLIF(c.name_ar,''), c.name_tr, '') AS cname, COALESCE(NULLIF(c.color_code,''), c.supplier_color_code, '') AS ccode,
             count(*)::int AS rolls, COALESCE(sum(CASE WHEN r.entry_basis='WEIGHT' THEN 0 ELSE r.length_m END),0)::float AS meters, COALESCE(sum(CASE WHEN r.entry_basis='WEIGHT' THEN r.length_m ELSE 0 END),0)::float AS kg
        FROM fabric_rolls r JOIN fabric_items i ON i.id=r.item_id JOIN fabric_colors c ON c.id=r.color_id

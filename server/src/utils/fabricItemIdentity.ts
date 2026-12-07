@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg';
 import { looksLikeUniqueDesignSku } from './importMaterialCodeResolver.js';
+import { buildAutoInternalCode } from './importItemCodes.js';
 
 function norm(value: string): string {
   return value.trim().toLowerCase();
@@ -60,7 +61,8 @@ export async function findFabricItemCodeCollision(
 export function buildFabricItemInternalCode(materialName: string, designCode: string): string {
   const name = materialName.trim() || 'ITEM';
   const code = designCode.trim();
-  if (!code) return name;
+  // بلا كود تجاري: معرّف تقني فقط (IMP-AUTO-…) لا يُعرض ككود خامة — لا نستعمل الاسم بديلاً عنه
+  if (!code) return buildAutoInternalCode(name);
   if (looksLikeUniqueDesignSku(code)) return code;
   return `${name}::${code}`;
 }

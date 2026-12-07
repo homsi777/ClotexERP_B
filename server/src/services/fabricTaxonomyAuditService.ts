@@ -52,7 +52,7 @@ export async function runTaxonomyAudit(companyId: string, db: Db = getPool() as 
       WHERE fc.company_id=$1 GROUP BY fc.id`, [companyId])).rows;
 
   const out: Finding[] = [];
-  const code = (i: any) => i.supplier_code || i.internal_code;
+  const code = (i: any) => i.supplier_code || (/^(IMP|AUTO)-/i.test(String(i.internal_code)) ? '' : i.internal_code);
   const active = items.filter((i) => i.is_active !== false);
 
   for (let a = 0; a < active.length; a++) for (let b = a + 1; b < active.length; b++) {

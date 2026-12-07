@@ -161,7 +161,7 @@ function sourceFromRaw(raw: Record<string, unknown> | null, normalized?: Record<
   if (!('itemName' in r) && normalized && 'materialName' in normalized) {
     // استيراد فاتورة مشتريات Excel: المصدر هو الصف المطبَّع (قد يكون كود الخامة أُعيد تفسيره عند الاستيراد)
     return {
-      itemName: s(normalized.materialName), itemCode: s(normalized.supplierMaterialCode) || s(normalized.internalMaterialCode),
+      itemName: s(normalized.materialName), itemCode: s(normalized.supplierMaterialCode) || s(normalized.internalMaterialCode) || s(normalized.materialCode) || s((raw as Record<string, unknown> | null)?.code),
       colorName: s(normalized.colorName), colorNameTr: s(normalized.colorNameTr), colorCode: s(normalized.colorCode) || s(normalized.supplierColorCode),
       lotNo: '', quantity: n(normalized.lengthM ?? normalized.quantity), unit: 'متر', barcode: s(normalized.barcode),
     };
