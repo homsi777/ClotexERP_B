@@ -142,6 +142,18 @@ export default function TaxonomyManager() {
     await loadTree();
   });
 
+  const doMergePreview = () => guard(async () => {
+    if (action?.kind === 'merge-item') {
+      if (!targetItem) throw new Error('اختر الخامة الهدف أولاً');
+      const p = await taxonomyApi.previewMerge('item', action.itemId, targetItem);
+      setPreview(`سيُنقل ${p.rolls} توب — ${fmt(p.meters)} م — ${fmt(p.kg)} كغ.${p.unifiedColors.length ? ` ألوان تُوحَّد (موجودة بالهدف): ${p.unifiedColors.join('، ')}.` : ''}${p.addedColors.length ? ` ألوان تُضاف للهدف: ${p.addedColors.join('، ')}.` : ''}${p.conflict ? ` ⚠ ${p.conflict}` : ''} الباركودات والكميات والتكاليف والمستودعات والحجوزات تبقى كما هي.`);
+    } else if (action?.kind === 'merge-color') {
+      if (!targetColor) throw new Error('اختر الكود البديل أولاً');
+      const p = await taxonomyApi.previewMerge('color', action.colorId, targetColor, action.itemId);
+      setPreview(`سيُنقل ${p.rolls} توب — ${fmt(p.meters)} م — ${fmt(p.kg)} كغ إلى الكود البديل.${p.conflict ? ` ⚠ ${p.conflict}` : ''}`);
+    }
+  });
+
   const doPreview = () => guard(async () => {
     if (action?.kind !== 'move-rolls' || !targetItem || rollSel.size === 0) return;
     const p = await taxonomyApi.previewRelink([...rollSel], targetItem, targetColor || null);
@@ -221,6 +233,7 @@ export default function TaxonomyManager() {
           <input className="w-full rounded border px-2 py-1" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="سبب العملية (إلزامي)" />
           <div className="flex gap-2">
             {action.kind === 'move-rolls' && <Btn onClick={() => void doPreview()}>معاينة</Btn>}
+            {(action.kind === 'merge-item' || action.kind === 'merge-color') && <Btn onClick={() => void doMergePreview()}>معاينة</Btn>}
             <Btn onClick={() => void run()}>تنفيذ</Btn><Btn onClick={() => setAction(null)}>إلغاء</Btn>
           </div>
         </div>

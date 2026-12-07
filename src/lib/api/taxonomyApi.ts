@@ -35,6 +35,8 @@ export const taxonomyApi = {
   undo: (id: string) => post<{ rolls: number }>(`/operations/${id}/undo`, {}),
   edit: (entity: 'item' | 'color', id: string, patch: Record<string, unknown>, reason: string) =>
     post('/edit', { entity, id, patch, reason, requestKey: reqKey() }),
+  previewMerge: (entity: 'item' | 'color', sourceId: string, targetId: string, withinItemId?: string) =>
+    post<{ rolls: number; meters: number; kg: number; unifiedColors: string[]; addedColors: string[]; conflict: string | null }>('/preview-merge', { entity, sourceId, targetId, withinItemId }),
   merge: (entity: 'item' | 'color', sourceId: string, targetId: string, reason: string, withinItemId?: string) =>
     post<{ summary: { movedRolls: number; deactivatedSource: boolean } }>('/merge', { entity, sourceId, targetId, withinItemId, reason, requestKey: reqKey() }),
   previewRelink: (rollIds: string[], targetItemId: string, targetColorId?: string | null) =>

@@ -329,6 +329,37 @@ export interface MergeInput {
   reason: string; requestKey: string;
 }
 
+/** معاينة الدمج (قراءة فقط): الأتواب والكميات المتأثرة (المتر والكيلو منفصلان)، الألوان الموحَّدة والمضافة، والتعارض إن وجد. */
+export async function previewMerge(db: Db, input: Pick<MergeInput, 'companyId' | 'entity' | 'sourceId' | 'targetId' | 'withinItemId'>) {
+  if (input.sourceId === input.targetId) throw err('المصدر والهدف متطابقان');
+  const src = await readDefinition(db, input.companyId, input.entity, input.sourceId);
+  const tgt = await readDefinition(db, input.companyId, input.entity, input.targetId);
+  if (!src || !tgt) throw err('المصدر أو الهدف غير موجود ضمن هذه الشركة', 'NOT_FOUND');
+  if (input.entity === 'color' && !input.withinItemId) throw err('دمج الألوان يتطلب تحديد الخامة');
+  const where = input.entity === 'item' ? 'r.item_id=$2' : 'r.item_id=$2 AND r.color_id=$3';
+  const params = input.entity === 'item' ? [input.companyId, input.sourceId] : [input.companyId, input.withinItemId, input.sourceId];
+  const agg = (await db.query(
+    `SELECT count(*)::int AS rolls, COALESCE(sum(CASE WHEN r.entry_basis='WEIGHT' THEN 0 ELSE r.length_m END),0)::float AS meters,
+            COALESCE(sum(CASE WHEN r.entry_basis='WEIGHT' THEN r.length_m ELSE 0 END),0)::float AS kg
+       FROM fabric_rolls r WHERE r.company_id=$1 AND ${where}`, params)).rows[0];
+  let unified: string[] = [], added: string[] = [];
+  if (input.entity === 'item') {
+    const colors = async (itemId: string) => (await db.query(
+      `SELECT DISTINCT c.id, COALESCE(NULLIF(c.name_ar,''), c.name_tr, '') AS n, COALESCE(NULLIF(c.color_code,''), c.supplier_color_code, '') AS code
+         FROM fabric_rolls r JOIN fabric_colors c ON c.id=r.color_id WHERE r.company_id=$1 AND r.item_id=$2`, [input.companyId, itemId])).rows;
+    const mine = await colors(input.sourceId), there = await colors(input.targetId);
+    const key = (c: { n: string; code: string }) => `${norm(c.n)}|${norm(c.code)}`;
+    const thereKeys = new Set(there.map(key));
+    for (const c of mine) (thereKeys.has(key(c)) ? unified : added).push(`${c.n} / ${c.code}`);
+  }
+  let conflict: string | null = null;
+  try {
+    const ids = (await db.query(`SELECT r.id FROM fabric_rolls r WHERE r.company_id=$1 AND ${where}`, params)).rows.map((r) => r.id as string);
+    await assertNoMergeConflict(db, { ...input, userId: null, reason: 'preview', requestKey: 'preview' } as MergeInput, ids);
+  } catch (e) { conflict = (e as Error).message; }
+  return { rolls: agg.rolls, meters: agg.meters, kg: agg.kg, unifiedColors: unified, addedColors: added, conflict, willDeactivateSource: true };
+}
+
 /** دمج: يُعاد ربط أتواب المصدر بالهدف، ثم يُعطَّل المصدر إن لم يبقَ ما يستخدمه (لا حذف). */
 export async function mergeDefinitions(client: Db, input: MergeInput) {
   if (!input.reason?.trim()) throw err('سبب العملية مطلوب');

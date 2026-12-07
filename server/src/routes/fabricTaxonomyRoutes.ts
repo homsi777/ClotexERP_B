@@ -4,7 +4,7 @@ import { authenticateRequest, type JwtPayload } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { getPool } from '../db/pool.js';
-import { applyRelink, editDefinition, listOperations, mergeDefinitions, previewRelink, undoOperation, withTx } from '../services/fabricTaxonomyService.js';
+import { applyRelink, editDefinition, listOperations, mergeDefinitions, previewMerge, previewRelink, undoOperation, withTx } from '../services/fabricTaxonomyService.js';
 import { loadTaxonomyTree, runTaxonomyAudit } from '../services/fabricTaxonomyAuditService.js';
 import { applyDecision, listConflictGroups, previewDecision } from '../services/fabricTaxonomyDecisionService.js';
 import { applyCorrection, planCorrection } from '../services/fabricTaxonomyCorrectionService.js';
@@ -78,6 +78,13 @@ export const fabricTaxonomyRoutes: FastifyPluginAsync = async (app) => {
       const data = await withTx((c) => editDefinition(c as never, { companyId: req.user!.companyId, userId: req.user!.sub, ...b.data }));
       return reply.send({ ok: true, data });
     } catch (e) { return fail(reply, e); }
+  });
+
+  app.post('/preview-merge', { preHandler: guard('merge') }, async (req, reply) => {
+    const b = z.object({ entity: z.enum(['item', 'color']), sourceId: uuid, targetId: uuid, withinItemId: uuid.optional() }).safeParse(req.body);
+    if (!b.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    try { return reply.send({ ok: true, data: await previewMerge(getPool() as never, { companyId: req.user!.companyId, ...b.data }) }); }
+    catch (e) { return fail(reply, e); }
   });
 
   app.post('/merge', { preHandler: guard('merge') }, async (req, reply) => {
