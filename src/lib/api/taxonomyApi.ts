@@ -18,7 +18,16 @@ export interface ExcludedRow { rollId: string | null; barcode: string; batchId: 
 export interface CorrectionPlan { groups: PlanGroup[]; excluded: ExcludedRow[]; eligibleRolls: number }
 export interface RollRow { id: string; barcode: string; roll_no: string | null; length_m: number; actual_weight_kg: number | null; status: string; lot_no: string | null; color_id: string | null }
 
+export interface ConflictOption { colorId: string; name: string; code: string; rolls: number; meters: number; kg: number; sourceRolls: number }
+export interface ConflictGroup { id: string; kind: 'COLOR_MULTI_CODES' | 'CODE_MULTI_COLORS'; itemId: string; itemName: string; itemCode: string; label: string; options: ConflictOption[]; totalRolls: number; totalMeters: number }
+export type DecisionTarget = { colorId: string } | { name: string; code: string };
+export interface DecisionPreview { target: { name: string; code: string; willCreate: boolean }; rolls: number; alreadyOnTarget: number; meters: number; kg: number; conflict: string | null }
+
 export const taxonomyApi = {
+  conflicts: () => get<ConflictGroup[]>('/conflicts'),
+  previewDecision: (itemId: string, colorIds: string[], target: DecisionTarget) => post<DecisionPreview>('/conflicts/preview', { itemId, colorIds, target }),
+  applyDecision: (itemId: string, colorIds: string[], target: DecisionTarget, reason: string) =>
+    post<{ summary: { rolls: number } }>('/conflicts/apply', { itemId, colorIds, target, reason, requestKey: reqKey() }),
   tree: () => get<TreeRow[]>('/tree'),
   audit: () => get<{ findings: Finding[]; counts: Record<string, number>; items: number; colors: number }>('/audit'),
   rolls: (itemId: string, colorId?: string | null) => get<RollRow[]>(`/rolls?itemId=${itemId}${colorId ? `&colorId=${colorId}` : ''}`),

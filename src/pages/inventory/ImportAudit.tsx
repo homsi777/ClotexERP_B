@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, Download, FileSearch, Loader2, Upload } from 'lucide-react';
 import {
   listAuditBatches, runImportAudit,
@@ -66,6 +67,7 @@ export default function ImportAudit() {
       <div className="flex items-center gap-2">
         <FileSearch className="w-6 h-6 text-indigo-600" />
         <h1 className="text-xl font-bold">تدقيق الاستيرادات السابقة</h1>
+        <Link to="/inventory/taxonomy" className="text-sm text-blue-700 underline">معالجة التعارضات والتصحيح من «إدارة التصنيفات»</Link>
         <span className="text-xs bg-emerald-100 text-emerald-800 rounded px-2 py-0.5">قراءة فقط — لا يعدّل أي بيانات</span>
       </div>
 
