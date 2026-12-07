@@ -538,7 +538,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
       if (row.fabric_item_id) {
         try {
           const item = await getFabricItem(row.fabric_item_id);
-          setLinkedItemLabel(`${item.name} (${item.internal_code})`);
+          setLinkedItemLabel(`${item.name} (${displayItemCode(item.internal_code, item.supplier_code)})`);
         } catch {
           setLinkedItemLabel(null);
         }
@@ -580,7 +580,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
       });
       setSelectedId(row.id);
       setForm(cartelaDtoToPayload(row));
-      setLinkedItemLabel(selectedFabricItem ? `${selectedFabricItem.name} (${selectedFabricItem.internal_code})` : null);
+      setLinkedItemLabel(selectedFabricItem ? `${selectedFabricItem.name} (${displayItemCode(selectedFabricItem.internal_code, selectedFabricItem.supplier_code)})` : null);
       await loadList();
       showToast({
         type: 'success',
@@ -653,7 +653,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
       });
       setForm(cartelaDtoToPayload(row));
       if (row.fabric_item_id && !linkedItemLabel) {
-        setLinkedItemLabel(selectedFabricItem ? `${selectedFabricItem.name} (${selectedFabricItem.internal_code})` : null);
+        setLinkedItemLabel(selectedFabricItem ? `${selectedFabricItem.name} (${displayItemCode(selectedFabricItem.internal_code, selectedFabricItem.supplier_code)})` : null);
         clearFabricItemSelection();
       }
       await loadList();

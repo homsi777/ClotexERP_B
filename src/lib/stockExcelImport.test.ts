@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import {
+  applyConflictDecisions,
+  conflictKey,
+  detectClassificationConflicts,
   detectImportLayout,
   parseStockWorkbook,
   pickDefaultSheet,
@@ -60,6 +63,44 @@ if (fs.existsSync(halab15)) {
 
   const itemNames = new Set(incoming.rows.map((r) => r.itemName).filter(Boolean));
   assert.equal(itemNames.size, 13);
+}
+
+// تعارضات شجرة التصنيف: الهوية = اسم خامة + كود خامة؛ نفس كود الخامة لخامتين مختلفتين ليس تعارضاً
+{
+  const r = (itemName: string, itemCode: string, colorName: string, colorCode: string) => ({ itemName, itemCode, colorName, colorNameTr: '', colorCode });
+  const ok = detectClassificationConflicts([
+    r('COMO', '1001', 'بيج', 'V2'), r('COMO', '1001', 'بيج', 'V2'),
+    r('POPLIN 50*50', '1001', 'بيج', 'V3'), // نفس اسم اللون بكود مختلف تحت خامة أخرى: مسموح
+  ]);
+  assert.equal(ok.length, 0);
+  const conflicts = detectClassificationConflicts([
+    r('MOSOLIN LINEN', '2601', 'بيج', 'V1'), r('MOSOLIN LINEN', '2601', 'بيج', 'V4'),
+    r('MOSOLIN LINEN', '2601', 'أصفر', 'V4'),
+  ]);
+  assert.deepEqual(conflicts.map((c) => c.kind).sort(), ['CODE_MULTI_COLOR', 'COLOR_MULTI_CODE']);
+}
+
+// قرارات التعارض الصريحة: لا حلّ تلقائي؛ والقرار يطال الصفوف المتعارضة فقط
+{
+  const r = (itemName: string, itemCode: string, colorName: string, colorCode: string) => ({ itemName, itemCode, colorName, colorNameTr: '', colorCode });
+  const rows = [
+    r('MOSOLIN LINEN', '2601', 'بيج', 'V1'), r('MOSOLIN LINEN', '2601', 'بيج', 'V4'), r('MOSOLIN LINEN', '2601', 'أصفر', 'V4'),
+    r('COMO', '1001', 'بيج', 'V2'),
+  ];
+  const conflicts = detectClassificationConflicts(rows);
+  const byName = conflicts.find((c) => c.kind === 'COLOR_MULTI_CODE')!;
+  const byCode = conflicts.find((c) => c.kind === 'CODE_MULTI_COLOR')!;
+  // بلا قرارات: لا تغيير
+  assert.equal(applyConflictDecisions(rows, conflicts, {}).rows.length, 4);
+  // توحيد «بيج» على V1: صفّا «بيج» فقط يتغيّران، والخامة الأخرى لا تُمسّ
+  const set = applyConflictDecisions(rows, conflicts, { [conflictKey(byName)]: { mode: 'set', value: 'V1' } });
+  assert.deepEqual(set.rows.map((x) => x.colorCode), ['V1', 'V1', 'V4', 'V2']);
+  assert.equal(set.modified, 2);
+  // استبعاد صفوف الكود V4 المشترك بين لونين
+  const ex = applyConflictDecisions(rows, conflicts, { [conflictKey(byCode)]: { mode: 'exclude' } });
+  assert.equal(ex.excluded, 2);
+  assert.equal(ex.rows.length, 2);
+  assert.equal(ex.excludedRows.length, 2, 'الصفوف المستبعدة تُعاد للمراجعة');
 }
 
 console.log('stockExcelImport.test.ts: OK');

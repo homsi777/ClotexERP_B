@@ -1,0 +1,116 @@
+import type { FastifyPluginAsync, FastifyReply } from 'fastify';
+import { z } from 'zod';
+import { authenticateRequest, type JwtPayload } from '../middleware/auth.js';
+import { sendError } from '../middleware/errorHandler.js';
+import { ArabicErrors } from '../utils/arabicErrors.js';
+import { getPool } from '../db/pool.js';
+import { applyRelink, editDefinition, listOperations, mergeDefinitions, previewRelink, undoOperation, withTx } from '../services/fabricTaxonomyService.js';
+import { loadTaxonomyTree, runTaxonomyAudit } from '../services/fabricTaxonomyAuditService.js';
+import { applyCorrection, planCorrection } from '../services/fabricTaxonomyCorrectionService.js';
+
+export type TaxonomyAction = 'edit' | 'merge' | 'move' | 'delete' | 'audit' | 'audit_imports' | 'approve_bulk' | 'view_log' | 'undo';
+
+/** المدير دائماً، وغيره بصلاحية taxonomy.<action> صريحة فقط (لا تُمنح تلقائياً بالدور). */
+export function canTaxonomy(user: JwtPayload | undefined, action: TaxonomyAction): boolean {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  const code = `taxonomy.${action}`;
+  return (user.permissions ?? []).includes(code) || (user.matrix ?? []).includes(`p:${code}`);
+}
+
+const uuid = z.string().uuid();
+const reason = z.string().trim().min(3).max(500);
+const key = z.string().trim().min(8).max(100);
+
+function fail(reply: FastifyReply, e: unknown) {
+  const x = e as { code?: string; message?: string; conflicts?: string[]; duplicateId?: string };
+  const status = x.code === 'NOT_FOUND' ? 404 : x.code === 'CONFLICT' || x.code === 'DUPLICATE' ? 409 : x.code === 'VALIDATION' ? 400 : 500;
+  if (status === 500) return sendError(reply, 500, ArabicErrors.server ?? 'خطأ داخلي', 'SERVER_ERROR');
+  return reply.status(status).send({ ok: false, message: x.message, code: x.code, conflicts: x.conflicts, duplicateId: x.duplicateId });
+}
+
+export const fabricTaxonomyRoutes: FastifyPluginAsync = async (app) => {
+  const guard = (action: TaxonomyAction) => async (req: any, reply: FastifyReply) => {
+    await authenticateRequest(req, reply);
+    if (reply.sent) return;
+    if (!canTaxonomy(req.user, action)) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
+  };
+
+  app.get('/tree', { preHandler: guard('audit') }, async (req, reply) =>
+    reply.send({ ok: true, data: await loadTaxonomyTree(req.user!.companyId) }));
+
+  app.get('/audit', { preHandler: guard('audit') }, async (req, reply) =>
+    reply.send({ ok: true, data: await runTaxonomyAudit(req.user!.companyId) }));
+
+  app.get('/rolls', { preHandler: guard('audit') }, async (req, reply) => {
+    const q = z.object({ itemId: uuid, colorId: uuid.optional() }).safeParse(req.query);
+    if (!q.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    const r = await getPool().query(
+      `SELECT id, barcode, roll_no, length_m, actual_weight_kg, status, warehouse_id, lot_no, color_id
+         FROM fabric_rolls WHERE company_id=$1 AND item_id=$2 AND ($3::uuid IS NULL OR color_id=$3)
+        ORDER BY barcode LIMIT 5000`, [req.user!.companyId, q.data.itemId, q.data.colorId ?? null]);
+    return reply.send({ ok: true, data: r.rows });
+  });
+
+  app.post('/preview-relink', { preHandler: guard('move') }, async (req, reply) => {
+    const b = z.object({ rollIds: z.array(uuid).min(1).max(5000), targetItemId: uuid, targetColorId: uuid.nullable().optional() }).safeParse(req.body);
+    if (!b.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    try { return reply.send({ ok: true, data: await previewRelink(getPool() as never, { companyId: req.user!.companyId, ...b.data }) }); }
+    catch (e) { return fail(reply, e); }
+  });
+
+  app.post('/relink', { preHandler: guard('move') }, async (req, reply) => {
+    const b = z.object({ rollIds: z.array(uuid).min(1).max(5000), targetItemId: uuid, targetColorId: uuid.nullable().optional(), reason, requestKey: key }).safeParse(req.body);
+    if (!b.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    try {
+      const data = await withTx((c) => applyRelink(c as never, { companyId: req.user!.companyId, userId: req.user!.sub, opType: 'MOVE_ROLLS', ...b.data }));
+      return reply.send({ ok: true, data });
+    } catch (e) { return fail(reply, e); }
+  });
+
+  app.post('/edit', { preHandler: guard('edit') }, async (req, reply) => {
+    const b = z.object({ entity: z.enum(['item', 'color']), id: uuid, patch: z.record(z.unknown()), reason, requestKey: key }).safeParse(req.body);
+    if (!b.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    // التعطيل يتطلب صلاحية الحذف
+    if ('is_active' in b.data.patch && !canTaxonomy(req.user, 'delete')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
+    try {
+      const data = await withTx((c) => editDefinition(c as never, { companyId: req.user!.companyId, userId: req.user!.sub, ...b.data }));
+      return reply.send({ ok: true, data });
+    } catch (e) { return fail(reply, e); }
+  });
+
+  app.post('/merge', { preHandler: guard('merge') }, async (req, reply) => {
+    const b = z.object({ entity: z.enum(['item', 'color']), sourceId: uuid, targetId: uuid, withinItemId: uuid.optional(), reason, requestKey: key }).safeParse(req.body);
+    if (!b.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    try {
+      const data = await withTx((c) => mergeDefinitions(c as never, { companyId: req.user!.companyId, userId: req.user!.sub, ...b.data }));
+      return reply.send({ ok: true, data });
+    } catch (e) { return fail(reply, e); }
+  });
+
+  app.get('/operations', { preHandler: guard('view_log') }, async (req, reply) =>
+    reply.send({ ok: true, data: await listOperations(getPool() as never, req.user!.companyId) }));
+
+  app.post('/operations/:id/undo', { preHandler: guard('undo') }, async (req, reply) => {
+    const p = z.object({ id: uuid }).safeParse(req.params);
+    if (!p.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    try { return reply.send({ ok: true, data: await withTx((c) => undoOperation(c as never, req.user!.companyId, p.data.id, req.user!.sub)) }); }
+    catch (e) { return fail(reply, e); }
+  });
+
+  // ── التصحيح الجماعي المبني على تدقيق الاستيراد
+  app.post('/correction/plan', { preHandler: guard('audit_imports') }, async (req, reply) => {
+    const b = z.object({ batchIds: z.array(uuid).max(200).optional() }).safeParse(req.body ?? {});
+    if (!b.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    return reply.send({ ok: true, data: await planCorrection(req.user!.companyId, { batchIds: b.data.batchIds }, getPool() as never) });
+  });
+
+  app.post('/correction/apply', { preHandler: guard('approve_bulk') }, async (req, reply) => {
+    const b = z.object({ batchIds: z.array(uuid).max(200).optional(), excludeRollIds: z.array(uuid).max(50000).optional(), reason, requestKey: key }).safeParse(req.body);
+    if (!b.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    try {
+      const data = await withTx((c) => applyCorrection(c, { companyId: req.user!.companyId, userId: req.user!.sub, ...b.data }));
+      return reply.send({ ok: true, data });
+    } catch (e) { return fail(reply, e); }
+  });
+};

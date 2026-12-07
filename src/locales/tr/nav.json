@@ -92,5 +92,7 @@
   "hub.settings.desc": "Kumaş kategorileri, stok ayarları ve toplu fiyatlandırma",
   "cartelaMenu.colors": "Kartela renkleri",
   "approvalsCenter": "Onay merkezi",
+  "importAudit": "İçe aktarma denetimi",
+  "taxonomy": "Sınıflandırma yönetimi",
   "invoices.dispatchSlips": "Stok ve satın alma sevkiyatları"
 }

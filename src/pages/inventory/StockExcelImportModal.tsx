@@ -7,10 +7,13 @@ import {
   Warehouse, CheckCircle2,
 } from 'lucide-react';
 import {
+  applyConflictDecisions,
+  conflictKey,
   isSupplierPurchaseInvoiceHeaders,
   parseStockWorkbook,
   pickDefaultSheet,
   stockRowColorLabel,
+  type ConflictDecision,
   type StockSheetKind,
   type StockSheetPreview,
   type StockWorkbookPreview,
@@ -164,6 +167,9 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
   const [error, setError] = useState('');
   const [preview, setPreview] = useState<StockWorkbookPreview | null>(null);
   const [activeSheet, setActiveSheet] = useState<StockSheetPreview | null>(null);
+  /** قرارات المستخدم الصريحة بشأن تعارضات الشجرة داخل الملف (لا حلّ تلقائي). */
+  const [conflictDecisions, setConflictDecisions] = useState<Record<string, ConflictDecision | undefined>>({});
+  useEffect(() => { setConflictDecisions({}); }, [activeSheet]);
   const [rowSearch, setRowSearch] = useState('');
   const [maxRows, setMaxRows] = useState(50);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -292,7 +298,8 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
    */
   const importableRows = useMemo<StockImportRow[]>(() => {
     if (!activeSheet) return [];
-    return activeSheet.rows
+    const decided = applyConflictDecisions(activeSheet.rows, activeSheet.classificationConflicts, conflictDecisions).rows;
+    return decided
       .filter((r) => Boolean(r.itemName) && Number(r.quantity) > 0)
       .map((r) => ({
         itemName:          r.itemName,
@@ -312,10 +319,28 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
         date:              r.date ?? '',
         purchaseInvoiceNo: '',
       }));
-  }, [activeSheet, ignorePrices]);
+  }, [activeSheet, ignorePrices, conflictDecisions]);
 
+  const unresolvedConflicts = activeSheet
+    ? activeSheet.classificationConflicts.filter((c) => !conflictDecisions[conflictKey(c)]).length
+    : 0;
+  const excludedForReview = useMemo(
+    () => (activeSheet ? applyConflictDecisions(activeSheet.rows, activeSheet.classificationConflicts, conflictDecisions).excludedRows : []),
+    [activeSheet, conflictDecisions],
+  );
+  const downloadExcludedRows = useCallback(async () => {
+    const XLSX = await import('xlsx');
+    const ws = XLSX.utils.json_to_sheet(excludedForReview.map((r) => ({
+      'الخامة': r.itemName, 'كود الخامة': r.itemCode, 'اللون': r.colorName || r.colorNameTr, 'كود اللون': r.colorCode,
+      'اللوط': r.lotNo, 'الكمية': r.quantity, 'الوحدة': r.unit, 'الباركود': r.barcode, 'رقم الصف بالملف': r.rowIndex,
+    })));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'للمراجعة');
+    XLSX.writeFile(wb, `excluded-rows-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  }, [excludedForReview]);
   const importAllowed = Boolean(
     activeSheet &&
+    unresolvedConflicts === 0 &&
     importableRows.length > 0 &&
     (
       activeSheet.kind === 'incoming' ||
@@ -789,6 +814,53 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
                   </div>
                   <ul className="list-disc pr-5 space-y-0.5">
                     {activeSheet.warnings.map((w, i) => <li key={i}>{w}</li>)}
+                  </ul>
+                </div>
+              )}
+
+              {activeSheet.classificationConflicts.length > 0 && (
+                <div className="bg-amber-50 border border-amber-300 text-amber-900 rounded-xl p-3 text-sm space-y-2">
+                  <div className="font-bold">
+                    تعارضات شجرة التصنيف ({activeSheet.classificationConflicts.length}) — يلزم قرارك لكل تعارض قبل الاعتماد
+                    {unresolvedConflicts > 0 ? ` (متبقٍ ${unresolvedConflicts})` : ' ✓'}
+                  </div>
+                  <div className="text-xs">ضمن الخامة والكود نفسيهما: لكل لون كود واحد، ولكل كود لون واحد. لا يُحلّ أي تعارض تلقائياً.</div>
+                  <ul className="space-y-1.5 max-h-60 overflow-auto">
+                    {activeSheet.classificationConflicts.map((c) => {
+                      const key = conflictKey(c);
+                      const d = conflictDecisions[key];
+                      const value = !d ? '' : d.mode === 'set' ? `set:${d.value}` : 'exclude';
+                      return (
+                        <li key={key} className="flex flex-wrap items-center gap-2 bg-white/70 rounded p-1.5">
+                          <span className="font-semibold">{c.itemName}{c.itemCode ? ` / ${c.itemCode}` : ''}</span>
+                          <span>
+                            {c.kind === 'COLOR_MULTI_CODE'
+                              ? `اللون «${c.subject}» بأكثر من كود: ${c.values.join('، ')}`
+                              : `كود اللون «${c.subject}» لأكثر من لون: ${c.values.join('، ')}`}
+                            {` (${c.rowCount} صف)`}
+                          </span>
+                          <select
+                            className={`border rounded px-1 py-0.5 text-xs ${d ? '' : 'border-rose-400'}`}
+                            value={value}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              setConflictDecisions((prev) => ({
+                                ...prev,
+                                [key]: !v ? undefined : v === 'exclude' ? { mode: 'exclude' } : { mode: 'set', value: v.slice(4) },
+                              }));
+                            }}
+                          >
+                            <option value="">— اختر القرار —</option>
+                            <option value="exclude">استبعاد الصفوف المتعارضة (تُحفظ للمراجعة)</option>
+                            {c.values.map((v) => (
+                              <option key={v} value={`set:${v}`}>
+                                {c.kind === 'COLOR_MULTI_CODE' ? `توحيد الكود على ${v}` : `توحيد اللون على «${v}»`}
+                              </option>
+                            ))}
+                          </select>
+                        </li>
+                      );
+                    })}
                   </ul>
                 </div>
               )}

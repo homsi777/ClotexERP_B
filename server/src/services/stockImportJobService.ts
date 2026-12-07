@@ -2,8 +2,10 @@ import type { FastifyBaseLogger } from 'fastify';
 import type { PoolClient } from 'pg';
 import { getPool } from '../db/pool.js';
 import { resolveFabricColorForImport } from '../utils/importColorResolver.js';
+import { findColorConflictForItem } from '../utils/classificationConflict.js';
+import { findFabricItemByNameAndCode, resolveFabricItemInternalCode } from '../utils/fabricItemIdentity.js';
 import { cleanString } from '../utils/importColumnDetector.js';
-import { looksLikeUniqueDesignSku, sanitizeStockImportRow } from '../utils/importMaterialCodeResolver.js';
+import { sanitizeStockImportRow } from '../utils/importMaterialCodeResolver.js';
 import {
   applyPurchaseImportMaterialCodes,
   ensureFabricCategoryChainFromImport,
@@ -475,27 +477,15 @@ export async function ensureItem(
   _rowNo: number,
 ): Promise<{ id: string; created: boolean }> {
   const matCode = prepared.matchByCode.trim();
+  const materialName = prepared.materialName.trim();
   let internalCode = prepared.resolvedInternalCode.trim() || buildAutoInternalCode(prepared.materialName);
 
   if (matCode) {
-    const byCode = await client.query<{ id: string; name: string }>(
-      `SELECT id, name FROM fabric_items
-       WHERE company_id = $1
-         AND (
-           lower(btrim(internal_code)) = lower(btrim($2))
-           OR lower(btrim(coalesce(supplier_code, ''))) = lower(btrim($2))
-         )
-       ORDER BY (lower(btrim(name)) = lower(btrim($3))) DESC, created_at`,
-      [companyId, matCode, prepared.materialName],
-    );
-    const sameName = byCode.rows.find((r) => r.name.trim().toLowerCase() === prepared.materialName.trim().toLowerCase());
-    if (sameName) return { id: sameName.id, created: false };
-    if (byCode.rows[0]) {
-      // كود تصميم فريد يعرّف الخامة بذاته (5114 ≠ 5111)؛ الكود العام لا يدمج خامات مختلفة الأسماء.
-      if (looksLikeUniqueDesignSku(matCode)) return { id: byCode.rows[0].id, created: false };
-      const safeName = prepared.materialName.replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 32);
-      internalCode = `IMP-${safeName}-${matCode}`.toUpperCase();
-    }
+    // الهوية = اسم الخامة + كود الخامة معاً. كود الخامة التجاري ليس معرّفاً فريداً على مستوى الشركة:
+    // COMO/1001 ≠ POPLIN 50*50/1001، ولا تُدمج خامتان باسمين مختلفين مهما تشابه الكود.
+    const found = await findFabricItemByNameAndCode(client, companyId, materialName, matCode);
+    if (found) return { id: found.id, created: false };
+    internalCode = await resolveFabricItemInternalCode(client, companyId, materialName, matCode);
   } else {
     const existingByName = await client.query<{ id: string }>(
       `SELECT id FROM fabric_items
@@ -505,6 +495,16 @@ export async function ensureItem(
       [companyId, prepared.materialName],
     );
     if (existingByName.rows[0]?.id) return { id: existingByName.rows[0].id, created: false };
+  }
+
+  // internal_code فريد بالشركة (حتى للمعطّلة): نضمن عدم الاصطدام دون المساس بكود المورّد التجاري.
+  for (let n = 0; ; n += 1) {
+    const candidate = n === 0 ? internalCode : `${internalCode}-${n + 1}`;
+    const taken = await client.query(
+      `SELECT 1 FROM fabric_items WHERE company_id = $1 AND lower(btrim(internal_code)) = lower(btrim($2)) LIMIT 1`,
+      [companyId, candidate],
+    );
+    if (!taken.rows.length) { internalCode = candidate; break; }
   }
 
   const supplierCode = prepared.materialCode.trim() || null;
@@ -657,6 +657,9 @@ export async function advanceStockImportBatch(
 
         const item = await ensureItem(client, companyId, batch.supplier_id ?? null, prepared, rowRec.row_no);
         if (item.created) createdItems += 1;
+        // لا نُنشئ تعارضاً جديداً بالتصنيفات المعتمدة حتى لو وافق المستخدم على ملف متعارض: الصف يبقى بحالة خطأ للمراجعة.
+        const conflict = await findColorConflictForItem(client, companyId, item.id, prepared.colorName || prepared.colorNameTr, prepared.colorCode);
+        if (conflict) throw new Error(`الصف ${rowRec.row_no}: تعارض تصنيف — ${conflict}`);
         await applyImportSeason(client, companyId, item.id, original);
 
         const importNd = {

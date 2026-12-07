@@ -51,8 +51,14 @@ assert.equal(swapped.swappedColorFromMaterial, true);
 const nd = { supplierMaterialCode: '8', materialName: 'ROYAL MAX JAKAR', colorCode: null };
 const { swappedColorFromMaterial } = sanitizeNormalizedImportRow(nd);
 assert.equal(swappedColorFromMaterial, true);
-assert.equal(nd.supplierMaterialCode, null);
+// فواتير المشتريات: الكود التجاري الوارد بعمود كود الخامة لا يُسقَط أبداً (601/8 كود حقيقي)
+assert.equal(nd.supplierMaterialCode, '8');
 assert.equal(nd.colorCode, '8');
+const nd601 = { supplierMaterialCode: '601', materialName: 'POL OXFORD', colorCode: 'V1' };
+sanitizeNormalizedImportRow(nd601);
+assert.equal(nd601.supplierMaterialCode, '601');
+assert.equal(nd601.colorCode, 'V1');
+assert.equal(reconcileImportMaterialAndColorCodes({ supplierMaterialCode: '601', colorCode: 'V1', keepMaterialCode: true }).materialCode, '601');
 
 const stockRow = { itemCode: '8', colorCode: '' };
 sanitizeStockImportRow(stockRow);

@@ -92,5 +92,7 @@
   "hub.settings.desc": "تصنيفات الأقمشة وإعدادات المخزون والتسعير الجماعي",
   "cartelaMenu.colors": "ألوان الكارتيلات",
   "approvalsCenter": "مركز الإعدادات (المسؤولون)",
+  "importAudit": "تدقيق الاستيرادات",
+  "taxonomy": "إدارة التصنيفات",
   "invoices.dispatchSlips": "إرساليات المخزون والشراء"
 }

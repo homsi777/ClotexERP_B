@@ -1,3 +1,4 @@
+import { findFabricItemByNameAndCode, resolveFabricItemInternalCode } from '../utils/fabricItemIdentity.js';
 import { PURCHASE_NEEDS_PRICING_SQL } from './pricingQueueService.js';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
@@ -75,46 +76,47 @@ async function findOrCreateFabricItem(
   materialName: string,
   designCode: string,
 ): Promise<string> {
-  const byCode = designCode
-    ? await client.query<{ id: string }>(
-        `SELECT id FROM fabric_items
-         WHERE company_id=$1 AND lower(trim(internal_code))=lower(trim($2))
-         LIMIT 1`,
-        [companyId, designCode],
-      )
-    : { rows: [] as { id: string }[] };
-  if (byCode.rows.length) return byCode.rows[0].id;
-
-  const byName = materialName
-    ? await client.query<{ id: string }>(
-        `SELECT id FROM fabric_items
-         WHERE company_id=$1 AND lower(trim(name))=lower(trim($2))
-         LIMIT 1`,
-        [companyId, materialName],
-      )
-    : { rows: [] as { id: string }[] };
-  if (byName.rows.length) return byName.rows[0].id;
-
-  const internalCode = designCode || `AUTO-${slugCode(materialName || 'ITEM')}`;
-  try {
-    const ins = await client.query<{ id: string }>(
-      `INSERT INTO fabric_items (company_id, name, internal_code, supplier_code, is_active)
-       VALUES ($1,$2,$3,$4,true)
-       RETURNING id`,
-      [companyId, materialName || internalCode, internalCode, null],
-    );
-    return ins.rows[0].id;
-  } catch (e: unknown) {
-    if ((e as { code?: string }).code !== '23505') throw e;
-    const again = await client.query<{ id: string }>(
+  // الهوية = اسم الخامة + كود الخامة (الكود التجاري ليس معرّفاً فريداً على مستوى الشركة).
+  if (materialName && designCode) {
+    const pair = await findFabricItemByNameAndCode(client, companyId, materialName, designCode);
+    if (pair) return pair.id;
+  } else if (designCode) {
+    const byCode = await client.query<{ id: string }>(
       `SELECT id FROM fabric_items
-       WHERE company_id=$1 AND lower(trim(internal_code))=lower(trim($2))
-       LIMIT 1`,
-      [companyId, internalCode],
+       WHERE company_id=$1 AND (lower(trim(internal_code))=lower(trim($2)) OR lower(trim(coalesce(supplier_code,'')))=lower(trim($2)))
+       ORDER BY created_at LIMIT 1`,
+      [companyId, designCode],
     );
-    if (!again.rows.length) throw e;
-    return again.rows[0].id;
+    if (byCode.rows.length) return byCode.rows[0].id;
+  } else if (materialName) {
+    const byName = await client.query<{ id: string }>(
+      `SELECT id FROM fabric_items
+       WHERE company_id=$1 AND lower(trim(name))=lower(trim($2))
+       ORDER BY created_at LIMIT 1`,
+      [companyId, materialName],
+    );
+    if (byName.rows.length) return byName.rows[0].id;
   }
+
+  let internalCode = materialName && designCode
+    ? await resolveFabricItemInternalCode(client, companyId, materialName, designCode)
+    : (designCode || `AUTO-${slugCode(materialName || 'ITEM')}`);
+  // internal_code فريد بالشركة: لا نصطدم بخامة أخرى (حتى المعطّلة) ولا نغيّر الكود التجاري المحفوظ بـ supplier_code
+  for (let n = 0; ; n += 1) {
+    const candidate = n === 0 ? internalCode : `${internalCode}-${n + 1}`;
+    const taken = await client.query(
+      `SELECT 1 FROM fabric_items WHERE company_id=$1 AND lower(trim(internal_code))=lower(trim($2)) LIMIT 1`,
+      [companyId, candidate],
+    );
+    if (!taken.rows.length) { internalCode = candidate; break; }
+  }
+  const ins = await client.query<{ id: string }>(
+    `INSERT INTO fabric_items (company_id, name, internal_code, supplier_code, is_active)
+     VALUES ($1,$2,$3,$4,true)
+     RETURNING id`,
+    [companyId, materialName || internalCode, internalCode, designCode || null],
+  );
+  return ins.rows[0].id;
 }
 
 async function findOrCreateYarnItem(
@@ -172,25 +174,26 @@ export async function findOrCreateColor(
   colorCode: string,
 ): Promise<string | null> {
   if (!colorName && !colorCode) return null;
-  const byColorCode = colorCode
-    ? await client.query<{ id: string }>(
-        `SELECT id FROM fabric_colors
-         WHERE (company_id=$1 OR company_id IS NULL) AND lower(trim(color_code))=lower(trim($2))
-         LIMIT 1`,
-        [companyId, colorCode],
-      )
-    : { rows: [] as { id: string }[] };
-  if (byColorCode.rows.length) return byColorCode.rows[0].id;
-
-  const byName = colorName
-    ? await client.query<{ id: string }>(
-        `SELECT id FROM fabric_colors
-         WHERE (company_id=$1 OR company_id IS NULL) AND lower(trim(name_ar))=lower(trim($2))
-         LIMIT 1`,
-        [companyId, colorName],
-      )
-    : { rows: [] as { id: string }[] };
-  if (byName.rows.length) return byName.rows[0].id;
+  // الهوية = اسم اللون + كود اللون: «بيج/V2» ≠ «بيج/V3»، وكود اللون وحده لا يدمج لونين باسمين مختلفين.
+  if (colorName) {
+    const byName = await client.query<{ id: string }>(
+      `SELECT id FROM fabric_colors
+       WHERE (company_id=$1 OR company_id IS NULL)
+         AND (lower(trim(coalesce(name_ar,'')))=lower(trim($2)) OR lower(trim(coalesce(name_tr,'')))=lower(trim($2)))
+         AND ($3::text = '' OR lower(trim(coalesce(color_code,'')))=lower(trim($3)))
+       ORDER BY created_at LIMIT 1`,
+      [companyId, colorName, colorCode],
+    );
+    if (byName.rows.length) return byName.rows[0].id;
+  } else if (colorCode) {
+    const byColorCode = await client.query<{ id: string }>(
+      `SELECT id FROM fabric_colors
+       WHERE (company_id=$1 OR company_id IS NULL) AND lower(trim(color_code))=lower(trim($2))
+       ORDER BY created_at LIMIT 1`,
+      [companyId, colorCode],
+    );
+    if (byColorCode.rows.length) return byColorCode.rows[0].id;
+  }
 
   const ins = await client.query<{ id: string }>(
     `INSERT INTO fabric_colors (company_id, name_ar, name_tr, color_code, supplier_color_code, is_active)
