@@ -426,6 +426,8 @@ export const SystemSettings = () => {
 
   const handleCreateUser = async () => {
     if (!userForm.username || !userForm.password) return;
+    if (userForm.username.trim().length < 2) { showToast({ message: 'اسم المستخدم يجب ألا يقل عن حرفين', type: 'error' }); return; }
+    if (userForm.password.length < 6) { showToast({ message: 'كلمة المرور يجب ألا تقل عن 6 أحرف', type: 'error' }); return; }
     try {
       const created = await createSystemUser({
         ...userForm,
@@ -918,7 +920,7 @@ export const SystemSettings = () => {
                   </div>
                   <div className="space-y-1">
                     <label className="text-xs font-bold text-[var(--text-muted)]">{t('users.passwordLabel')}</label>
-                    <input className={`w-full p-2.5 bg-[var(--surface-header)] border border-[var(--border-default)] rounded-lg ${ringCls}`} placeholder={t('users.passwordPlaceholder')} type="password" value={userForm.password} onChange={(e) => setUserForm({ ...userForm, password: e.target.value })} />
+                    <input className={`w-full p-2.5 bg-[var(--surface-header)] border border-[var(--border-default)] rounded-lg ${ringCls}`} placeholder={t('users.passwordPlaceholder')} minLength={6} type="password" value={userForm.password} onChange={(e) => setUserForm({ ...userForm, password: e.target.value })} />
                   </div>
                   <div className="space-y-1">
                     <label className="text-xs font-bold text-[var(--text-muted)]">{t('users.roleLabel')}</label>
