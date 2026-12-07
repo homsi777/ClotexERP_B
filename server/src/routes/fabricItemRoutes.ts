@@ -1,3 +1,4 @@
+import { DUPLICATE_HINT, findItemDuplicate } from '../utils/taxonomyDuplicateGuard.js';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
@@ -319,6 +320,8 @@ export const fabricItemRoutes: FastifyPluginAsync = async (app) => {
       if (compositionError) return sendError(reply, 400, compositionError, 'VALIDATION');
     }
     const pool = getPool();
+    const dupI = await findItemDuplicate(pool, companyId, null, d.name, d.supplier_code ?? '');
+    if (dupI) return reply.status(409).send({ ok: false, message: DUPLICATE_HINT, code: 'DUPLICATE_DEFINITION', duplicateId: dupI.id });
     try {
       const row = await pool.query(
         `INSERT INTO fabric_items(
@@ -351,6 +354,10 @@ export const fabricItemRoutes: FastifyPluginAsync = async (app) => {
       if (compositionError) return sendError(reply, 400, compositionError, 'VALIDATION');
     }
     const pool = getPool();
+    const cur = (await pool.query('SELECT name, supplier_code FROM fabric_items WHERE id=$1 AND company_id=$2', [id, companyId])).rows[0];
+    const changed = !cur || cur.name !== d.name || (cur.supplier_code ?? '') !== (d.supplier_code ?? '');
+    const dupI = changed ? await findItemDuplicate(pool, companyId, id, d.name, d.supplier_code ?? '') : null;
+    if (dupI) return reply.status(409).send({ ok: false, message: DUPLICATE_HINT, code: 'DUPLICATE_DEFINITION', duplicateId: dupI.id });
     try {
       const row = await pool.query(
         `UPDATE fabric_items

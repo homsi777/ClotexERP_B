@@ -22,6 +22,7 @@ test('import audit: finds POPLIN rolls merged under COMO/1001, read-only, file c
     for (const file of (await readdir(dir)).filter((f) => f.endsWith('.sql')).sort()) await db.query(await readFile(new URL(file, dir), 'utf8'));
     const { runImportAudit, listAuditableBatches } = await import('./fabricImportAuditService.js');
     const q = async (sql: string, p: unknown[] = []) => (await db.query(sql, p)).rows;
+    await db.query("SELECT set_config('app.taxonomy_bulk','on',true)"); // يحاكي بيانات قديمة متعارضة
     const company = randomUUID();
     await q("INSERT INTO companies(id,code,name) VALUES ($1,'AU','audit')", [company]);
     const wh = (await q("INSERT INTO warehouses(company_id,code,name) VALUES ($1,'W1','المستودع الرئيسي') RETURNING id", [company]))[0].id;
