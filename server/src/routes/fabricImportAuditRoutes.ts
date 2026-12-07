@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { authenticateRequest } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
+import { canTaxonomy } from './fabricTaxonomyRoutes.js';
 import { listAuditableBatches, runImportAudit } from '../services/fabricImportAuditService.js';
 
 const uploadedRow = z.object({
@@ -33,12 +34,12 @@ const runBody = z.object({
  */
 export const fabricImportAuditRoutes: FastifyPluginAsync = async (app) => {
   app.get('/batches', { preHandler: authenticateRequest }, async (req, reply) => {
-    if (req.user!.role !== 'admin') return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
+    if (!canTaxonomy(req.user, 'audit_imports')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     return reply.send({ ok: true, data: await listAuditableBatches(req.user!.companyId) });
   });
 
   app.post('/run', { preHandler: authenticateRequest }, async (req, reply) => {
-    if (req.user!.role !== 'admin') return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
+    if (!canTaxonomy(req.user, 'audit_imports')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     const parsed = runBody.safeParse(req.body);
     if (!parsed.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     const report = await runImportAudit(req.user!.companyId, parsed.data);
