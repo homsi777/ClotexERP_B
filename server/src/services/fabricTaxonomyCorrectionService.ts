@@ -108,23 +108,31 @@ export interface ApplyCorrectionInput {
 /** داخل معاملة يملكها المستدعي. كل مجموعة = عملية مسجّلة قابلة للتراجع. */
 export async function applyCorrection(c: PoolClient, input: ApplyCorrectionInput) {
   if (!input.reason?.trim()) throw Object.assign(new Error('سبب العملية مطلوب'), { code: 'VALIDATION' });
-  const plan = await planCorrection(input.companyId, { batchIds: input.batchIds, onlyRollIds: input.onlyRollIds }, c as never);
   const skip = new Set(input.excludeRollIds ?? []);
   const operations: Array<{ operationId: string; rolls: number; itemName: string; colorName: string; duplicate: boolean }> = [];
-  const skipped: Array<{ barcode: string; reason: string }> = [];
-  for (const g of plan.groups) {
-    const idx = g.rollIds.map((id, i) => ({ id, bc: g.barcodes[i] })).filter((x) => !skip.has(x.id));
-    if (!idx.length) continue;
-    const itemId = await resolveItem(c, input.companyId, g);
-    const conflict = await findColorConflictForItem(c as never, input.companyId, itemId, g.colorName, g.colorCode);
-    if (conflict) { idx.forEach((x) => skipped.push({ barcode: x.bc, reason: conflict })); continue; }
-    const colorId = await resolveColor(c, input.companyId, itemId, g);
-    const sig = createHash('sha1').update(g.key + idx.map((x) => x.id).sort().join(',')).digest('hex').slice(0, 20);
-    const res = await applyRelink(c as never, {
-      companyId: input.companyId, userId: input.userId, rollIds: idx.map((x) => x.id), targetItemId: itemId, targetColorId: colorId,
-      reason: input.reason, requestKey: `${input.requestKey}:${sig}`, opType: 'BULK_CORRECTION',
-    });
-    operations.push({ operationId: res.operationId, rolls: idx.length, itemName: g.itemName, colorName: g.colorName, duplicate: res.duplicate });
+  let skipped: Array<{ barcode: string; reason: string }> = [];
+  let plan: CorrectionPlan = { groups: [], excluded: [], eligibleRolls: 0 };
+  // تمريرات متتالية: تصحيح مجموعة قد يرفع تعارض لون كان يمنع مجموعة أخرى
+  for (let pass = 1; pass <= 5; pass += 1) {
+    plan = await planCorrection(input.companyId, { batchIds: input.batchIds, onlyRollIds: input.onlyRollIds }, c as never);
+    skipped = [];
+    let applied = 0;
+    for (const g of plan.groups) {
+      const idx = g.rollIds.map((id, i) => ({ id, bc: g.barcodes[i] })).filter((x) => !skip.has(x.id));
+      if (!idx.length) continue;
+      const itemId = await resolveItem(c, input.companyId, g);
+      const conflict = await findColorConflictForItem(c as never, input.companyId, itemId, g.colorName, g.colorCode, idx.map((x) => x.id));
+      if (conflict) { idx.forEach((x) => skipped.push({ barcode: x.bc, reason: conflict })); continue; }
+      const colorId = await resolveColor(c, input.companyId, itemId, g);
+      const sig = createHash('sha1').update(g.key + idx.map((x) => x.id).sort().join(',')).digest('hex').slice(0, 20);
+      const res = await applyRelink(c as never, {
+        companyId: input.companyId, userId: input.userId, rollIds: idx.map((x) => x.id), targetItemId: itemId, targetColorId: colorId,
+        reason: input.reason, requestKey: `${input.requestKey}:${sig}`, opType: 'BULK_CORRECTION',
+      });
+      operations.push({ operationId: res.operationId, rolls: idx.length, itemName: g.itemName, colorName: g.colorName, duplicate: res.duplicate });
+      if (!res.duplicate) applied += idx.length;
+    }
+    if (!applied) break;
   }
   return { operations, skipped, excluded: plan.excluded, eligibleRolls: plan.eligibleRolls };
 }

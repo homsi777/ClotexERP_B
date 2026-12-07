@@ -12,6 +12,8 @@ export async function findColorConflictForItem(
   itemId: string,
   colorName: string,
   colorCode: string,
+  /** أتواب ستُنقل إلى هذا التصنيف (تُستثنى من الفحص لأن لونها الحالي سيزول عنها) */
+  ignoreRollIds: string[] = [],
 ): Promise<string | null> {
   const name = normText(colorName);
   const code = normCode(colorCode);
@@ -19,8 +21,8 @@ export async function findColorConflictForItem(
   const r = await db.query<{ name_ar: string | null; name_tr: string | null; color_code: string | null }>(
     `SELECT DISTINCT c.name_ar, c.name_tr, c.color_code
      FROM fabric_rolls fr JOIN fabric_colors c ON c.id = fr.color_id
-     WHERE fr.company_id = $1 AND fr.item_id = $2`,
-    [companyId, itemId],
+     WHERE fr.company_id = $1 AND fr.item_id = $2 AND NOT (fr.id = ANY($3::uuid[]))`,
+    [companyId, itemId, ignoreRollIds],
   );
   for (const c of r.rows) {
     const names = [normText(c.name_ar), normText(c.name_tr)].filter(Boolean);
