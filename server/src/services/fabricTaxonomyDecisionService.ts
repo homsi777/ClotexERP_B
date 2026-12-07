@@ -17,9 +17,9 @@ export interface ConflictGroup {
 
 export async function listConflictGroups(companyId: string, db: Db): Promise<ConflictGroup[]> {
   const r = await db.query(
-    `SELECT i.id AS item_id, i.name AS item_name, COALESCE(NULLIF(i.supplier_code,''), i.internal_code) AS item_code,
+    `SELECT i.id AS item_id, i.name AS item_name, COALESCE(NULLIF(i.supplier_code,''), CASE WHEN i.internal_code ~* '^(IMP|AUTO)-' THEN '' ELSE i.internal_code END) AS item_code,
             c.id AS color_id, COALESCE(NULLIF(c.name_ar,''), c.name_tr, '') AS cname, COALESCE(NULLIF(c.color_code,''), c.supplier_color_code, '') AS ccode,
-            count(*)::int AS rolls, COALESCE(sum(r.length_m),0)::float AS meters, COALESCE(sum(r.actual_weight_kg),0)::float AS kg
+            count(*)::int AS rolls, COALESCE(sum(CASE WHEN r.entry_basis='WEIGHT' THEN 0 ELSE r.length_m END),0)::float AS meters, COALESCE(sum(CASE WHEN r.entry_basis='WEIGHT' THEN r.length_m ELSE 0 END),0)::float AS kg
        FROM fabric_rolls r JOIN fabric_items i ON i.id=r.item_id JOIN fabric_colors c ON c.id=r.color_id
       WHERE r.company_id=$1 AND r.status<>'INACTIVE'
       GROUP BY i.id, c.id`, [companyId]);
@@ -76,7 +76,7 @@ async function resolveTarget(c: Db, companyId: string, groupColorIds: string[], 
 }
 
 async function groupRolls(c: Db, companyId: string, itemId: string, colorIds: string[]) {
-  return (await c.query(`SELECT id, length_m, actual_weight_kg FROM fabric_rolls WHERE company_id=$1 AND item_id=$2 AND color_id = ANY($3::uuid[]) AND status<>'INACTIVE'`, [companyId, itemId, colorIds])).rows;
+  return (await c.query(`SELECT id, length_m, entry_basis FROM fabric_rolls WHERE company_id=$1 AND item_id=$2 AND color_id = ANY($3::uuid[]) AND status<>'INACTIVE'`, [companyId, itemId, colorIds])).rows;
 }
 
 export async function previewDecision(c: Db, input: { companyId: string; itemId: string; colorIds: string[]; target: DecisionTarget }) {
@@ -86,7 +86,7 @@ export async function previewDecision(c: Db, input: { companyId: string; itemId:
   const conflict = await findColorConflictForItem(c as never, input.companyId, input.itemId, t.name, t.code, rolls.map((r) => r.id));
   const already = t.id ? (await c.query(`SELECT count(*)::int n FROM fabric_rolls WHERE company_id=$1 AND item_id=$2 AND color_id=$3 AND id = ANY($4::uuid[])`, [input.companyId, input.itemId, t.id, rolls.map((r) => r.id)])).rows[0].n : 0;
   return { target: { name: t.name, code: t.code, willCreate: t.create }, rolls: rolls.length - already, alreadyOnTarget: already,
-    meters: rolls.reduce((s, r) => s + Number(r.length_m || 0), 0), kg: rolls.reduce((s, r) => s + Number(r.actual_weight_kg || 0), 0), conflict };
+    meters: rolls.reduce((s, r) => s + (r.entry_basis === 'WEIGHT' ? 0 : Number(r.length_m || 0)), 0), kg: rolls.reduce((s, r) => s + (r.entry_basis === 'WEIGHT' ? Number(r.length_m || 0) : 0), 0), conflict };
 }
 
 export async function applyDecision(c: Db, input: { companyId: string; userId: string | null; itemId: string; colorIds: string[]; target: DecisionTarget; reason: string; requestKey: string }) {

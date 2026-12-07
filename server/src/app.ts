@@ -21,6 +21,7 @@ import { inventoryWasteRoutes } from './routes/inventoryWasteRoutes.js';
 import { stockImportRoutes } from './routes/stockImportRoutes.js';
 import { fabricImportAuditRoutes } from './routes/fabricImportAuditRoutes.js';
 import { fabricTaxonomyRoutes } from './routes/fabricTaxonomyRoutes.js';
+import { rollUnitChangeRoutes } from './routes/rollUnitChangeRoutes.js';
 import { purchaseImportRoutes } from './routes/purchaseImportRoutes.js';
 import { labelPrintRoutes } from './routes/labelPrintRoutes.js';
 import { fabricVariantRoutes } from './routes/fabricVariantRoutes.js';
@@ -181,6 +182,7 @@ export async function buildApp() {
   await app.register(stockImportRoutes, { prefix: '/api/inventory/stock-import' });
   await app.register(fabricImportAuditRoutes, { prefix: '/api/inventory/import-audit' });
   await app.register(fabricTaxonomyRoutes, { prefix: '/api/inventory/taxonomy' });
+  await app.register(rollUnitChangeRoutes, { prefix: '/api/inventory/roll-unit' });
 
   // Purchase Excel import engine
   await app.register(purchaseImportRoutes, { prefix: '/api/purchases/import' });

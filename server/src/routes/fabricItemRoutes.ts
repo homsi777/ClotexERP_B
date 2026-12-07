@@ -112,8 +112,8 @@ export const fabricItemRoutes: FastifyPluginAsync = async (app) => {
     const r = await getPool().query(
       `SELECT fi.season, COUNT(DISTINCT fi.id)::int AS items,
               COUNT(fr.id)::int AS rolls,
-              COALESCE(SUM(fr.length_m),0)::numeric AS meters,
-              COALESCE(SUM(COALESCE(NULLIF(fr.actual_weight_kg,0), fr.calculated_weight_kg, 0)),0)::numeric AS kg
+              COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN 0 ELSE fr.length_m END),0)::numeric AS meters,
+              COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN fr.length_m ELSE 0 END),0)::numeric AS kg
          FROM fabric_items fi
          LEFT JOIN fabric_rolls fr ON fr.item_id = fi.id AND fr.company_id = fi.company_id AND fr.status IN ('AVAILABLE','RESERVED')
         WHERE fi.company_id = $1 GROUP BY fi.season`, [companyId]);
@@ -186,8 +186,8 @@ export const fabricItemRoutes: FastifyPluginAsync = async (app) => {
     const pool = getPool();
     const agg = async (key: 'fi.season' | 'fi.pattern_id') => (await pool.query(
       `SELECT ${key}::text AS k, COUNT(DISTINCT fi.id)::int AS items, COUNT(fr.id)::int AS rolls,
-              COALESCE(SUM(fr.length_m),0)::numeric AS meters,
-              COALESCE(SUM(COALESCE(NULLIF(fr.actual_weight_kg,0), fr.calculated_weight_kg, 0)),0)::numeric AS kg
+              COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN 0 ELSE fr.length_m END),0)::numeric AS meters,
+              COALESCE(SUM(CASE WHEN fr.entry_basis='WEIGHT' THEN fr.length_m ELSE 0 END),0)::numeric AS kg
          FROM fabric_items fi
          LEFT JOIN fabric_rolls fr ON fr.item_id = fi.id AND fr.company_id = fi.company_id AND fr.status IN ('AVAILABLE','RESERVED')
         WHERE ${where} GROUP BY 1`, params)).rows;

@@ -203,6 +203,7 @@ import { Categories } from './pages/inventory/Categories';
 import { FabricMasterData } from './pages/inventory/FabricMasterData';
 import { CreateRoll } from './pages/inventory/CreateRoll';
 import { RollDetails } from './pages/inventory/RollDetails';
+import { RollUnitChange } from './pages/inventory/RollUnitChange';
 import { ImportExcel } from './pages/purchases/ImportExcel';
 import { ImportBatches } from './pages/purchases/ImportBatches';
 import { ExternalJobs } from './pages/purchases/ExternalJobs';
@@ -290,6 +291,7 @@ export default function App() {
             <Route path="inventory/intake-dispatch-slips" element={<IntakeDispatchSlips />} />
             <Route path="inventory/import-audit" element={<ImportAudit />} />
             <Route path="inventory/taxonomy" element={<TaxonomyManager />} />
+            <Route path="inventory/roll-unit" element={<RollUnitChange />} />
             <Route path="inventory/movements-log" element={<InventoryMovementsLog />} />
             <Route path="inventory/yarn" element={<YarnManagement />} />
             <Route path="inventory/settings" element={<InventorySettings />} />

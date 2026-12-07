@@ -79,7 +79,7 @@ test('fabric season: set single/bulk, filters, summary (value gated), import rul
     // الإجماليات لكل موسم، والقيمة فقط لمن يملك عرض المالية
     const sum = (await call('GET', '/api/fabric/items/season-summary', tok)).json().data as Array<{ season: string; rolls: number; meters: number; kg: number; value?: Array<{ amount: number }> }>;
     const by = (s: string) => sum.find((x) => x.season === s)!;
-    assert.equal(by('SUMMER').rolls, 1); assert.equal(by('SUMMER').meters, 100); assert.equal(by('SUMMER').kg, 20); assert.equal(by('SUMMER').value?.[0].amount, 200);
+    assert.equal(by('SUMMER').rolls, 1); assert.equal(by('SUMMER').meters, 100); assert.equal(by('SUMMER').kg, 0) /* توب متر: وزن المواصفات لا يدخل إجمالي الكيلو */; assert.equal(by('SUMMER').value?.[0].amount, 200);
     assert.equal(by('WINTER').meters, 50); assert.equal(by('WINTER').value?.[0].amount, 200);
     const sumPlain = (await call('GET', '/api/fabric/items/season-summary', plainTok)).json().data as Array<{ value?: unknown }>;
     assert.ok(sumPlain.every((x) => x.value === undefined), 'القيمة مخفية عمّن بلا صلاحية عرض المالية');
@@ -140,7 +140,7 @@ test('fabric season: set single/bulk, filters, summary (value gated), import rul
 
     // إجماليات بحسب الفلاتر مع فصل الأمتار عن الكيلوغرامات والقيمة بالصلاحية
     const cs = (await call('GET', `/api/fabric/items/classification-summary?season=SUMMER&patternId=${check}`, tok)).json().data;
-    assert.equal(cs.bySeason[0].key, 'SUMMER'); assert.equal(cs.bySeason[0].meters, 100); assert.equal(cs.bySeason[0].kg, 20);
+    assert.equal(cs.bySeason[0].key, 'SUMMER'); assert.equal(cs.bySeason[0].meters, 100); assert.equal(cs.bySeason[0].kg, 0);
     assert.equal((await call('GET', '/api/fabric/items/classification-summary', plainTok)).json().data.bySeason.every((x: { value?: unknown }) => x.value === undefined), true);
 
     // شجرة التصنيفات: عقد الاسم/الكود المطابقة بحسب الفلاتر (المستويات الأربعة كما هي)

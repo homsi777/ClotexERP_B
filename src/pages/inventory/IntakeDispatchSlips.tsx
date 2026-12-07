@@ -341,7 +341,7 @@ export const IntakeDispatchSlips: React.FC = () => {
                   {[...new Set(lines.map((l) => l.item_name))].map((g) => {
                     const gl = lines.filter((l) => l.item_name === g);
                     const colors = [...new Set(gl.map((l) => l.color_name_ar ?? ''))];
-                    const meters = gl.reduce((a, l) => a + Number(l.length_m), 0);
+                    const meters = gl.reduce((a, l) => a + (l.entry_basis === 'WEIGHT' ? 0 : Number(l.length_m)), 0);
                     const kgTotal = gl.reduce((a, l) => a + (Number(l.weight_kg) || 0), 0);
                     const b = basis[g] ?? 'METER';
                     const price = Number(itemPrice[g]) || 0;

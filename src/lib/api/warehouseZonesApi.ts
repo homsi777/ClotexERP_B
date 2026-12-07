@@ -12,6 +12,7 @@ export interface ZoneRoll {
   color_code: string | null;
   length_m: number;
   weight_kg: number | null;
+  entry_basis?: 'LENGTH' | 'WEIGHT' | null;
   created_at: string;
   location_id: string | null;
   zone_name: string | null;

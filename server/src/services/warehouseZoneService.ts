@@ -22,7 +22,7 @@ const ROLL_SELECT = `
   SELECT fr.id, fr.barcode, fr.item_id, fi.name AS item_name, fr.color_id, fc.name_ar AS color_name, fc.color_code,
          fr.warehouse_id, wh.name AS warehouse_name,
          fr.length_m::float AS length_m, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::float AS weight_kg,
-         fr.created_at, fr.location_id, wl.name AS zone_name, fr.status
+         fr.created_at, fr.location_id, wl.name AS zone_name, fr.status, fr.entry_basis
     FROM fabric_rolls fr
     JOIN fabric_items fi ON fi.id = fr.item_id
     JOIN warehouses wh ON wh.id=fr.warehouse_id AND wh.company_id=fr.company_id
@@ -33,14 +33,17 @@ export type ZoneRoll = {
   warehouse_id: string; warehouse_name: string;
   id: string; barcode: string; item_id: string; item_name: string; color_id: string | null; color_name: string | null; color_code: string | null;
   length_m: number; weight_kg: number | null; created_at: string; location_id: string | null; zone_name: string | null; status: string;
+  /** WEIGHT ⇒ length_m تخزّن الكيلوغرامات (وحدة التوب الأساسية) */
+  entry_basis?: 'LENGTH' | 'WEIGHT' | null;
 };
 
-export function totalsOf(rolls: Pick<ZoneRoll, 'length_m' | 'weight_kg'>[]) {
+/** الأمتار للأتواب بالمتر فقط، والكيلوغرام لأتواب الوزن فقط (لا جمع بين الوحدتين ولا عدّ مزدوج لوزن مواصفات توب المتر). */
+export function totalsOf(rolls: Pick<ZoneRoll, 'length_m' | 'weight_kg' | 'entry_basis'>[]) {
   const r2 = (n: number) => Math.round(n * 100) / 100;
   return {
     count: rolls.length,
-    meters: r2(rolls.reduce((s, r) => s + Number(r.length_m ?? 0), 0)),
-    weightKg: r2(rolls.reduce((s, r) => s + Number(r.weight_kg ?? 0), 0)),
+    meters: r2(rolls.reduce((s, r) => s + (r.entry_basis === 'WEIGHT' ? 0 : Number(r.length_m ?? 0)), 0)),
+    weightKg: r2(rolls.reduce((s, r) => s + (r.entry_basis === 'WEIGHT' ? Number(r.length_m ?? 0) : 0), 0)),
   };
 }
 

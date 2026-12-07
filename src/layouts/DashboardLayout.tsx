@@ -277,6 +277,7 @@ const Topbar = () => {
     ...(navUser && (['admin', 'manager', 'accountant'].includes(navUser.role) || navUser.permissions.includes('users.manage')) ? [{ labelKey: 'permissions', to: '/permissions', icon: ShieldCheck } as NavItem] : []),
     ...(navUser && (navUser.role === 'admin' || navUser.permissions.includes('users.manage')) ? [{ labelKey: 'approvalsCenter', to: '/approvals-center', icon: ShieldCheck } as NavItem] : []),
     ...(navUser && (navUser.role === 'admin' || navUser.permissions.some((p) => p.startsWith('taxonomy.'))) ? [{ labelKey: 'taxonomy', to: '/inventory/taxonomy', icon: ShieldCheck } as NavItem] : []),
+    ...(navUser && (navUser.role === 'admin' || navUser.permissions.includes('inventory.change_roll_unit')) ? [{ labelKey: 'rollUnit', to: '/inventory/roll-unit', icon: ShieldCheck } as NavItem] : []),
     ...(navUser?.role === 'admin' ? [{ labelKey: 'importAudit', to: '/inventory/import-audit', icon: ShieldCheck } as NavItem] : []),
     { labelKey: 'settings', to: '/settings', icon: Settings },
   ];

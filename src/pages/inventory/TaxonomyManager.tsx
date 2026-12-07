@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { displayItemCode } from '../../lib/importDisplay';
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronLeft, Loader2, RotateCcw } from 'lucide-react';
 import {
   taxonomyApi, type ConflictGroup, type DecisionPreview, type CorrectionPlan, type Finding, type Operation, type RollRow, type TreeRow,
@@ -20,7 +21,7 @@ const KIND_LABEL: Record<string, string> = {
   CODE_MULTI_COLORS: 'كود لعدة ألوان', UNUSED_ITEM: 'خامة بلا أتواب', UNUSED_COLOR: 'لون بلا أتواب',
 };
 const fmt = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 });
-const itemCode = (r: TreeRow) => r.supplier_code || r.internal_code; // الكود التجاري يُعرض دائماً
+const itemCode = (r: TreeRow) => displayItemCode(r.internal_code, r.supplier_code) || '—'; // الكود التجاري فقط؛ المعرّف التقني لا يُعرض
 
 export default function TaxonomyManager() {
   const [tab, setTab] = useState<Tab>('tree');

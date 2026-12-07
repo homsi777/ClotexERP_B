@@ -52,11 +52,9 @@ export function resolveStockImportItemCodes(
     return { matchByCode: code, internalCode: code, supplierCode: code, designLabel: code };
   }
 
-  const reconciled = reconcileImportMaterialAndColorCodes({
-    supplierMaterialCode: rawItemCode.trim(),
-  });
-  const code = reconciled.materialCode;
-
+  // قرار المالك (2026-12-07): كل كود وارد في المصدر كود تجاري معتمد — كلمة أو أرقام أو حروف (PLAIN، Düz، سادة، 601…)
+  // يُحفظ كما ورد ولا يُحذف ولا يُنقل إلى حقل آخر. الكود الفارغ يبقى فارغاً (معرّف تقني داخلي فقط، بلا كود تجاري).
+  const code = cleanString(rawItemCode);
   if (!code) {
     return {
       matchByCode: '',
@@ -65,22 +63,12 @@ export function resolveStockImportItemCodes(
       designLabel: null,
     };
   }
-
   if (looksLikeUniqueDesignSku(code)) {
-    return {
-      matchByCode: code,
-      internalCode: code,
-      supplierCode: code,
-      designLabel: code,
-    };
+    return { matchByCode: code, internalCode: code, supplierCode: code, designLabel: code };
   }
-
-  return {
-    matchByCode: '',
-    internalCode: buildAutoInternalCode(name),
-    supplierCode: null,
-    designLabel: code,
-  };
+  // كود غير فريد (Düz/PLAIN/سادة/رقم قصير…): قد يتشاركه أكثر من خامة ⇒ لا يُستعمل للمطابقة ولا يدمج خامات مختلفة؛
+  // المعرّف الداخلي تقني فريد بالاسم، والكود يُحفظ كما ورد ككود تجاري (supplier_code) ولا يُنقل إلى حقل «النمط».
+  return { matchByCode: '', internalCode: buildAutoInternalCode(name), supplierCode: code, designLabel: null };
 }
 
 export function fabricItemMatchesMaterialCode(
