@@ -1,6 +1,6 @@
 import { displayImportedColorCode, displayImportedColorName, displayItemCode } from '../lib/importDisplay';
 import { DateInput } from '../components/common/DateInput';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useCurrencyWithBranchDefault } from '../hooks/useDefaultCurrency';
 import { useTranslation } from 'react-i18next';
 import { fetchMe, type AuthUser } from '../lib/api/authApi';
@@ -304,6 +304,10 @@ export const ReturnInvoices = () => {
 
   useEffect(() => {
     if (!modalOpen || linkMode !== 'linked') return;
+    if (prefilledRef.current && (originalSalesInvoiceId || originalPurchaseInvoiceId)) {
+      prefilledRef.current = false;
+      return;
+    }
     if (formReturnType === 'SALES_RETURN' && originalSalesInvoiceId) {
       void loadSourceInvoice('sales', originalSalesInvoiceId).catch(() => {
         showToast({ type: 'error', message: t('errors.loadSalesInvoiceFailed') });
@@ -424,8 +428,11 @@ export const ReturnInvoices = () => {
     setModalOpen(true);
   };
 
-  const openEdit = async (id: string) => {
-    resetCreateForm({ keepEditId: id });
+  // مسودة جديدة معبّأة من مرتجع مؤكد أُلغي للتعديل: لا نعيد تحميل بنود المصدر فنفقد الكميات المعبّأة
+  const prefilledRef = useRef(false);
+  const openEdit = async (id: string, asCopy = false) => {
+    resetCreateForm({ keepEditId: asCopy ? null : id });
+    prefilledRef.current = true;
     setModalOpen(true);
     try {
       const res = await getReturn(id);
@@ -629,6 +636,19 @@ export const ReturnInvoices = () => {
     }
   };
 
+  /** تعديل مرتجع مؤكد: يُلغى (فيُعكس المخزون والقيد) ثم تُفتح مسودة جديدة بنفس البيانات لتصحيحها وتأكيدها. */
+  const reviseConfirmed = async (id: string) => {
+    if (!window.confirm(t('revise.confirm'))) return;
+    try {
+      await cancelReturn(id, t('revise.reason'));
+      showToast({ type: 'success', message: t('revise.cancelledForEdit') });
+      await load();
+      await openEdit(id, true);
+    } catch (e) {
+      showToast({ type: 'error', message: e instanceof ApiRequestError ? e.message : t('errors.cancelFailed') });
+    }
+  };
+
   const submitCancel = async () => {
     if (!cancelId) return;
     setCancelSaving(true);
@@ -804,6 +824,18 @@ export const ReturnInvoices = () => {
                             {t('table.confirm')}
                           </button>
                         </>
+                      )}
+                      {invoice.status === 'CONFIRMED' && (
+                        <button
+                          type="button"
+                          onClick={() => void reviseConfirmed(invoice.id)}
+                          className="text-amber-700 hover:underline inline-flex items-center gap-1"
+                          title={t('revise.title')}
+                          data-testid="return-revise"
+                        >
+                          <Pencil className="w-4 h-4" />
+                          {t('revise.button')}
+                        </button>
                       )}
                       {invoice.status === 'CONFIRMED' && (
                         <button
