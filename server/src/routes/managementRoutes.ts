@@ -1,3 +1,4 @@
+import { getStatementHistory } from '../services/statementHistoryService.js';
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
@@ -47,6 +48,16 @@ export const managementRoutes: FastifyPluginAsync = async (app) => {
   app.get('/external-mfg', async (req, reply) => {
     try { return reply.send({ ok: true, data: await externalIndicatorsForUser(req) }); }
     catch (e) { return handle(reply, e); }
+  });
+
+  // كشوف العملاء التاريخية المستوردة مقابل حركات البرنامج (قراءة فقط، لكل عملة، بتاريخ المستند الأصلي)
+  app.get('/statement-history', async (req, reply) => {
+    try {
+      const q = req.query as Record<string, string>;
+      const p = periodObj(q);
+      const scope = (['historical', 'new', 'all'] as const).find((s) => s === q.scope) ?? 'all';
+      return { ok: true, data: await getStatementHistory(getPool(), req.user!.companyId, p.from, p.to, scope) };
+    } catch (e) { return handle(reply, e); }
   });
 
   // الرسوم البيانية: تُحمَّل عند الطلب

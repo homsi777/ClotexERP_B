@@ -30,6 +30,31 @@ export function applyPrefs(prefs: DashPrefs | null) {
   return { sections, hidden: new Set(prefs?.hidden ?? []) };
 }
 
+const HIST_LABEL: Record<api.HistoryRow['kind'], string> = { sales: 'المبيعات', salesReturns: 'مرتجعات البيع', receipts: 'المقبوضات', payments: 'المدفوعات', purchases: 'المشتريات (بالكشف)', purchaseReturns: 'مرتجعات الشراء', otherJournals: 'قيود أخرى' };
+/** كشوف العملاء التاريخية المستوردة + حركات البرنامج: بتاريخ المستند الأصلي ولكل عملة؛ الرصيد الافتتاحي لا يُحتسب. قراءة فقط. */
+function StatementHistoryPanel({ scope, branchId, from, to }: { scope: api.Scope; branchId?: string; from: string; to: string }) {
+  const [mode, setMode] = useState<api.HistoryScope>('all');
+  const [rows, setRows] = useState<api.HistoryRow[] | null>(null);
+  useEffect(() => {
+    let live = true; setRows(null);
+    api.fetchStatementHistory(scope, from, to, mode, branchId).then((r) => { if (live) setRows(r); }).catch(() => { if (live) setRows([]); });
+    return () => { live = false; };
+  }, [scope, branchId, from, to, mode]);
+  const kinds = [...new Set((rows ?? []).map((r) => r.kind))];
+  const currencies = [...new Set((rows ?? []).map((r) => r.currency))].sort();
+  const cell = (kind: string, cur: string) => (rows ?? []).filter((r) => r.kind === kind && r.currency === cur).reduce((s, r) => s + r.total, 0);
+  const cnt = (kind: string, cur: string) => (rows ?? []).filter((r) => r.kind === kind && r.currency === cur).reduce((s, r) => s + r.count, 0);
+  return <Section title="8) كشوف العملاء التاريخية والجديدة" defaultOpen={false} actions={
+    <select aria-label="نطاق الحركات" value={mode} onChange={(e) => setMode(e.target.value as api.HistoryScope)} className="rounded border px-2 py-1 text-xs">
+      <option value="all">الكل</option><option value="historical">تاريخية (مستوردة)</option><option value="new">جديدة (من البرنامج)</option>
+    </select>}>
+    <p className="cx-muted mb-2 text-xs">تُحتسب بتاريخ المستند الأصلي ولكل عملة على حدة، دون الرصيد الافتتاحي، ودون أي أثر على الصناديق أو البنوك أو المخزون.</p>
+    {rows === null ? <p className="cx-muted text-xs">جارٍ التحميل…</p> : !kinds.length ? <p className="cx-muted text-xs">لا حركات ضمن الفترة والنطاق المحددين</p> : (
+      <div className="overflow-x-auto"><table className="w-full text-xs"><thead><tr className="text-right"><th className="p-1">البند</th>{currencies.map((c) => <th key={c} className="p-1">{c}</th>)}</tr></thead>
+        <tbody>{kinds.map((k) => <tr key={k} className="border-t"><td className="p-1 font-bold">{HIST_LABEL[k]}</td>{currencies.map((c) => <td key={c} className="p-1">{cnt(k, c) ? `${nf(cell(k, c), 2)} (${cnt(k, c)})` : '—'}</td>)}</tr>)}</tbody></table></div>)}
+  </Section>;
+}
+
 export function MetricsDashboard({ m, linked, prefs, attention, analytics, liquidity, onTab, branchId, scope }: {
   m: BranchMetrics; linked: boolean; prefs: DashPrefs | null; attention?: AttentionCounts | null; analytics?: Analytics | null; liquidity?: LiquidityForecast | null;
   onTab: (t: string) => void; branchId?: string; scope: api.Scope;
@@ -122,6 +147,7 @@ export function MetricsDashboard({ m, linked, prefs, attention, analytics, liqui
         {sec.id === 'external' && m.external.settlementsInPeriod.length > 0 && <p className="cx-muted mt-2 text-xs">تسويات الفترة: {m.external.settlementsInPeriod.map((s) => `${s.category} ${nf(s.meters, 1)} م`).join(' · ')}</p>}
       </Section>;
     })}
+    <StatementHistoryPanel scope={scope} branchId={branchId} from={m.period.from} to={m.period.to} />
     {m.unavailable.length > 0 && <details className="cx-card p-3 text-xs"><summary className="cursor-pointer font-bold">مؤشرات غير متاحة حالياً ({m.unavailable.length}) — السبب والمتطلب الناقص، ولا نعرض أرقاماً بديلة</summary>
       <ul className="mt-2 list-disc space-y-1 pe-5 cx-muted">{m.unavailable.map((u) => <li key={u.key}><b>{u.label}:</b> {u.reason}</li>)}</ul></details>}
     <p className="cx-muted text-[.7rem]">البيانات حتى {when(new Date().toISOString())} · الأرصدة القائمة بتاريخ اليوم، أما مؤشرات الحركة فخلال الفترة المختارة ({m.period.label}: {m.period.from} → {m.period.to}).{scope === 'owner' && branchId ? '' : ''}</p>

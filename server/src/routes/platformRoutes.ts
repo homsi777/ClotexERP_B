@@ -4,6 +4,7 @@ import { getPool } from '../db/pool.js';
 import { authenticateRequest, requirePlatformAdmin } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
+import { getStatementHistory } from '../services/statementHistoryService.js';
 import { classFromQuery, getPlatformOverview, periodFromQuery } from '../services/platformOverviewService.js';
 import { applyBulkCost, applyCostImport, branchesValuation, canSeeAdminCost, effectiveFx, getAnalysisFx, listCostBatches, previewCostImport, setAnalysisFx, setDefaultCosts, listCostGroups, listCostRolls, listDelegates, parseAnalysisFx, previewBulkCost, profitability, rateHistory, setDefaultSellingPrices, setDelegates, setRates, stockCostTable, stockValuation, type PricingStatus, type ProfitDimension } from '../services/adminCostService.js';
 import { ALERT_TYPES, actOnAlert, branchSummary, getAlertSettings, listAlerts, listPendingDecisions, liquidityForecast, saveAlertSettings, syncAlerts } from '../services/alertCenterService.js';
@@ -105,6 +106,17 @@ export const platformRoutes: FastifyPluginAsync = async (app) => {
     if (!z.string().uuid().safeParse(id).success) { sendError(reply, 400, 'معرّف الفرع غير صالح', 'VALIDATION'); return null; }
     return id;
   };
+
+  // كشوف العملاء التاريخية المستوردة مقابل حركات البرنامج لفرع محدد (للمالك، قراءة فقط)
+  app.get('/statement-history', { preHandler: ownerOnly }, async (req, reply) => {
+    const id = await branchOf(req, reply); if (!id) return;
+    try {
+      const q = req.query as Record<string, string>;
+      const p = periodFromQuery(q);
+      const scope = (['historical', 'new', 'all'] as const).find((s) => s === q.scope) ?? 'all';
+      return { ok: true, data: await getStatementHistory(getPool(), id, p.from, p.to, scope) };
+    } catch (e) { return handle(reply, e); }
+  });
 
   app.get('/admin-cost/groups', { preHandler: costGuard }, async (req, reply) => {
     const id = await branchOf(req, reply); if (!id) return;

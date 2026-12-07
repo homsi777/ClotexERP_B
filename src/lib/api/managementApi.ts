@@ -65,6 +65,9 @@ export const fetchDelegates=async(branchId:string)=>(await apiFetch<{ok:boolean;
 export const saveDelegates=(branchId:string,userIds:string[])=>apiFetch<{ok:boolean}>(`/api/platform/admin-cost/delegates?branchId=${branchId}`,{method:'PUT',body:JSON.stringify({userIds})});
 
 // ── تحليلات الرسوم، التخصيص، وإجراءات المالك على أي فرع ──
+export type HistoryScope='historical'|'new'|'all';
+export interface HistoryRow{currency:string;kind:'sales'|'salesReturns'|'receipts'|'payments'|'purchases'|'purchaseReturns'|'otherJournals';source:'historical'|'new';count:number;total:number}
+export const fetchStatementHistory=async(s:Scope,from:string,to:string,scope:HistoryScope,branchId?:string)=>(await apiFetch<{ok:boolean;data:{rows:HistoryRow[]}}>(`${base(s)}/statement-history${qs({period:'custom',from,to},{scope,branchId:s==='owner'?branchId:undefined})}`)).data.rows;
 export const fetchAnalytics=async(s:Scope,p:PeriodQuery,branchId?:string)=>(await apiFetch<{ok:boolean;data:Analytics}>(`${base(s)}/analytics${qs(p,{branchId:s==='owner'?branchId:undefined})}`)).data;
 const pbase=(s:Scope)=>`${base(s)}/preferences`;
 export const fetchPrefs=async(s:Scope)=>(await apiFetch<{ok:boolean;data:DashPrefs|null}>(pbase(s))).data;
