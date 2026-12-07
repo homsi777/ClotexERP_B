@@ -27,6 +27,7 @@ test('conflict decision: one choice relinks the whole group, previews, preserves
     const item = (await q("INSERT INTO fabric_items(company_id,internal_code,supplier_code,name) VALUES ($1,'1001','1001','COMO') RETURNING id", [co]))[0].id;
     const v1 = (await q("INSERT INTO fabric_colors(company_id,name_ar,color_code) VALUES ($1,'اسود','V1') RETURNING id", [co]))[0].id;
     const v4 = (await q("INSERT INTO fabric_colors(company_id,name_ar,color_code) VALUES ($1,'اسود','V4') RETURNING id", [co]))[0].id;
+    await db.query("SELECT set_config('app.taxonomy_bulk','on',true)"); // بيانات قديمة متعارضة للاختبار
     const mk = async (bc: string, c: string) => q(`INSERT INTO fabric_rolls(company_id,barcode,item_id,color_id,warehouse_id,length_m,unit_cost,currency_code,status) VALUES ($1,$2,$3,$4,$5,10,2,'USD','AVAILABLE')`, [co, bc, item, c, wh]);
     await mk('A1', v1); await mk('A2', v4); await mk('A3', v4);
     const snap = async () => q('SELECT barcode,length_m,unit_cost,status,warehouse_id FROM fabric_rolls ORDER BY barcode');

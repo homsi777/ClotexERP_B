@@ -1,3 +1,6 @@
+import { normCode, normText } from '../services/fabricImportAuditCore.js';
+import { DUPLICATE_HINT, findColorDuplicate } from '../utils/taxonomyDuplicateGuard.js';
+import { assertColorEditNoConflict } from '../services/fabricTaxonomyService.js';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
@@ -77,6 +80,8 @@ export const fabricColorRoutes: FastifyPluginAsync = async (app) => {
     if (!parsed.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     const d = parsed.data;
     const pool = getPool();
+    const dupC = await findColorDuplicate(pool, companyId, null, d.name_ar, d.name_tr ?? '', d.color_code ?? '');
+    if (dupC) return reply.status(409).send({ ok: false, message: DUPLICATE_HINT, code: 'DUPLICATE_DEFINITION', duplicateId: dupC.id });
     const row = await pool.query(
       `INSERT INTO fabric_colors(company_id,name_ar,name_tr,color_code,supplier_color_code,hex_color,notes)
        VALUES($1,$2,$3,$4,$5,$6,$7)
@@ -93,6 +98,16 @@ export const fabricColorRoutes: FastifyPluginAsync = async (app) => {
     if (!parsed.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     const d = parsed.data;
     const pool = getPool();
+    const curC = (await pool.query('SELECT name_ar, name_tr, color_code, supplier_color_code FROM fabric_colors WHERE id=$1 AND company_id=$2', [id, companyId])).rows[0];
+    const changedC = !curC || curC.name_ar !== d.name_ar || (curC.name_tr ?? '') !== (d.name_tr ?? '') || (curC.color_code ?? '') !== (d.color_code ?? '') || (curC.supplier_color_code ?? '') !== (d.supplier_color_code ?? '');
+    const dupC = changedC ? await findColorDuplicate(pool, companyId, id, d.name_ar, d.name_tr ?? '', d.color_code ?? '') : null;
+    if (dupC) return reply.status(409).send({ ok: false, message: DUPLICATE_HINT, code: 'DUPLICATE_DEFINITION', duplicateId: dupC.id });
+    try {
+      if (changedC) await assertColorEditNoConflict(pool, companyId, id, {
+        name: normText(d.name_ar || d.name_tr), code: normCode(d.color_code || d.supplier_color_code), label: `${d.name_ar || d.name_tr} / ${d.color_code || d.supplier_color_code}` });
+    } catch (e) {
+      return reply.status(409).send({ ok: false, message: (e as Error).message, code: 'CLASSIFICATION_CONFLICT' });
+    }
     const row = await pool.query(
       `UPDATE fabric_colors
        SET name_ar=$3,name_tr=$4,color_code=$5,supplier_color_code=$6,hex_color=$7,notes=$8,updated_at=now()

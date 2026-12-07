@@ -19,6 +19,11 @@ export function globalErrorHandler(
     return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
   }
 
+  const pgCode = (error as { code?: string }).code;
+  if (pgCode === 'P0001' && String(error.message).startsWith('تعارض تصنيف')) {
+    return sendError(reply, 409, error.message, 'CLASSIFICATION_CONFLICT');
+  }
+
   const status = error.statusCode ?? 500;
   const message =
     status >= 500 ? ArabicErrors.server : error.message || ArabicErrors.server;

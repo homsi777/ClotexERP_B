@@ -1,4 +1,5 @@
 import { displayItemCode } from '../../lib/importDisplay';
+import { Link } from 'react-router-dom';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -318,6 +319,7 @@ function ItemsTab() {
                 </td>
                 <td className="px-4 py-3">
                   <button onClick={() => openEdit(it)} className="p-1.5 text-slate-400 hover:text-indigo-600 rounded-lg"><Pencil className="w-3.5 h-3.5" /></button>
+                  <Link to={`/inventory/taxonomy?itemId=${it.id}`} className="mr-1 rounded border border-indigo-200 px-1.5 py-0.5 text-[11px] font-bold text-indigo-700 hover:bg-indigo-50" title="دمج / نقل / توحيد الأكواد / عرض الأتواب">إدارة التصنيف</Link>
                 </td>
               </tr>
             ))}
@@ -598,6 +600,7 @@ function ColorsTab() {
                 </td>
                 <td className="px-4 py-3">
                   <button onClick={() => openEdit(c)} className="p-1.5 text-slate-400 hover:text-indigo-600 rounded-lg"><Pencil className="w-3.5 h-3.5" /></button>
+                  <Link to={`/inventory/taxonomy?q=${encodeURIComponent(c.name_ar ?? '')}`} className="mr-1 rounded border border-indigo-200 px-1.5 py-0.5 text-[11px] font-bold text-indigo-700 hover:bg-indigo-50" title="دمج / حذف الكود الزائد / نقل الأتواب">إدارة التصنيف</Link>
                 </td>
               </tr>
             ))}

@@ -115,6 +115,7 @@ export async function applyRelink(client: Db, input: RelinkInput) {
   if (dup.rows.length) return { operationId: dup.rows[0].id as string, duplicate: true, summary: dup.rows[0].summary };
 
   await loadTarget(client, input.companyId, input.targetItemId, input.targetColorId);
+  await client.query("SELECT set_config('app.taxonomy_bulk','on',true)");
   const ids = [...new Set(input.rollIds)];
   const rolls = await client.query(
     `SELECT id, barcode, item_id, color_id, variant_id, length_m, actual_weight_kg
@@ -160,6 +161,7 @@ export async function undoOperation(client: Db, companyId: string, operationId: 
     `SELECT id, status FROM taxonomy_operations WHERE id=$1 AND company_id=$2 FOR UPDATE`, [operationId, companyId]);
   if (!op.rows.length) throw err('العملية غير موجودة', 'NOT_FOUND');
   if (op.rows[0].status === 'UNDONE') throw err('العملية متراجَع عنها مسبقاً');
+  await client.query("SELECT set_config('app.taxonomy_bulk','on',true)");
   const rows = await client.query(
     `SELECT o.roll_id, o.before_item_id, o.before_color_id, o.before_variant_id,
             o.after_item_id, o.after_color_id, o.after_variant_id,
@@ -287,6 +289,9 @@ export async function editDefinition(client: Db, input: DefinitionEdit) {
   if (dup && !(patch.is_active === false && Object.keys(patch).length === 1)) {
     throw Object.assign(err('يوجد تعريف مطابق بعد التعديل — استخدم الدمج بدل التعديل', 'DUPLICATE'), { duplicateId: dup.id });
   }
+  if (input.entity === 'color' && ('name_ar' in patch || 'name_tr' in patch || 'color_code' in patch || 'supplier_color_code' in patch)) {
+    await assertColorEditNoConflict(client, input.companyId, input.id, colorKey(after as never));
+  }
   const opId = await logOperation(client, input.companyId, 'EDIT_' + input.entity.toUpperCase(), input.requestKey, input.reason, input.userId);
   const b: Record<string, unknown> = {}, a: Record<string, unknown> = {};
   for (const k of Object.keys(patch)) { b[k] = before[k] ?? null; a[k] = patch[k] ?? null; }
@@ -319,6 +324,8 @@ export async function mergeDefinitions(client: Db, input: MergeInput) {
     if (!input.withinItemId) throw err('دمج الألوان يتطلب تحديد الخامة');
     rolls = (await client.query(`SELECT id FROM fabric_rolls WHERE company_id=$1 AND item_id=$2 AND color_id=$3`, [input.companyId, input.withinItemId, input.sourceId])).rows;
   }
+  await assertNoMergeConflict(client, input, rolls.map((r) => r.id));
+  await client.query("SELECT set_config('app.taxonomy_bulk','on',true)");
   const opId = await logOperation(client, input.companyId, 'MERGE_' + input.entity.toUpperCase(), input.requestKey, input.reason, input.userId);
   let movedRolls = 0;
   if (rolls.length) {
@@ -355,4 +362,41 @@ export async function mergeDefinitions(client: Db, input: MergeInput) {
   const summary = { movedRolls, deactivatedSource: deactivated, sourceId: input.sourceId, targetId: input.targetId };
   await client.query(`UPDATE taxonomy_operations SET summary=$2::jsonb WHERE id=$1`, [opId, JSON.stringify(summary)]);
   return { operationId: opId, duplicate: false, summary };
+}
+
+type ColorKey = { name: string; code: string; label: string };
+const colorKey = (c: { name_ar?: string | null; name_tr?: string | null; color_code?: string | null; supplier_color_code?: string | null }): ColorKey => {
+  const name = c.name_ar || c.name_tr || '', code = c.color_code || c.supplier_color_code || '';
+  return { name: norm(name), code: norm(code), label: `${name} / ${code}` };
+};
+const clash = (a: ColorKey, b: ColorKey) => !!a.name && !!a.code && !!b.name && !!b.code && ((a.name === b.name && a.code !== b.code) || (a.code === b.code && a.name !== b.name));
+
+/** قبل الدمج: لا يُسمح بدمج يُنشئ تعارض ألوان داخل الخامة الهدف؛ يُحسم بقرار تعارض أولاً. */
+async function assertNoMergeConflict(db: Db, input: MergeInput, movedRollIds: string[]) {
+  const colorSql = `SELECT DISTINCT c.name_ar, c.name_tr, c.color_code, c.supplier_color_code FROM fabric_rolls r JOIN fabric_colors c ON c.id=r.color_id`;
+  if (input.entity === 'item') {
+    const moving = (await db.query(`${colorSql} WHERE r.company_id=$1 AND r.id = ANY($2::uuid[])`, [input.companyId, movedRollIds])).rows.map(colorKey);
+    const there = (await db.query(`${colorSql} WHERE r.company_id=$1 AND r.item_id=$2`, [input.companyId, input.targetId])).rows.map(colorKey);
+    for (const a of moving) for (const b of there) {
+      if (clash(a, b)) throw Object.assign(err(`لا يمكن الدمج: التعارض بين «${a.label}» و«${b.label}» داخل الخامة الهدف — احسمه أولاً من «قرارات التعارض»`, 'CONFLICT'), {});
+    }
+    return;
+  }
+  const tgt = (await db.query(`SELECT name_ar, name_tr, color_code, supplier_color_code FROM fabric_colors WHERE id=$1`, [input.targetId])).rows[0];
+  const t = colorKey(tgt);
+  const rest = (await db.query(`${colorSql} WHERE r.company_id=$1 AND r.item_id=$2 AND NOT (r.id = ANY($3::uuid[])) AND r.color_id<>$4`, [input.companyId, input.withinItemId, movedRollIds, input.targetId])).rows.map(colorKey);
+  for (const b of rest) if (clash(t, b)) throw Object.assign(err(`لا يمكن الدمج: اللون الهدف «${t.label}» يتعارض مع «${b.label}» داخل الخامة`, 'CONFLICT'), {});
+}
+
+/** قبل تعديل اسم/كود لون: لا يُسمح بتعارض جديد داخل أي خامة يُستخدم فيها. */
+export async function assertColorEditNoConflict(db: Db, companyId: string, colorId: string, next: ColorKey) {
+  const r = await db.query(
+    `SELECT DISTINCT r2.item_id, c.name_ar, c.name_tr, c.color_code, c.supplier_color_code
+       FROM fabric_rolls r JOIN fabric_rolls r2 ON r2.item_id=r.item_id AND r2.company_id=r.company_id AND r2.color_id<>r.color_id
+       JOIN fabric_colors c ON c.id=r2.color_id
+      WHERE r.company_id=$1 AND r.color_id=$2`, [companyId, colorId]);
+  for (const row of r.rows) {
+    const b = colorKey(row);
+    if (clash(next, b)) throw Object.assign(err(`لا يمكن التعديل: التعريف الجديد «${next.label}» يتعارض مع «${b.label}» داخل خامة تستخدمه`, 'CONFLICT'), {});
+  }
 }

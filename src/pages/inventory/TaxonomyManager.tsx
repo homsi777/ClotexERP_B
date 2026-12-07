@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronLeft, Loader2, RotateCcw } from 'lucide-react';
 import {
   taxonomyApi, type ConflictGroup, type DecisionPreview, type CorrectionPlan, type Finding, type Operation, type RollRow, type TreeRow,
@@ -7,7 +8,7 @@ import {
 type Tab = 'tree' | 'audit' | 'conflicts' | 'correction' | 'log';
 type Action =
   | { kind: 'edit-item'; itemId: string; name: string; code: string }
-  | { kind: 'edit-color'; colorId: string; nameAr: string; code: string }
+  | { kind: 'edit-color'; colorId: string; itemId: string; nameAr: string; code: string }
   | { kind: 'merge-item'; itemId: string; name: string }
   | { kind: 'merge-color'; colorId: string; itemId: string; name: string }
   | { kind: 'move-rolls'; itemId: string; colorId: string | null }
@@ -44,6 +45,9 @@ export default function TaxonomyManager() {
   const [custom, setCustom] = useState<Record<string, { name: string; code: string }>>({});
   const [gPreview, setGPreview] = useState<Record<string, DecisionPreview>>({});
   const [gReason, setGReason] = useState('');
+  const [params] = useSearchParams();
+  const preselected = useRef(false);
+  const [dupSuggest, setDupSuggest] = useState<{ entity: 'item' | 'color'; sourceId: string; targetId: string; itemId?: string; text: string } | null>(null);
 
   const guard = async (fn: () => Promise<void>) => {
     setBusy(true); setMsg(null);
@@ -56,6 +60,20 @@ export default function TaxonomyManager() {
     if (tab === 'conflicts') void guard(async () => setGroups(await taxonomyApi.conflicts()));
     if (tab === 'audit') void guard(async () => setFindings((await taxonomyApi.audit()).findings));
   }, [tab]);
+
+  // فتح مباشر من الشاشات الأخرى: ?itemId= يحدّد الخامة ويوسّعها، و?q= يبحث بالنص (اسم لون/كود)
+  useEffect(() => {
+    if (preselected.current || tree.length === 0) return;
+    preselected.current = true;
+    const itemId = params.get('itemId'), q = params.get('q');
+    if (itemId) {
+      const row = tree.find((r) => r.item_id === itemId);
+      if (row) { setSearch(row.item_name); setOpen(new Set([itemId])); }
+    } else if (q) {
+      setSearch(q);
+      setOpen(new Set(tree.filter((r) => `${r.name_ar ?? ''} ${r.color_code ?? ''}`.toLowerCase().includes(q.toLowerCase())).map((r) => r.item_id)));
+    }
+  }, [tree, params]);
 
   const items = useMemo(() => {
     const m = new Map<string, { row: TreeRow; colors: TreeRow[]; rolls: number; meters: number; kg: number }>();
@@ -78,23 +96,42 @@ export default function TaxonomyManager() {
     setAction(a); setReason(''); setPreview(''); setTargetItem(''); setTargetColor(''); setRolls(null); setRollSel(new Set());
     if (a.kind === 'edit-item') { setF1(a.name); setF2(a.code); }
     if (a.kind === 'edit-color') { setF1(a.nameAr); setF2(a.code); }
+    setDupSuggest(null);
     if (a.kind === 'move-rolls') void guard(async () => setRolls(await taxonomyApi.rolls(a.itemId, a.colorId)));
   };
 
   const run = () => guard(async () => {
     if (!action) return;
     if (reason.trim().length < 3) throw new Error('اكتب سبب العملية');
-    if (action.kind === 'edit-item') await taxonomyApi.edit('item', action.itemId, { name: f1.trim(), supplier_code: f2.trim() || null }, reason);
-    else if (action.kind === 'edit-color') await taxonomyApi.edit('color', action.colorId, { name_ar: f1.trim(), color_code: f2.trim() || null }, reason);
-    else if (action.kind === 'deactivate') await taxonomyApi.edit(action.entity, action.id, { is_active: false }, reason);
+    if (action.kind === 'edit-item' || action.kind === 'edit-color') {
+      try {
+        if (action.kind === 'edit-item') await taxonomyApi.edit('item', action.itemId, { name: f1.trim(), supplier_code: f2.trim() || null }, reason);
+        else await taxonomyApi.edit('color', action.colorId, { name_ar: f1.trim(), color_code: f2.trim() || null }, reason);
+      } catch (e) {
+        const body = (e as { body?: { code?: string; duplicateId?: string } }).body;
+        if (body?.code === 'DUPLICATE' && body.duplicateId) {
+          setDupSuggest(action.kind === 'edit-item'
+            ? { entity: 'item', sourceId: action.itemId, targetId: body.duplicateId, text: `الخامة «${f1.trim()} / ${f2.trim()}» موجودة مسبقاً. هل تدمج «${action.name}» فيها بدل إنشاء نسخة ثانية؟` }
+            : { entity: 'color', sourceId: action.colorId, targetId: body.duplicateId, itemId: action.itemId, text: `اللون «${f1.trim()} / ${f2.trim()}» موجود مسبقاً. هل تدمج «${action.nameAr}» فيه (داخل هذه الخامة) بدل إنشاء نسخة ثانية؟` });
+          return;
+        }
+        throw e;
+      }
+    }
+    if (action.kind === 'deactivate') await taxonomyApi.edit(action.entity, action.id, { is_active: false }, reason);
     else if (action.kind === 'merge-item') {
       if (!targetItem) throw new Error('اختر الخامة الهدف');
       const r = await taxonomyApi.merge('item', action.itemId, targetItem, reason);
       setMsg({ ok: true, text: `تم الدمج: ${r.summary.movedRolls} توب${r.summary.deactivatedSource ? ' — وعُطّلت الخامة المصدر' : ''}` });
     } else if (action.kind === 'merge-color') {
-      if (!targetColor) throw new Error('اختر اللون الهدف');
-      const r = await taxonomyApi.merge('color', action.colorId, targetColor, reason, action.itemId);
-      setMsg({ ok: true, text: `تم الدمج: ${r.summary.movedRolls} توب` });
+      if (!targetColor && !f2.trim()) throw new Error('اختر الكود البديل أو اكتب كوداً جديداً');
+      if (targetColor) {
+        const r = await taxonomyApi.merge('color', action.colorId, targetColor, reason, action.itemId);
+        setMsg({ ok: true, text: `نُقل ${r.summary.movedRolls} توب إلى الكود البديل${r.summary.deactivatedSource ? ' وعُطّل الكود الزائد' : ''}` });
+      } else {
+        const r = await taxonomyApi.applyDecision(action.itemId, [action.colorId], { name: action.name, code: f2.trim() }, reason);
+        setMsg({ ok: true, text: `نُقل ${r.summary.rolls} توب إلى الكود الجديد «${f2.trim()}»` });
+      }
     } else if (action.kind === 'move-rolls') {
       if (!targetItem || rollSel.size === 0) throw new Error('اختر الأتواب والخامة الهدف');
       await taxonomyApi.relink([...rollSel], targetItem, targetColor || null, reason);
@@ -127,9 +164,23 @@ export default function TaxonomyManager() {
       </div>
       {msg && <div className={`rounded p-2 text-sm ${msg.ok ? 'bg-green-50 text-green-800' : 'bg-red-50 text-red-800'}`}>{msg.text}</div>}
 
+      {dupSuggest && (
+        <div className="space-y-2 rounded border border-amber-300 bg-amber-50 p-3 text-sm">
+          <div>{dupSuggest.text}</div>
+          <div className="flex gap-2">
+            <Btn onClick={() => void guard(async () => {
+              const r = await taxonomyApi.merge(dupSuggest.entity, dupSuggest.sourceId, dupSuggest.targetId, reason || 'دمج بعد اكتشاف تعريف مطابق', dupSuggest.itemId);
+              setMsg({ ok: true, text: `تم الدمج: ${r.summary.movedRolls} توب` });
+              setDupSuggest(null); setAction(null); await loadTree();
+            })}>دمج في الموجود</Btn>
+            <Btn onClick={() => setDupSuggest(null)}>تجاهل</Btn>
+          </div>
+        </div>
+      )}
+
       {action && (
         <div className="space-y-2 rounded border bg-slate-50 p-3 text-sm">
-          <div className="font-semibold">{{ 'edit-item': 'تعديل خامة', 'edit-color': 'تعديل لون', 'merge-item': `دمج الخامة «${(action as { name?: string }).name}» في خامة أخرى`, 'merge-color': `دمج اللون «${(action as { name?: string }).name}» في لون آخر`, 'move-rolls': 'نقل أتواب مختارة', deactivate: `تعطيل «${(action as { name?: string }).name}» (غير مستخدم)` }[action.kind]}</div>
+          <div className="font-semibold">{{ 'edit-item': 'تعديل خامة', 'edit-color': 'تعديل لون', 'merge-item': `دمج الخامة «${(action as { name?: string }).name}» في خامة أخرى`, 'merge-color': `حذف/استبدال كود اللون «${(action as { name?: string }).name}» — تُنقل كل أتواب هذا الكود إلى الكود البديل ثم يُعطَّل الكود الزائد`, 'move-rolls': 'نقل أتواب مختارة', deactivate: `تعطيل «${(action as { name?: string }).name}» (غير مستخدم)` }[action.kind]}</div>
           {(action.kind === 'edit-item' || action.kind === 'edit-color') && (
             <div className="flex gap-2">
               <input className="rounded border px-2 py-1" value={f1} onChange={(e) => setF1(e.target.value)} placeholder="الاسم" />
@@ -151,10 +202,11 @@ export default function TaxonomyManager() {
           )}
           {action.kind === 'merge-color' && (
             <select className="rounded border px-2 py-1" value={targetColor} onChange={(e) => setTargetColor(e.target.value)}>
-              <option value="">— اللون الهدف —</option>
+              <option value="">— الكود البديل (موجود) —</option>
               {tree.filter((c) => c.item_id === action.itemId && c.color_id && c.color_id !== action.colorId).map((c) => <option key={c.color_id!} value={c.color_id!}>{c.name_ar} / {c.color_code}</option>)}
             </select>
           )}
+          {action.kind === 'merge-color' && <input className="rounded border px-2 py-1" value={f2} onChange={(e) => setF2(e.target.value)} placeholder="أو كود جديد للاستبدال" />}
           {action.kind === 'move-rolls' && rolls && (
             <div className="max-h-48 overflow-auto rounded border bg-white">
               <label className="block border-b px-2 py-1"><input type="checkbox" checked={rollSel.size === rolls.length} onChange={(e) => setRollSel(e.target.checked ? new Set(rolls.map((r) => r.id)) : new Set())} /> الكل ({rolls.length})</label>
@@ -197,8 +249,8 @@ export default function TaxonomyManager() {
                       <tr key={`${g.row.item_id}-${c.color_id}`} className="border-b">
                         <td className="pr-8">{c.name_ar || c.name_tr}</td><td>{c.color_code || c.supplier_color_code}</td><td>{c.rolls}</td><td>{fmt(c.meters)}</td><td>{fmt(c.kg)}</td>
                         <td className="space-x-1 space-x-reverse">
-                          <Btn onClick={() => startAction({ kind: 'edit-color', colorId: c.color_id!, nameAr: c.name_ar ?? '', code: c.color_code ?? '' })}>تعديل</Btn>
-                          <Btn onClick={() => startAction({ kind: 'merge-color', colorId: c.color_id!, itemId: g.row.item_id, name: c.name_ar ?? '' })}>دمج</Btn>
+                          <Btn onClick={() => startAction({ kind: 'edit-color', colorId: c.color_id!, itemId: g.row.item_id, nameAr: c.name_ar ?? '', code: c.color_code ?? '' })}>تعديل</Btn>
+                          <Btn onClick={() => startAction({ kind: 'merge-color', colorId: c.color_id!, itemId: g.row.item_id, name: c.name_ar ?? '' })}>حذف/استبدال الكود</Btn>
                           <Btn onClick={() => startAction({ kind: 'move-rolls', itemId: g.row.item_id, colorId: c.color_id })}>عرض/نقل الأتواب</Btn>
                         </td>
                       </tr>
