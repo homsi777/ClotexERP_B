@@ -17,7 +17,16 @@ export interface AuditRow {
 export interface AuditReport {
   generatedAt: string; readOnly: true;
   batches: Array<{ batchId: string; fileName: string; createdAt: string; status: string; rowCount: number; matchedUploadedFile: string | null }>;
-  summary: Record<'totalRows' | 'matched' | 'wrongItemName' | 'wrongItemCode' | 'wrongColorName' | 'wrongColorCode' | 'multiIssue' | 'undetermined' | 'lotMismatch' | 'qtyChangedSinceImport' | 'withLaterMovements' | 'uploadedFileMismatch', number>;
+  coverage: Array<{
+    batchId: string; fileName: string; createdAt: string; status: string; shape: 'STOCK' | 'PURCHASE' | 'NONE';
+    rows: number; rowsWithSource: number; rowsLinkedToRoll: number; rollsReferencingBatch: number; rollsWithoutSourceRow: number;
+    level: 'FULL' | 'PARTIAL' | 'NONE'; needsUpload: boolean; note: string;
+  }>;
+  conflictingClassifications: Array<{ kind: 'COLOR_MULTI_CODE' | 'CODE_MULTI_COLOR'; itemName: string; itemCode: string; subject: string; values: string[]; rolls: number }>;
+  duplicateItems: Array<{ name: string; code: string; itemIds: string[]; rolls: number }>;
+  summary: Record<'totalRows' | 'matched' | 'wrongItemName' | 'wrongItemCode' | 'wrongColorName' | 'wrongColorCode' | 'multiIssue' | 'undetermined' | 'lotMismatch' | 'qtyChangedSinceImport' | 'withLaterMovements' | 'uploadedFileMismatch' | 'auditedRolls' | 'affectedRolls' | 'duplicateRollLinks', number> & {
+    exclusive: { itemNameOnly: number; itemCodeOnly: number; colorNameOnly: number; colorCodeOnly: number; multiIssue: number };
+  };
   mergedItems: Array<{ itemId: string; itemName: string; itemCode: string; correctRolls: number; foreignRolls: number;
     foreign: Array<{ expectedItemName: string; expectedItemCode: string; rolls: number; meters: number; kg: number; targetItemId: string | null }> }>;
   mergedColors: Array<{ colorId: string | null; colorName: string; colorCode: string; correctRolls: number; foreignRolls: number;

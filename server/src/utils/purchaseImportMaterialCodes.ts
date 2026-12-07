@@ -263,6 +263,7 @@ export function resolveImportMaterialCode(nd: NormalizedRowData): string {
     internalMaterialCode: cleanString(nd.internalMaterialCode),
     supplierMaterialCode: cleanString(nd.supplierMaterialCode),
     colorCode: cleanString(nd.colorCode),
+    keepMaterialCode: true,
   });
   return reconciled.materialCode;
 }
@@ -282,6 +283,7 @@ export async function applyPurchaseImportMaterialCodes(
     internalMaterialCode: cleanString(nd.internalMaterialCode),
     supplierMaterialCode: cleanString(nd.supplierMaterialCode),
     colorCode: cleanString(nd.colorCode),
+    keepMaterialCode: true,
   });
   const intRaw = cleanString(nd.internalMaterialCode);
   const supRaw = cleanString(nd.supplierMaterialCode);
@@ -388,8 +390,8 @@ export async function ensureFabricCategoryChainFromImport(
   const designCode = trustedDesignCode
     ? cleanString(trustedDesignCode)
     : (() => {
-        const rawDesignCode = resolveImportMaterialCode(nd);
-        return rawDesignCode && looksLikeUniqueDesignSku(rawDesignCode) ? rawDesignCode : '';
+        // الكود التجاري لا يُسقَط من الشجرة بسبب عدد خاناته أو كونه رقمياً (601 كود خامة حقيقي)
+        return resolveImportMaterialCode(nd);
       })();
   const colorName = cleanString(nd.colorName) || cleanString(nd.colorNameTr);
   const colorCode = cleanString(nd.colorCode) || cleanString(nd.supplierColorCode);

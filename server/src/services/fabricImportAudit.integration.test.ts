@@ -52,19 +52,29 @@ test('import audit: finds POPLIN rolls merged under COMO/1001, read-only, file c
     await mk(5, r('COMO', '1001', 'أسود', 'V5', 40));                       // لون خاطئ (اسم+كود)
     await mk(6, r('COMO', '1001', 'بيج', 'V2', 10), { noRoll: true });      // لم يُستورد
 
+    // توب مرتبط بالدفعة بلا صف مصدر (يتعذّر تحديد مصدره) + لون بيج/V3 مستخدم ضمن COMO ← تعارض قائم بالمخزون
+    const beige3 = (await q("INSERT INTO fabric_colors(company_id,name_ar,color_code) VALUES ($1,'بيج','V3') RETURNING id", [company]))[0].id;
+    await q(`INSERT INTO fabric_rolls(company_id,barcode,item_id,color_id,warehouse_id,length_m,status,import_batch_id) VALUES ($1,'BC-ORPHAN',$2,$3,$4,33,'AVAILABLE',$5)`, [company, como, beige3, wh, batch]);
+    // نسخة مكرّرة من خامة (اسم+كود) بمعرّف داخلي مختلف
+    await q("INSERT INTO fabric_items(company_id,internal_code,supplier_code,name) VALUES ($1,'IMP-COMO-1001','1001','como')", [company]);
+
     const counts = async () => (await q(`SELECT (SELECT count(*) FROM fabric_rolls) r,(SELECT count(*) FROM fabric_items) i,(SELECT count(*) FROM fabric_colors) c,(SELECT count(*) FROM inventory_movements) m,(SELECT count(*) FROM purchase_import_rows) pr`))[0];
     const before = await counts();
     const rpt = await runImportAudit(company, { batchIds: [batch] }, db);
     assert.deepEqual(await counts(), before, 'التدقيق قراءة فقط');
     assert.equal(rpt.readOnly, true);
     const s = rpt.summary;
-    assert.equal(s.totalRows, 6);
+    assert.equal(s.totalRows, 7); // 6 صفوف + توب بلا صف مصدر
+    assert.equal(s.auditedRolls, 6);
+    assert.equal(s.affectedRolls, 3);
+    assert.deepEqual(s.exclusive, { itemNameOnly: 1, itemCodeOnly: 0, colorNameOnly: 0, colorCodeOnly: 0, multiIssue: 2 });
+    assert.equal(s.duplicateRollLinks, 0);
     assert.equal(s.matched, 2);
     assert.equal(s.wrongItemName, 2);
     assert.equal(s.wrongColorCode, 2); // صف 4 (V3) وصف 5 (V5)
     assert.equal(s.wrongColorName, 1);
     assert.equal(s.multiIssue, 2); // صف 4 (خامة+كود لون) وصف 5 (اسم+كود لون)
-    assert.equal(s.undetermined, 1);
+    assert.equal(s.undetermined, 2);
     assert.equal(s.qtyChangedSinceImport, 1);
     assert.equal(s.withLaterMovements, 1);
     // اختلاف الكمية بعد البيع لا يجعله خطأ تصنيف
@@ -91,6 +101,16 @@ test('import audit: finds POPLIN rolls merged under COMO/1001, read-only, file c
     assert.equal(rpt.mergedColors.length, 1);
     assert.equal(rpt.mergedColors[0].foreignRolls, 2);
     assert.equal((await listAuditableBatches(company, db)).length, 1);
+    // التغطية: الدفعة جزئية (صف بلا توب + توب بلا صف) وتحتاج رفع الملف
+    const cov = rpt.coverage.find((c) => c.batchId === batch)!;
+    assert.equal(cov.shape, 'STOCK');
+    assert.equal(cov.level, 'PARTIAL');
+    assert.equal(cov.rollsWithoutSourceRow, 1);
+    assert.equal(cov.needsUpload, true);
+    // التعارضات القائمة والتكرارات
+    assert.ok(rpt.conflictingClassifications.some((c) => c.kind === 'COLOR_MULTI_CODE' && c.subject === 'بيج' && c.values.length === 2));
+    assert.equal(rpt.duplicateItems.length, 1);
+    assert.equal(rpt.duplicateItems[0].itemIds.length, 2);
 
     // مقارنة بملف مرفوع: الصف 1 مطابق، الصف 2 يختلف عن المخزَّن (الملف هو المرجع)
     const file = {

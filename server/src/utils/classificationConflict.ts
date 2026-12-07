@@ -1,0 +1,37 @@
+import type { PoolClient } from 'pg';
+import { normCode, normText } from '../services/fabricImportAuditCore.js';
+
+/**
+ * قاعدة الشجرة: ضمن (اسم خامة + كود خامة) لكل لون كود واحد، ولكل كود لون اسم لون واحد.
+ * يفحص هل إدخال (لون/كود) جديد على خامة موجودة سيُنشئ تعارضاً مع الألوان المستخدمة فعلاً بأتواب هذه الخامة.
+ * لا يمنع التعارضات القديمة الموجودة أصلاً؛ فقط ما يُضيفه هذا الصف.
+ */
+export async function findColorConflictForItem(
+  db: Pick<PoolClient, 'query'>,
+  companyId: string,
+  itemId: string,
+  colorName: string,
+  colorCode: string,
+): Promise<string | null> {
+  const name = normText(colorName);
+  const code = normCode(colorCode);
+  if (!name || !code) return null; // لا ادّعاء كود أو اسم: لا يمكن أن يُنشئ تعارضاً
+  const r = await db.query<{ name_ar: string | null; name_tr: string | null; color_code: string | null }>(
+    `SELECT DISTINCT c.name_ar, c.name_tr, c.color_code
+     FROM fabric_rolls fr JOIN fabric_colors c ON c.id = fr.color_id
+     WHERE fr.company_id = $1 AND fr.item_id = $2`,
+    [companyId, itemId],
+  );
+  for (const c of r.rows) {
+    const names = [normText(c.name_ar), normText(c.name_tr)].filter(Boolean);
+    const existingCode = normCode(c.color_code);
+    if (!existingCode) continue;
+    if (names.includes(name) && existingCode !== code) {
+      return `اللون «${colorName}» مستخدم ضمن هذه الخامة بكود «${c.color_code}» — الكود «${colorCode}» يخالف قاعدة: لكل لون كود واحد`;
+    }
+    if (existingCode === code && names.length && !names.includes(name)) {
+      return `كود اللون «${colorCode}» مستخدم ضمن هذه الخامة للون «${c.name_ar || c.name_tr}» — لا يجوز استخدامه للون «${colorName}»`;
+    }
+  }
+  return null;
+}

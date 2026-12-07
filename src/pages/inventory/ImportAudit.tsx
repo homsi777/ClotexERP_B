@@ -5,17 +5,10 @@ import {
   type AuditBatch, type AuditCategory, type AuditReport, type AuditRow, type UploadedFileRows,
 } from '../../lib/api/importAuditApi';
 import { parseStockWorkbook, pickDefaultSheet } from '../../lib/stockExcelImport';
+import { AUDIT_CATEGORY_LABEL, AUDIT_CONF_LABEL, buildAuditWorkbook } from '../../lib/inventory/importAuditExcel';
 
-const CATEGORY_LABEL: Record<AuditCategory, string> = {
-  MATCH: 'مطابق للمصدر',
-  WRONG_ITEM_NAME: 'اسم خامة خاطئ',
-  WRONG_ITEM_CODE: 'كود خامة خاطئ',
-  WRONG_COLOR_NAME: 'اسم لون خاطئ',
-  WRONG_COLOR_CODE: 'كود لون خاطئ',
-  MULTI: 'أكثر من مشكلة',
-  UNDETERMINED: 'تعذر تحديد المصدر',
-};
-const CONF_LABEL = { HIGH: 'عالية', MEDIUM: 'متوسطة', LOW: 'منخفضة' } as const;
+const CATEGORY_LABEL = AUDIT_CATEGORY_LABEL;
+const CONF_LABEL = AUDIT_CONF_LABEL;
 
 export default function ImportAudit() {
   const [batches, setBatches] = useState<AuditBatch[]>([]);
@@ -63,37 +56,8 @@ export default function ImportAudit() {
   const exportExcel = async () => {
     if (!report) return;
     const XLSX = await import('xlsx');
-    const wb = XLSX.utils.book_new();
-    const s = report.summary;
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([
-      ['البند', 'العدد'],
-      ['إجمالي الصفوف', s.totalRows], ['مطابقة للمصدر', s.matched],
-      ['اسم خامة خاطئ', s.wrongItemName], ['كود خامة خاطئ', s.wrongItemCode],
-      ['اسم لون خاطئ', s.wrongColorName], ['كود لون خاطئ', s.wrongColorCode],
-      ['أكثر من مشكلة', s.multiIssue], ['تعذر تحديد المصدر', s.undetermined],
-      ['اللوط مختلف', s.lotMismatch], ['الكمية تغيّرت بعد الاستيراد (معلومة)', s.qtyChangedSinceImport],
-      ['عليها حركات لاحقة', s.withLaterMovements], ['الملف المرفوع يخالف السجل', s.uploadedFileMismatch],
-      [], ...report.notes.map((n) => [n]),
-    ]), 'ملخص');
-    const rowsOut = report.rows.filter((r) => r.category !== 'MATCH').map((r) => ({
-      'الباركود': r.barcode, 'ملف الاستيراد': r.fileName, 'رقم الصف': r.rowNo, 'النتيجة': CATEGORY_LABEL[r.category],
-      'الخامة الحالية': r.current.itemName, 'كود الخامة الحالي': r.current.itemCode,
-      'اللون الحالي': r.current.colorName, 'كود اللون الحالي': r.current.colorCode, 'اللوط الحالي': r.current.lotNo,
-      'الخامة الصحيحة': r.expected.itemName, 'كود الخامة الصحيح': r.expected.itemCode,
-      'اللون الصحيح': r.expected.colorName, 'كود اللون الصحيح': r.expected.colorCode, 'اللوط الصحيح': r.expected.lotNo,
-      'الكمية الأصلية': r.qtyOriginal, 'الكمية الحالية': r.qtyCurrent ?? '', 'الوحدة': r.expected.unit,
-      'الحالة': r.rollStatus ?? '', 'المستودع': r.warehouse ?? '', 'حركات لاحقة': r.laterMovements,
-      'السبب': r.reason, 'الموثوقية': CONF_LABEL[r.confidence],
-    }));
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rowsOut), 'الأتواب');
-    const merged: Array<Record<string, string | number>> = [];
-    for (const g of report.mergedItems) for (const f of g.foreign) merged.push({
-      'الخامة الحالية': g.itemName, 'الكود': g.itemCode, 'أتواب صحيحة': g.correctRolls,
-      'الخامة الصحيحة للأتواب الأجنبية': f.expectedItemName, 'كودها': f.expectedItemCode, 'عدد الأتواب': f.rolls,
-      'أمتار': f.meters, 'كيلو': f.kg, 'الوجهة موجودة': f.targetItemId ? 'نعم' : 'لا (تحتاج إنشاء)',
-    });
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(merged), 'خامات مدمجة خطأ');
-    XLSX.writeFile(wb, `import-audit-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    const wb = buildAuditWorkbook(XLSX as never, report);
+    XLSX.writeFile(wb as never, `import-audit-${new Date().toISOString().slice(0, 10)}.xlsx`);
   };
 
   const s = report?.summary;
@@ -146,7 +110,8 @@ export default function ImportAudit() {
         <>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-sm">
             {([
-              ['إجمالي الصفوف', s.totalRows, ''], ['مطابقة للمصدر', s.matched, 'text-emerald-700'],
+              ['الأتواب المدقَّقة', s.auditedRolls, ''], ['مطابقة للمصدر', s.matched, 'text-emerald-700'],
+              ['غير مطابقة (بلا تكرار)', s.affectedRolls, 'text-rose-700'],
               ['اسم خامة خاطئ', s.wrongItemName, 'text-rose-700'], ['كود خامة خاطئ', s.wrongItemCode, 'text-rose-700'],
               ['اسم لون خاطئ', s.wrongColorName, 'text-rose-700'], ['كود لون خاطئ', s.wrongColorCode, 'text-rose-700'],
               ['أكثر من مشكلة', s.multiIssue, 'text-rose-700'], ['تعذر تحديد المصدر', s.undetermined, 'text-amber-700'],
@@ -159,8 +124,25 @@ export default function ImportAudit() {
               </div>
             ))}
           </div>
+          <div className="text-xs text-gray-600">العدّادات التفصيلية (أسماء/أكواد خامات وألوان) متداخلة؛ المتأثر الدقيق = «غير مطابقة (بلا تكرار)» = حصري: اسم خامة {s.exclusive.itemNameOnly} + كود خامة {s.exclusive.itemCodeOnly} + اسم لون {s.exclusive.colorNameOnly} + كود لون {s.exclusive.colorCodeOnly} + أكثر من مشكلة {s.exclusive.multiIssue}.</div>
 
           <ul className="text-xs text-gray-600 list-disc pr-5">{report.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>
+
+          <div className="bg-white border rounded-xl p-3">
+            <div className="font-bold text-sm mb-2">تغطية سجلات الاستيراد ({report.coverage.length} دفعة) — {report.coverage.filter((c) => c.needsUpload).length} تحتاج رفع الملف الأصلي</div>
+            <div className="overflow-auto max-h-48">
+              <table className="w-full text-xs border-collapse">
+                <thead className="bg-gray-100"><tr>{['الملف', 'التاريخ', 'صفوف', 'مرتبطة بتوب', 'أتواب بلا مصدر', 'التغطية', 'ملاحظة'].map((h) => <th key={h} className="border px-1 text-right">{h}</th>)}</tr></thead>
+                <tbody>{report.coverage.map((c) => (
+                  <tr key={c.batchId} className={c.needsUpload ? 'bg-amber-50' : ''}>
+                    <td className="border px-1">{c.fileName}</td><td className="border px-1">{new Date(c.createdAt).toLocaleDateString('ar')}</td>
+                    <td className="border px-1">{c.rows}</td><td className="border px-1">{c.rowsLinkedToRoll}</td><td className="border px-1">{c.rollsWithoutSourceRow}</td>
+                    <td className="border px-1">{c.level}</td><td className="border px-1">{c.note}</td>
+                  </tr>))}</tbody>
+              </table>
+            </div>
+            <div className="text-xs text-gray-600 mt-2">تعارضات ألوان/أكواد قائمة بالمخزون: {report.conflictingClassifications.length} · خامات مكررة (اسم+كود): {report.duplicateItems.length}</div>
+          </div>
 
           <div className="bg-white border rounded-xl p-3">
             <div className="font-bold text-sm mb-2 flex items-center gap-2">

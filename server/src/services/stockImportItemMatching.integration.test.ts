@@ -79,6 +79,18 @@ test('stock import item matching: a shared generic code (DYED) never merges diff
     const red2 = await findOrCreateColor(client, company, 'أحمر', 'R2');  // نفس الاسم، كود مختلف ← لون مستقل
     assert.ok(red && wine && red2 && new Set([red, wine, red2]).size === 3);
     assert.equal(await findOrCreateColor(client, company, 'أحمر', 'r1'), red);
+
+    // 9) قاعدة الشجرة عند الإدخال: ضمن الخامة لكل لون كود واحد، ولكل كود لون واحد. لا يُنشأ تعارض جديد.
+    const { findColorConflictForItem } = await import('../utils/classificationConflict.js');
+    const whId = (await q("INSERT INTO warehouses(company_id,code,name) VALUES ($1,'W1','w') RETURNING id", [company]))[0].id;
+    const itemC = (await q("INSERT INTO fabric_items(company_id,internal_code,supplier_code,name) VALUES ($1,'MOS-2601','2601','MOSOLIN LINEN') RETURNING id", [company]))[0].id;
+    const cV1 = (await q("INSERT INTO fabric_colors(company_id,name_ar,color_code) VALUES ($1,'بيج','V1') RETURNING id", [company]))[0].id;
+    await q("INSERT INTO fabric_rolls(company_id,barcode,item_id,color_id,warehouse_id,length_m) VALUES ($1,'CF1',$2,$3,$4,10)", [company, itemC, cV1, whId]);
+    assert.equal(await findColorConflictForItem(client, company, itemC, 'بيج', 'V1'), null, 'نفس الزوج: لا تعارض');
+    assert.match((await findColorConflictForItem(client, company, itemC, 'بيج', 'V4')) ?? '', /لكل لون كود واحد/);
+    assert.match((await findColorConflictForItem(client, company, itemC, 'أصفر', 'V1')) ?? '', /لا يجوز استخدامه/);
+    assert.equal(await findColorConflictForItem(client, company, itemC, 'أصفر', 'V4'), null, 'لون وكود جديدان');
+    assert.equal(await findColorConflictForItem(client, company, itemC, 'بيج', ''), null, 'بلا كود: لا ادّعاء');
   } finally {
     await db.query('ROLLBACK');
     await db.end();

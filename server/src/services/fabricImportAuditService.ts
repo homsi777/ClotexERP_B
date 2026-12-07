@@ -85,7 +85,24 @@ export interface AuditReport {
   generatedAt: string;
   readOnly: true;
   batches: Array<{ batchId: string; fileName: string; createdAt: string; status: string; rowCount: number; matchedUploadedFile: string | null }>;
+  /** تغطية السجلات: أي الدفعات يمكن تدقيقها بثقة وأيها يحتاج إعادة رفع الملف الأصلي. */
+  coverage: Array<{
+    batchId: string; fileName: string; createdAt: string; status: string; shape: 'STOCK' | 'PURCHASE' | 'NONE';
+    rows: number; rowsWithSource: number; rowsLinkedToRoll: number; rollsReferencingBatch: number; rollsWithoutSourceRow: number;
+    level: 'FULL' | 'PARTIAL' | 'NONE'; needsUpload: boolean; note: string;
+  }>;
+  /** تعارضات قائمة بالمخزون الحالي (ليست من هذا الاستيراد فقط). */
+  conflictingClassifications: Array<{ kind: 'COLOR_MULTI_CODE' | 'CODE_MULTI_COLOR'; itemName: string; itemCode: string; subject: string; values: string[]; rolls: number }>;
+  duplicateItems: Array<{ name: string; code: string; itemIds: string[]; rolls: number }>;
   summary: {
+    /** الأتواب المدقَّقة بلا تكرار (توب واحد = مرة واحدة). */
+    auditedRolls: number;
+    /** أتواب لها تصنيف خاطئ بأي شكل — بلا تكرار. = المجموع الدقيق للمتأثر. */
+    affectedRolls: number;
+    /** عدّادات حصرية (تجمع إلى affectedRolls): مشكلة واحدة فقط لكل توب، أو multiIssue. */
+    exclusive: { itemNameOnly: number; itemCodeOnly: number; colorNameOnly: number; colorCodeOnly: number; multiIssue: number };
+    duplicateRollLinks: number;
+    /** الأعداد التفصيلية أدناه متداخلة: توب بمشكلتين يظهر في عدّادين. */
     totalRows: number;
     matched: number;
     wrongItemName: number;
@@ -110,6 +127,7 @@ interface DbRow {
   batch_id: string;
   row_no: number;
   raw_data: Record<string, unknown> | null;
+  normalized_data: Record<string, unknown> | null;
   row_status: string;
   row_errors: unknown;
   file_name: string;
@@ -138,8 +156,16 @@ interface DbRow {
 const s = (v: unknown) => String(v ?? '').trim();
 const n = (v: unknown) => { const x = Number(v); return Number.isFinite(x) ? x : 0; };
 
-function sourceFromRaw(raw: Record<string, unknown> | null): AuditSource {
+function sourceFromRaw(raw: Record<string, unknown> | null, normalized?: Record<string, unknown> | null): AuditSource {
   const r = raw ?? {};
+  if (!('itemName' in r) && normalized && 'materialName' in normalized) {
+    // استيراد فاتورة مشتريات Excel: المصدر هو الصف المطبَّع (قد يكون كود الخامة أُعيد تفسيره عند الاستيراد)
+    return {
+      itemName: s(normalized.materialName), itemCode: s(normalized.supplierMaterialCode) || s(normalized.internalMaterialCode),
+      colorName: s(normalized.colorName), colorNameTr: s(normalized.colorNameTr), colorCode: s(normalized.colorCode) || s(normalized.supplierColorCode),
+      lotNo: '', quantity: n(normalized.lengthM ?? normalized.quantity), unit: 'متر', barcode: s(normalized.barcode),
+    };
+  }
   return {
     itemName: s(r.itemName), itemCode: s(r.itemCode),
     colorName: s(r.colorName), colorNameTr: s(r.colorNameTr), colorCode: s(r.colorCode),
@@ -156,7 +182,7 @@ export async function listAuditableBatches(companyId: string, db: Queryable = ge
      FROM purchase_import_batches b
      LEFT JOIN warehouses w ON w.id = b.warehouse_id
      WHERE b.company_id = $1
-       AND EXISTS (SELECT 1 FROM purchase_import_rows r WHERE r.batch_id = b.id AND r.raw_data ? 'itemName')
+       AND EXISTS (SELECT 1 FROM purchase_import_rows r WHERE r.batch_id = b.id AND (r.raw_data ? 'itemName' OR r.normalized_data ? 'materialName'))
      ORDER BY b.created_at DESC
      LIMIT 500`,
     [companyId],
@@ -179,7 +205,7 @@ export async function runImportAudit(
   if (files.length) {
     const named = await pool.query(
       `SELECT id, file_name, status, created_at FROM purchase_import_batches
-       WHERE company_id = $1 AND EXISTS (SELECT 1 FROM purchase_import_rows r WHERE r.batch_id = purchase_import_batches.id AND r.raw_data ? 'itemName')
+       WHERE company_id = $1 AND EXISTS (SELECT 1 FROM purchase_import_rows r WHERE r.batch_id = purchase_import_batches.id AND (r.raw_data ? 'itemName' OR r.normalized_data ? 'materialName'))
        ORDER BY created_at DESC`,
       [companyId],
     );
@@ -200,10 +226,10 @@ export async function runImportAudit(
 
   // 2) صفوف الاستيراد وتصنيف أتوابها الحالي (قراءة فقط)
   const params: unknown[] = [companyId];
-  let where = `r.company_id = $1 AND r.raw_data ? 'itemName'`;
+  let where = `r.company_id = $1 AND (r.raw_data ? 'itemName' OR r.normalized_data ? 'materialName')`;
   if (wanted.size) { params.push([...wanted]); where += ` AND r.batch_id = ANY($2::uuid[])`; }
   const dbRes = await pool.query(
-    `SELECT r.id AS row_id, r.batch_id, r.row_no, r.raw_data, r.status AS row_status, r.errors AS row_errors,
+    `SELECT r.id AS row_id, r.batch_id, r.row_no, r.raw_data, r.normalized_data, r.status AS row_status, r.errors AS row_errors,
             b.file_name, b.status AS batch_status, b.created_at AS batch_created_at, b.extracted_metadata,
             fr.id AS roll_id, fr.barcode, fr.length_m, fr.status AS roll_status, fr.lot_no AS roll_lot, fr.entry_basis,
             it.id AS item_id, it.name AS item_name, it.internal_code, it.supplier_code,
@@ -249,7 +275,8 @@ export async function runImportAudit(
   const out: AuditRowOut[] = [];
   let uploadedFileMismatch = 0;
   for (const d of dbRows) {
-    const stored = sourceFromRaw(d.raw_data);
+    const stored = sourceFromRaw(d.raw_data, d.normalized_data);
+    const purchaseShape = !(d.raw_data && 'itemName' in d.raw_data);
     const up = uploadedBySlot.get(`${d.batch_id}:${d.row_no}`);
     const expectedSrc: AuditSource = up
       ? { itemName: s(up.row.itemName), itemCode: s(up.row.itemCode), colorName: s(up.row.colorName), colorNameTr: s(up.row.colorNameTr),
@@ -293,6 +320,9 @@ export async function runImportAudit(
       confidence = 'MEDIUM';
       uploadedFileMismatch += 1;
       reason += ' — الملف المرفوع يختلف عن الصف المخزَّن بسجل الاستيراد (اعتُمد الملف)';
+    } else if (!up && purchaseShape) {
+      confidence = 'MEDIUM';
+      reason += ' — استيراد فاتورة مشتريات: المصدر الصف المطبَّع (قد يُعاد تفسير كود الخامة عند الاستيراد)';
     } else if (!up && layout && layout !== 'flat_item_color_qty') {
       confidence = 'MEDIUM';
       reason += ' — تخطيط ملف غير صريح الأعمدة (قد يعيد السيرفر تفسير الأكواد)';
@@ -314,6 +344,32 @@ export async function runImportAudit(
       rollStatus: d.roll_status, warehouse: d.warehouse_name, laterMovements: later,
       category: verdict.category, issues: verdict.issues, lotMismatch: verdict.lotMismatch,
       reason, confidence,
+    });
+  }
+
+  // 3ب) أتواب مرتبطة بدفعة استيراد لكن بلا صف مصدر في السجل → تعذّر تحديد المصدر (تحتاج رفع الملف الأصلي)
+  const unlinked = await pool.query(
+    `SELECT fr.id AS roll_id, fr.barcode, fr.length_m, fr.status, fr.lot_no, fr.import_batch_id AS batch_id,
+            b.file_name, it.name AS item_name, it.internal_code, it.supplier_code, c.name_ar, c.name_tr, c.color_code, w.name AS warehouse_name
+     FROM fabric_rolls fr
+     JOIN purchase_import_batches b ON b.id = fr.import_batch_id
+     JOIN fabric_items it ON it.id = fr.item_id
+     LEFT JOIN fabric_colors c ON c.id = fr.color_id
+     LEFT JOIN warehouses w ON w.id = fr.warehouse_id
+     WHERE fr.company_id = $1 ${wanted.size ? 'AND fr.import_batch_id = ANY($2::uuid[])' : ''}
+       AND NOT EXISTS (SELECT 1 FROM purchase_import_rows x WHERE x.created_roll_id = fr.id)
+     LIMIT 100000`,
+    wanted.size ? [companyId, [...wanted]] : [companyId],
+  );
+  for (const u of unlinked.rows as Array<Record<string, string | null>>) {
+    out.push({
+      fileName: s(u.file_name), batchId: s(u.batch_id), rowNo: 0, barcode: s(u.barcode), rollId: s(u.roll_id),
+      current: { itemName: s(u.item_name), itemCode: s(u.supplier_code) || s(u.internal_code), colorName: s(u.name_ar) || s(u.name_tr), colorCode: s(u.color_code), lotNo: s(u.lot_no) },
+      expected: { itemName: '', itemCode: '', colorName: '', colorCode: '', lotNo: '', quantity: 0, unit: '' },
+      qtyOriginal: 0, qtyCurrent: n(u.length_m), qtyChanged: false, rollStatus: s(u.status), warehouse: s(u.warehouse_name) || null, laterMovements: 0,
+      category: 'UNDETERMINED', issues: [], lotMismatch: false,
+      reason: 'التوب مرتبط بدفعة استيراد لكن لا صف مصدر له في السجل — ارفع ملف الدفعة الأصلي للمقارنة',
+      confidence: 'LOW', source: 'DB',
     });
   }
 
@@ -365,7 +421,20 @@ export async function runImportAudit(
   }
 
   const has = (r: AuditRowOut, i: AuditIssue) => r.issues.includes(i);
+  const rollIds = out.filter((r) => r.rollId).map((r) => r.rollId as string);
+  const distinctRolls = new Set(rollIds);
+  const affected = out.filter((r) => r.category !== 'MATCH' && r.category !== 'UNDETERMINED');
   const summary = {
+    auditedRolls: distinctRolls.size,
+    affectedRolls: new Set(affected.map((r) => r.rollId)).size,
+    exclusive: {
+      itemNameOnly: out.filter((r) => r.category === 'WRONG_ITEM_NAME').length,
+      itemCodeOnly: out.filter((r) => r.category === 'WRONG_ITEM_CODE').length,
+      colorNameOnly: out.filter((r) => r.category === 'WRONG_COLOR_NAME').length,
+      colorCodeOnly: out.filter((r) => r.category === 'WRONG_COLOR_CODE').length,
+      multiIssue: out.filter((r) => r.category === 'MULTI').length,
+    },
+    duplicateRollLinks: rollIds.length - distinctRolls.size,
     totalRows: out.length,
     matched: out.filter((r) => r.category === 'MATCH').length,
     wrongItemName: out.filter((r) => has(r, 'ITEM_NAME')).length,
@@ -386,6 +455,70 @@ export async function runImportAudit(
     b.n += 1; batchRows.set(d.batch_id, b);
   }
 
+  const cov = await pool.query(
+    `SELECT b.id, b.file_name, b.created_at, b.status,
+            count(r.id)::int AS rows,
+            (count(*) FILTER (WHERE r.raw_data ? 'itemName' OR r.normalized_data ? 'materialName'))::int AS rows_with_source,
+            count(r.created_roll_id)::int AS rows_linked,
+            coalesce(bool_or(r.raw_data ? 'itemName'), false) AS has_stock,
+            coalesce(bool_or(r.normalized_data ? 'materialName' AND NOT (r.raw_data ? 'itemName')), false) AS has_purchase,
+            (SELECT count(*) FROM fabric_rolls fr WHERE fr.import_batch_id = b.id)::int AS rolls_ref,
+            (SELECT count(*) FROM fabric_rolls fr WHERE fr.import_batch_id = b.id
+               AND NOT EXISTS (SELECT 1 FROM purchase_import_rows x WHERE x.created_roll_id = fr.id))::int AS rolls_nolink
+     FROM purchase_import_batches b LEFT JOIN purchase_import_rows r ON r.batch_id = b.id
+     WHERE b.company_id = $1
+     GROUP BY b.id ORDER BY b.created_at`,
+    [companyId],
+  );
+  const coverage = (cov.rows as Array<Record<string, any>>).map((c) => {
+    const shape: 'STOCK' | 'PURCHASE' | 'NONE' = c.has_stock ? 'STOCK' : c.has_purchase ? 'PURCHASE' : 'NONE';
+    const level: 'FULL' | 'PARTIAL' | 'NONE' = shape === 'NONE' || c.rows_linked === 0 ? 'NONE'
+      : shape === 'STOCK' && c.rolls_nolink === 0 && c.rows_linked === c.rows ? 'FULL' : 'PARTIAL';
+    const needsUpload = level !== 'FULL' && (c.rolls_ref > 0 || c.rows > 0);
+    const note = level === 'FULL' ? 'سجل كامل: صف المصدر + معرّف التوب'
+      : level === 'NONE' ? 'لا يحتفظ السجل بالصف الأصلي أو بربط التوب — ارفع ملف هذه الدفعة للمقارنة'
+      : shape === 'PURCHASE' ? 'استيراد فاتورة مشتريات: المصدر الصف المطبَّع؛ يُفضَّل رفع الملف الأصلي للتأكيد'
+      : `${c.rolls_nolink} توب بلا صف مصدر و${c.rows - c.rows_linked} صف بلا توب — ارفع الملف الأصلي`;
+    return {
+      batchId: String(c.id), fileName: String(c.file_name), createdAt: String(c.created_at), status: String(c.status), shape,
+      rows: c.rows, rowsWithSource: c.rows_with_source, rowsLinkedToRoll: c.rows_linked,
+      rollsReferencingBatch: c.rolls_ref, rollsWithoutSourceRow: c.rolls_nolink, level, needsUpload, note,
+    };
+  });
+
+  const confRes = await pool.query(
+    `WITH u AS (
+       SELECT i.name AS iname,
+              regexp_replace(coalesce(nullif(btrim(i.supplier_code), ''), i.internal_code), '^.*::', '') AS icode,
+              btrim(coalesce(nullif(btrim(c.name_ar), ''), c.name_tr)) AS cname, btrim(c.color_code) AS ccode, fr.id AS rid
+       FROM fabric_rolls fr JOIN fabric_items i ON i.id = fr.item_id JOIN fabric_colors c ON c.id = fr.color_id
+       WHERE fr.company_id = $1 AND coalesce(btrim(c.color_code), '') <> '' AND coalesce(btrim(coalesce(c.name_ar, c.name_tr)), '') <> ''
+     )
+     SELECT 'COLOR_MULTI_CODE' AS kind, min(iname) AS item_name, min(icode) AS item_code, min(cname) AS subject,
+            array_agg(DISTINCT ccode) AS vals, count(*)::int AS rolls
+     FROM u GROUP BY lower(btrim(iname)), lower(icode), lower(cname) HAVING count(DISTINCT lower(ccode)) > 1
+     UNION ALL
+     SELECT 'CODE_MULTI_COLOR', min(iname), min(icode), min(ccode), array_agg(DISTINCT cname), count(*)::int
+     FROM u GROUP BY lower(btrim(iname)), lower(icode), lower(ccode) HAVING count(DISTINCT lower(cname)) > 1
+     ORDER BY 6 DESC LIMIT 2000`,
+    [companyId],
+  );
+  const conflictingClassifications = (confRes.rows as Array<Record<string, any>>).map((c) => ({
+    kind: c.kind as 'COLOR_MULTI_CODE' | 'CODE_MULTI_COLOR', itemName: String(c.item_name), itemCode: String(c.item_code),
+    subject: String(c.subject), values: (c.vals as string[]) ?? [], rolls: c.rolls,
+  }));
+
+  const dupRes = await pool.query(
+    `SELECT min(i.name) AS name, min(regexp_replace(coalesce(nullif(btrim(i.supplier_code), ''), i.internal_code), '^.*::', '')) AS code,
+            array_agg(i.id) AS ids,
+            (SELECT count(*) FROM fabric_rolls fr WHERE fr.item_id = ANY(array_agg(i.id)))::int AS rolls
+     FROM fabric_items i WHERE i.company_id = $1 AND i.is_active = true
+     GROUP BY lower(btrim(i.name)), lower(regexp_replace(coalesce(nullif(btrim(i.supplier_code), ''), i.internal_code), '^.*::', ''))
+     HAVING count(*) > 1 ORDER BY 4 DESC LIMIT 2000`,
+    [companyId],
+  );
+  const duplicateItems = (dupRes.rows as Array<Record<string, any>>).map((d) => ({ name: String(d.name), code: String(d.code), itemIds: d.ids as string[], rolls: d.rolls }));
+
   notes.push('تقرير قراءة فقط: لم يُعدَّل أي توب أو تصنيف. الربط بين صف الملف والتوب يتم بمعرّف التوب المسجَّل وقت الاستيراد وليس بالطول.');
   notes.push('اختلاف الكمية المتبقية أو الحالة عن الأصل ليس خطأ استيراد (بيع/حجز/نقل/قص لاحق)؛ يُعرض كمعلومة فقط.');
   notes.push('الاستيرادات من فواتير المشتريات (تنسيق صفوف مختلف) غير مشمولة بعد.');
@@ -393,6 +526,9 @@ export async function runImportAudit(
   return {
     generatedAt: new Date().toISOString(),
     readOnly: true,
+    coverage,
+    conflictingClassifications,
+    duplicateItems,
     batches: [...batchRows.entries()].map(([batchId, b]) => ({
       batchId, fileName: b.fileName, createdAt: b.createdAt, status: b.status, rowCount: b.n,
       matchedUploadedFile: matchedFileByBatch.get(batchId) ?? null,

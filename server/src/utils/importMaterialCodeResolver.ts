@@ -78,6 +78,11 @@ export function reconcileImportMaterialAndColorCodes(input: {
   internalMaterialCode?: string;
   supplierMaterialCode?: string;
   colorCode?: string;
+  /**
+   * مسار استيراد فواتير المشتريات: الكود التجاري الوارد بعمود كود الخامة لا يُسقَط أبداً بسبب شكله
+   * (رقم قصير مثل 601). قد يُنسخ إلى كود اللون عند غيابه، لكن كود الخامة يبقى كما ورد.
+   */
+  keepMaterialCode?: boolean;
 }): SanitizedImportMaterialFields {
   const internalRaw = cleanString(input.internalMaterialCode);
   const supplierRaw = cleanString(input.supplierMaterialCode);
@@ -106,10 +111,10 @@ export function reconcileImportMaterialAndColorCodes(input: {
       colorCode = materialCode;
       swappedColorFromMaterial = true;
     }
-    materialCode = '';
+    if (!input.keepMaterialCode) materialCode = '';
   }
 
-  if (materialCode && colorCode && materialCode === colorCode && looksLikeLikelyColorCode(materialCode)) {
+  if (!input.keepMaterialCode && materialCode && colorCode && materialCode === colorCode && looksLikeLikelyColorCode(materialCode)) {
     materialCode = '';
     swappedColorFromMaterial = true;
   }
@@ -127,9 +132,11 @@ export function sanitizeNormalizedImportRow(
     internalMaterialCode: internal,
     supplierMaterialCode: supplier,
     colorCode: cleanString(nd.colorCode),
+    keepMaterialCode: true,
   });
 
   if (reconciled.swappedColorFromMaterial) {
+    // رقم الفاريانت التركي (DesenAdi + VaryantNo): الداخلي هنا ليس كوداً تجارياً للخامة فيُفرَّغ.
     if (
       supplier
       && looksLikeUniqueDesignSku(supplier)
@@ -138,14 +145,8 @@ export function sanitizeNormalizedImportRow(
       && !looksLikeUniqueDesignSku(internal)
     ) {
       nd.internalMaterialCode = null;
-    } else if (internal && !supplier) {
-      nd.internalMaterialCode = null;
-    } else if (supplier) {
-      nd.supplierMaterialCode = null;
-    } else {
-      nd.supplierMaterialCode = null;
-      nd.internalMaterialCode = null;
     }
+    // غير ذلك: الكود التجاري لا يُمسح أبداً (مثل 601) — يُكمَّل كود اللون فقط عند غيابه.
     if (reconciled.colorCode) {
       nd.colorCode = reconciled.colorCode;
     }

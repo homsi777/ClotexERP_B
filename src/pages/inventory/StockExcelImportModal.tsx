@@ -324,6 +324,20 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
   const unresolvedConflicts = activeSheet
     ? activeSheet.classificationConflicts.filter((c) => !conflictDecisions[conflictKey(c)]).length
     : 0;
+  const excludedForReview = useMemo(
+    () => (activeSheet ? applyConflictDecisions(activeSheet.rows, activeSheet.classificationConflicts, conflictDecisions).excludedRows : []),
+    [activeSheet, conflictDecisions],
+  );
+  const downloadExcludedRows = useCallback(async () => {
+    const XLSX = await import('xlsx');
+    const ws = XLSX.utils.json_to_sheet(excludedForReview.map((r) => ({
+      'الخامة': r.itemName, 'كود الخامة': r.itemCode, 'اللون': r.colorName || r.colorNameTr, 'كود اللون': r.colorCode,
+      'اللوط': r.lotNo, 'الكمية': r.quantity, 'الوحدة': r.unit, 'الباركود': r.barcode, 'رقم الصف بالملف': r.rowIndex,
+    })));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'للمراجعة');
+    XLSX.writeFile(wb, `excluded-rows-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  }, [excludedForReview]);
   const importAllowed = Boolean(
     activeSheet &&
     unresolvedConflicts === 0 &&
@@ -815,7 +829,7 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
                     {activeSheet.classificationConflicts.map((c) => {
                       const key = conflictKey(c);
                       const d = conflictDecisions[key];
-                      const value = !d ? '' : d.mode === 'set' ? `set:${d.value}` : d.mode;
+                      const value = !d ? '' : d.mode === 'set' ? `set:${d.value}` : 'exclude';
                       return (
                         <li key={key} className="flex flex-wrap items-center gap-2 bg-white/70 rounded p-1.5">
                           <span className="font-semibold">{c.itemName}{c.itemCode ? ` / ${c.itemCode}` : ''}</span>
@@ -832,13 +846,12 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
                               const v = e.target.value;
                               setConflictDecisions((prev) => ({
                                 ...prev,
-                                [key]: !v ? undefined : v === 'keep' ? { mode: 'keep' } : v === 'exclude' ? { mode: 'exclude' } : { mode: 'set', value: v.slice(4) },
+                                [key]: !v ? undefined : v === 'exclude' ? { mode: 'exclude' } : { mode: 'set', value: v.slice(4) },
                               }));
                             }}
                           >
                             <option value="">— اختر القرار —</option>
-                            <option value="keep">استيراد كما ورد (يبقيان منفصلين)</option>
-                            <option value="exclude">استبعاد الصفوف المتعارضة</option>
+                            <option value="exclude">استبعاد الصفوف المتعارضة (تُحفظ للمراجعة)</option>
                             {c.values.map((v) => (
                               <option key={v} value={`set:${v}`}>
                                 {c.kind === 'COLOR_MULTI_CODE' ? `توحيد الكود على ${v}` : `توحيد اللون على «${v}»`}

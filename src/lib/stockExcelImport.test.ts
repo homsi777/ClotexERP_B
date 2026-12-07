@@ -100,10 +100,7 @@ if (fs.existsSync(halab15)) {
   const ex = applyConflictDecisions(rows, conflicts, { [conflictKey(byCode)]: { mode: 'exclude' } });
   assert.equal(ex.excluded, 2);
   assert.equal(ex.rows.length, 2);
-  // الإبقاء كما هو
-  const keep = applyConflictDecisions(rows, conflicts, { [conflictKey(byName)]: { mode: 'keep' }, [conflictKey(byCode)]: { mode: 'keep' } });
-  assert.equal(keep.rows.length, 4);
-  assert.equal(keep.modified + keep.excluded, 0);
+  assert.equal(ex.excludedRows.length, 2, 'الصفوف المستبعدة تُعاد للمراجعة');
 }
 
 console.log('stockExcelImport.test.ts: OK');

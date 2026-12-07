@@ -2,6 +2,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import type { PoolClient } from 'pg';
 import { getPool } from '../db/pool.js';
 import { resolveFabricColorForImport } from '../utils/importColorResolver.js';
+import { findColorConflictForItem } from '../utils/classificationConflict.js';
 import { findFabricItemByNameAndCode, resolveFabricItemInternalCode } from '../utils/fabricItemIdentity.js';
 import { cleanString } from '../utils/importColumnDetector.js';
 import { sanitizeStockImportRow } from '../utils/importMaterialCodeResolver.js';
@@ -656,6 +657,9 @@ export async function advanceStockImportBatch(
 
         const item = await ensureItem(client, companyId, batch.supplier_id ?? null, prepared, rowRec.row_no);
         if (item.created) createdItems += 1;
+        // لا نُنشئ تعارضاً جديداً بالتصنيفات المعتمدة حتى لو وافق المستخدم على ملف متعارض: الصف يبقى بحالة خطأ للمراجعة.
+        const conflict = await findColorConflictForItem(client, companyId, item.id, prepared.colorName || prepared.colorNameTr, prepared.colorCode);
+        if (conflict) throw new Error(`الصف ${rowRec.row_no}: تعارض تصنيف — ${conflict}`);
         await applyImportSeason(client, companyId, item.id, original);
 
         const importNd = {
