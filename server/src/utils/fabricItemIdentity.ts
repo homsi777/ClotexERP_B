@@ -6,12 +6,21 @@ function norm(value: string): string {
   return value.trim().toLowerCase();
 }
 
+/**
+ * المرحلة جزء من الهوية: عند تحديدها لا يُطابَق إلا نفس المرحلة، أو خامة غير مصنّفة المرحلة (قديمة) لا تحوي أتواباً
+ * في مستودع من المرحلة المعاكسة. بلا مرحلة ← السلوك القديم.
+ */
+export const stageMatchSql = (p: number) => `($P::text IS NULL OR fabric_stage = $P::text OR (fabric_stage IS NULL AND NOT EXISTS (
+  SELECT 1 FROM fabric_rolls fr JOIN warehouses w ON w.id = fr.warehouse_id
+   WHERE fr.item_id = fabric_items.id AND w.fabric_stage IS NOT NULL AND w.fabric_stage <> $P::text)))`.replaceAll('$P', '$' + p);
+
 /** Safe identity: material name + design code (CLO-2 under WİNTER ≠ CLO-2 under ASTRLI). */
 export async function findFabricItemByNameAndCode(
   db: Pick<PoolClient, 'query'>,
   companyId: string,
   materialName: string,
   designCode: string,
+  stage?: 'RAW' | 'FINISHED' | null,
 ): Promise<{ id: string; internal_code: string } | null> {
   const name = materialName.trim();
   const code = designCode.trim();
@@ -25,9 +34,10 @@ export async function findFabricItemByNameAndCode(
          lower(trim(internal_code))=lower(trim($3))
          OR lower(trim(coalesce(supplier_code, '')))=lower(trim($3))
        )
-     ORDER BY created_at ASC
+       AND ${stageMatchSql(4)}
+     ORDER BY (fabric_stage IS NULL), created_at ASC
      LIMIT 1`,
-    [companyId, name, code],
+    [companyId, name, code, stage ?? null],
   );
   return r.rows[0] ?? null;
 }

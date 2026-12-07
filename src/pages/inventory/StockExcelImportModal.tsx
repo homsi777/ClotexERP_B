@@ -186,6 +186,7 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
   const [seasonByGroup, setSeasonByGroup] = useState<Record<string, ImportClass>>({});
   const [seasonOverwrite, setSeasonOverwrite] = useState(false);
   const [seasonConflicts, setSeasonConflicts] = useState(0);
+  const [missingStage, setMissingStage] = useState(0);
   const [sourceType, setSourceType] = useState<'OPENING_STOCK' | 'DIRECT_STOCK_IMPORT' | 'PURCHASE_INVOICE'>('OPENING_STOCK');
 
   // Import flow state
@@ -397,6 +398,7 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
             ...r,
             ...(c.season !== 'UNCLASSIFIED' ? { season: c.season, seasonOverwrite } : {}),
             ...(c.patternId ? { patternId: c.patternId, patternOverwrite: seasonOverwrite } : {}),
+            ...(c.fabricStage ? { fabricStage: c.fabricStage } : {}),
           };
         }),
       } satisfies {
@@ -672,6 +674,7 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
                   overwrite={seasonOverwrite}
                   onOverwriteChange={setSeasonOverwrite}
                   onConflictsChange={setSeasonConflicts}
+                  onMissingStageChange={setMissingStage}
                 />
               )}
 
@@ -1128,7 +1131,7 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
               <button
                 type="button"
                 onClick={handleConfirmImport}
-                disabled={!preview || !activeSheet || !importAllowed || importing || parsing}
+                disabled={!preview || !activeSheet || !importAllowed || importing || parsing || missingStage > 0}
                 className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-bold hover:bg-emerald-700 transition disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-2"
               >
                 {importing ? (

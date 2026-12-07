@@ -4,7 +4,8 @@ import { listPatterns, lookupItemSeasons, SEASON_LABELS, SEASON_ORDER, type Fabr
 
 export interface SeasonGroupRow { itemName: string; itemCode?: string; quantity?: number; unit?: string }
 /** تصنيف خامة/كود بالاستيراد: الموسم والنمط محوران مستقلان (patternId=null = غير مصنف). */
-export interface ImportClass { season: FabricSeason; patternId: string | null }
+export type ImportStage = 'RAW' | 'FINISHED';
+export interface ImportClass { season: FabricSeason; patternId: string | null; fabricStage: ImportStage | null }
 
 export const seasonGroupKey = (name: string, code?: string) => `${String(name).trim().toLowerCase()}||${String(code ?? '').trim().toLowerCase()}`;
 
@@ -16,15 +17,17 @@ interface Props {
   overwrite: boolean;
   onOverwriteChange: (v: boolean) => void;
   onConflictsChange?: (n: number) => void;
+  /** عدد الخامات/الأكواد بلا نوع قماش (خام/جاهز) — الاستيراد ممنوع حتى يصير 0. */
+  onMissingStageChange?: (n: number) => void;
 }
 
-const UNC: ImportClass = { season: 'UNCLASSIFIED', patternId: null };
+const UNC: ImportClass = { season: 'UNCLASSIFIED', patternId: null, fabricStage: null };
 
 /**
  * تصنيف الموسم ونمط القماش ضمن معاينة الاستيراد الحالية (داخلي، بلا أعمدة إضافية بالملف): يجمع الخامات وأكوادها
  * بسطر واحد مع عدد الأتواب والكميات، ولكل سطر قائمتا موسم ونمط، مع أدوات جماعية مستقلة وملخص قبل التأكيد.
  */
-export const SeasonImportPanel: React.FC<Props> = ({ rows, value, onChange, overwrite, onOverwriteChange, onConflictsChange }) => {
+export const SeasonImportPanel: React.FC<Props> = ({ rows, value, onChange, overwrite, onOverwriteChange, onConflictsChange, onMissingStageChange }) => {
   const [patterns, setPatterns] = useState<FabricPattern[]>([]);
   useEffect(() => { void listPatterns().then(setPatterns).catch(() => setPatterns([])); }, []);
 
@@ -62,7 +65,7 @@ export const SeasonImportPanel: React.FC<Props> = ({ rows, value, onChange, over
         const k = seasonGroupKey(x.name, x.code);
         m[k] = { season: x.season, patternId: x.patternId };
         // الكود الموجود: يظهر تصنيفه الحالي تلقائياً كاختيار مبدئي (لا يتغير دون تأكيد)
-        if (x.season) init[k] = { season: x.season, patternId: x.patternId ?? null };
+        if (x.season) init[k] = { season: x.season, patternId: x.patternId ?? null, fabricStage: null };
       }
       setExisting(m);
       if (Object.keys(init).length) onChange({ ...init, ...value });
@@ -89,6 +92,8 @@ export const SeasonImportPanel: React.FC<Props> = ({ rows, value, onChange, over
     return Boolean(seasonDiff || patternDiff);
   }).length;
   useEffect(() => { onConflictsChange?.(conflicts); }, [conflicts, onConflictsChange]);
+  const missingStage = all.filter((p) => !clsOf(p.name, p.code).fabricStage).length;
+  useEffect(() => { onMissingStageChange?.(missingStage); }, [missingStage, onMissingStageChange]);
 
   const tally = (pick: (c: ImportClass) => string | null) => {
     const m = new Map<string, { items: number; rolls: number; meters: number; kg: number }>();
@@ -109,6 +114,14 @@ export const SeasonImportPanel: React.FC<Props> = ({ rows, value, onChange, over
     </span>
   );
 
+  const StageSel = ({ v, onPick }: { v: ImportStage | null; onPick: (s: ImportStage | null) => void }) => (
+    <select value={v ?? ''} onChange={(e) => onPick((e.target.value || null) as ImportStage | null)} aria-label="نوع القماش"
+      className={`rounded-lg border bg-white px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 ${v ? 'border-slate-300' : 'border-red-400'}`}>
+      <option value="">— اختر —</option>
+      <option value="RAW">خام</option>
+      <option value="FINISHED">جاهز</option>
+    </select>
+  );
   const SeasonSel = ({ v, onPick }: { v: FabricSeason; onPick: (s: FabricSeason) => void }) => (
     <select value={v} onChange={(e) => onPick(e.target.value as FabricSeason)} aria-label="الموسم"
       className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
@@ -131,6 +144,12 @@ export const SeasonImportPanel: React.FC<Props> = ({ rows, value, onChange, over
         <p className="text-xs text-slate-500">اختياري — لا يظهر في أي مستند أو ستيكر. غير المحدد يبقى «غير مصنف». لا حاجة للتعامل مع كل توب.</p>
       </div>
 
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 p-2">
+        <span className="text-xs font-bold text-rose-800">نوع القماش (إلزامي):</span>
+        <button type="button" onClick={() => patchMany(all, { fabricStage: 'RAW' })} className="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-bold text-stone-800 hover:bg-stone-100">الكل خام</button>
+        <button type="button" onClick={() => patchMany(all, { fabricStage: 'FINISHED' })} className="rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-50">الكل جاهز</button>
+        {missingStage > 0 && <span className="text-xs font-bold text-red-700">{missingStage} خامة/كود بلا نوع — حدّده قبل الاستيراد</span>}
+      </div>
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs font-bold text-slate-500">الموسم للكل:</span>
         <button type="button" onClick={() => patchMany(all, { season: 'SUMMER' })} className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-800 hover:bg-amber-100"><Sun className="h-3.5 w-3.5" />الكل صيفي</button>
@@ -161,6 +180,7 @@ export const SeasonImportPanel: React.FC<Props> = ({ rows, value, onChange, over
               <th className="p-2 text-right">الكود</th>
               <th className="p-2 text-right">الأتواب</th>
               <th className="p-2 text-right">الحالي</th>
+              <th className="p-2 text-right">النوع</th>
               <th className="p-2 text-right">الموسم</th>
               <th className="p-2 text-right">النمط</th>
             </tr>
@@ -178,6 +198,17 @@ export const SeasonImportPanel: React.FC<Props> = ({ rows, value, onChange, over
                   <td className="p-2">{c.rolls}</td>
                   <td className="p-2 text-xs text-slate-500">
                     {cur === undefined ? '…' : cur.season === null ? 'جديدة' : `${SEASON_LABELS[cur.season]}${curPattern ? ` · ${curPattern}` : ''}`}
+                  </td>
+                  <td className="p-2">
+                    <div className="flex items-center gap-2">
+                      <StageSel v={cls.fabricStage} onPick={(st) => patchMany([{ name: g.name, code: c.code }], { fabricStage: st })} />
+                      {g.codes.length > 1 && i === 0 && (
+                        <button type="button" className="text-[11px] font-semibold text-indigo-700 hover:underline"
+                          onClick={() => patchMany(g.codes.map((x) => ({ name: g.name, code: x.code })), { fabricStage: cls.fabricStage })}>
+                          على كل أكواد الخامة
+                        </button>
+                      )}
+                    </div>
                   </td>
                   <td className="p-2">
                     <div className="flex items-center gap-2">

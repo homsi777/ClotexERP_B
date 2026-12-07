@@ -34,6 +34,7 @@ const stockRow = z.object({
   seasonOverwrite: z.boolean().optional(),
   patternId: z.string().uuid().optional(),
   patternOverwrite: z.boolean().optional(),
+  fabricStage: z.enum(['RAW', 'FINISHED']).optional(),
 });
 
 const importBody = z.object({

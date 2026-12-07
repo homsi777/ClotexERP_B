@@ -3,10 +3,11 @@ import { useSearchParams } from 'react-router-dom';
 import { displayItemCode } from '../../lib/importDisplay';
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronLeft, Loader2, RotateCcw } from 'lucide-react';
 import {
-  taxonomyApi, type ConflictGroup, type DecisionPreview, type CorrectionPlan, type Finding, type Operation, type RollRow, type TreeRow,
+  taxonomyApi, type ConflictGroup, type DecisionPreview, type CorrectionPlan, type Finding, type Operation, type RollRow, type TreeRow, type StageFilter, type ReclassPreview,
 } from '../../lib/api/taxonomyApi';
+import { listWarehouses } from '../../lib/api/warehousesApi';
 
-type Tab = 'tree' | 'audit' | 'conflicts' | 'correction' | 'log';
+type Tab = 'tree' | 'audit' | 'conflicts' | 'correction' | 'reclass' | 'log';
 type Action =
   | { kind: 'edit-item'; itemId: string; name: string; code: string }
   | { kind: 'edit-color'; colorId: string; itemId: string; nameAr: string; code: string }
@@ -23,8 +24,19 @@ const KIND_LABEL: Record<string, string> = {
 const fmt = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 });
 const itemCode = (r: TreeRow) => displayItemCode(r.internal_code, r.supplier_code) || '—'; // الكود التجاري فقط؛ المعرّف التقني لا يُعرض
 
+const PLAN_LABEL: Record<string, string> = {
+  ALREADY_RAW: 'خام بالفعل — لا تغيير',
+  SET_ITEM_STAGE: 'تعيين نوع الخامة «خام» (دون مس الأتواب)',
+  MOVE_TO_EXISTING_RAW_TWIN: 'نقل أتواب المستودع إلى خامة «خام» موجودة',
+  MOVE_TO_NEW_RAW_TWIN: 'إنشاء خامة «خام» مقابلة ونقل أتواب المستودع إليها',
+};
+
 export default function TaxonomyManager() {
   const [tab, setTab] = useState<Tab>('tree');
+  const [stage, setStage] = useState<StageFilter>('ALL');
+  const [rawWhs, setRawWhs] = useState<Array<{ id: string; name: string }>>([]);
+  const [reclassWh, setReclassWh] = useState('');
+  const [reclass, setReclass] = useState<ReclassPreview | null>(null);
   const [tree, setTree] = useState<TreeRow[]>([]);
   const [findings, setFindings] = useState<Finding[]>([]);
   const [ops, setOps] = useState<Operation[]>([]);
@@ -54,13 +66,14 @@ export default function TaxonomyManager() {
     setBusy(true); setMsg(null);
     try { await fn(); } catch (e) { setMsg({ ok: false, text: (e as Error).message || 'فشلت العملية' }); } finally { setBusy(false); }
   };
-  const loadTree = useCallback(() => guard(async () => setTree(await taxonomyApi.tree())), []);
+  const loadTree = useCallback(() => guard(async () => setTree(await taxonomyApi.tree(stage))), [stage]);
   useEffect(() => { void loadTree(); }, [loadTree]);
   useEffect(() => {
     if (tab === 'log') void guard(async () => setOps(await taxonomyApi.operations()));
-    if (tab === 'conflicts') void guard(async () => setGroups(await taxonomyApi.conflicts()));
+    if (tab === 'conflicts') void guard(async () => setGroups(await taxonomyApi.conflicts(stage)));
     if (tab === 'audit') void guard(async () => setFindings((await taxonomyApi.audit()).findings));
-  }, [tab]);
+    if (tab === 'reclass' && !rawWhs.length) void guard(async () => setRawWhs((await listWarehouses()).filter((w) => w.fabric_stage === 'RAW').map((w) => ({ id: w.id, name: w.name }))));
+  }, [tab, stage]);
 
   // فتح مباشر من الشاشات الأخرى: ?itemId= يحدّد الخامة ويوسّعها، و?q= يبحث بالنص (اسم لون/كود)
   useEffect(() => {
@@ -169,8 +182,14 @@ export default function TaxonomyManager() {
     <div className="space-y-4 p-4" dir="rtl">
       <h1 className="text-xl font-bold">إدارة تصنيفات الخامات</h1>
       <p className="text-sm text-slate-600">الهرمية: اسم الخامة ← كود الخامة ← اسم اللون ← كود اللون. كل العمليات تعيد الربط فقط (لا تغيّر الباركود ولا الكميات ولا التكلفة) وتُسجَّل وقابلة للتراجع.</p>
+      <div className="flex gap-1" role="tablist" aria-label="نوع القماش">
+        {([['ALL', 'الكل'], ['RAW', 'الخام'], ['FINISHED', 'الجاهز']] as const).map(([k, l]) => (
+          <button key={k} type="button" role="tab" aria-selected={stage === k} onClick={() => setStage(k)}
+            className={`rounded-full border px-4 py-1 text-sm ${stage === k ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300 text-slate-600'}`}>{l}</button>
+        ))}
+      </div>
       <div className="flex gap-2 border-b">
-        {([['tree', 'الشجرة'], ['audit', 'تدقيق التصنيفات'], ['conflicts', 'قرارات التعارض'], ['correction', 'تصحيح من تدقيق الاستيراد'], ['log', 'سجل العمليات']] as const).map(([k, l]) => (
+        {([['tree', 'الشجرة'], ['audit', 'تدقيق التصنيفات'], ['conflicts', 'قرارات التعارض'], ['correction', 'تصحيح من تدقيق الاستيراد'], ['reclass', 'معاينة إعادة تصنيف مستودع خام'], ['log', 'سجل العمليات']] as const).map(([k, l]) => (
           <button key={k} type="button" onClick={() => setTab(k)} className={`px-3 py-2 text-sm ${tab === k ? 'border-b-2 border-blue-600 font-semibold' : 'text-slate-500'}`}>{l}</button>
         ))}
         {busy && <Loader2 className="mt-2 h-4 w-4 animate-spin" />}
@@ -243,7 +262,7 @@ export default function TaxonomyManager() {
         <div className="space-y-2">
           <input className="w-72 rounded border px-2 py-1 text-sm" placeholder="بحث بالاسم أو الكود" value={search} onChange={(e) => setSearch(e.target.value)} />
           <table className="w-full text-sm">
-            <thead><tr className="border-b text-right text-slate-500"><th>الخامة / اللون</th><th>الكود التجاري</th><th>أتواب</th><th>متر</th><th>كغ</th><th>إجراءات</th></tr></thead>
+            <thead><tr className="border-b text-right text-slate-500"><th>الخامة / اللون</th><th>الكود التجاري</th><th>النوع</th><th>أتواب</th><th>متر</th><th>كغ</th><th>إجراءات</th></tr></thead>
             <tbody>
               {items.map((g) => {
                 const isOpen = open.has(g.row.item_id);
@@ -251,7 +270,7 @@ export default function TaxonomyManager() {
                   <>
                     <tr key={g.row.item_id} className={`border-b bg-slate-50 font-medium ${g.row.item_active ? '' : 'opacity-50'}`}>
                       <td><button type="button" onClick={() => { const n = new Set(open); if (isOpen) n.delete(g.row.item_id); else n.add(g.row.item_id); setOpen(n); }}>{isOpen ? <ChevronDown className="inline h-4 w-4" /> : <ChevronLeft className="inline h-4 w-4" />} {g.row.item_name}</button></td>
-                      <td>{itemCode(g.row)}</td><td>{g.rolls}</td><td>{fmt(g.meters)}</td><td>{fmt(g.kg)}</td>
+                      <td>{itemCode(g.row)}</td><td>{g.row.fabric_stage === 'RAW' ? 'خام' : g.row.fabric_stage === 'FINISHED' ? 'جاهز' : '—'}</td><td>{g.rolls}</td><td>{fmt(g.meters)}</td><td>{fmt(g.kg)}</td>
                       <td className="space-x-1 space-x-reverse">
                         <Btn onClick={() => startAction({ kind: 'edit-item', itemId: g.row.item_id, name: g.row.item_name, code: g.row.supplier_code ?? '' })}>تعديل</Btn>
                         <Btn onClick={() => startAction({ kind: 'merge-item', itemId: g.row.item_id, name: g.row.item_name })}>دمج</Btn>
@@ -274,6 +293,36 @@ export default function TaxonomyManager() {
               })}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {tab === 'reclass' && (
+        <div className="space-y-3">
+          <p className="text-sm text-slate-600">معاينة فقط — لا يتغير أي شيء (لا باركود ولا كمية ولا تكلفة). التنفيذ الفعلي يتطلب اعتماد المعاينة.</p>
+          <div className="flex items-center gap-2">
+            <select className="rounded border px-2 py-1 text-sm" value={reclassWh} onChange={(e) => setReclassWh(e.target.value)}>
+              <option value="">اختر مستودعاً خاماً…</option>
+              {rawWhs.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+            </select>
+            <button type="button" disabled={!reclassWh || busy} className="rounded bg-blue-600 px-3 py-1 text-sm text-white disabled:opacity-50"
+              onClick={() => void guard(async () => setReclass(await taxonomyApi.previewReclass(reclassWh)))}>معاينة</button>
+          </div>
+          {reclass && (
+            <div className="space-y-2 text-sm">
+              <div className="rounded border bg-slate-50 p-2">
+                {reclass.warehouse.name}: {reclass.totals.items} خامة · {reclass.totals.rolls} توب · {fmt(reclass.totals.meters)} متر · {fmt(reclass.totals.kg)} كغ
+              </div>
+              <ul className="list-disc pr-5 text-slate-600">{reclass.guarantees.map((g) => <li key={g}>{g}</li>)}</ul>
+              <table className="w-full"><thead><tr className="border-b text-right text-slate-500"><th>الإجراء المقترح</th><th>خامات</th><th>أتواب</th><th>متر</th><th>كغ</th></tr></thead>
+                <tbody>{reclass.byPlan.map((p) => (
+                  <tr key={p.plan} className="border-b"><td>{PLAN_LABEL[p.plan] ?? p.plan}</td><td>{p.items}</td><td>{p.rolls}</td><td>{fmt(p.meters)}</td><td>{fmt(p.kg)}</td></tr>
+                ))}</tbody></table>
+              <table className="w-full"><thead><tr className="border-b text-right text-slate-500"><th>الخامة</th><th>الكود</th><th>النوع الحالي</th><th>أتواب هنا</th><th>متر</th><th>كغ</th><th>الإجراء</th></tr></thead>
+                <tbody>{reclass.items.slice(0, 500).map((i) => (
+                  <tr key={i.itemId} className="border-b"><td>{i.name}</td><td>{i.code}</td><td>{i.currentStage === 'RAW' ? 'خام' : i.currentStage === 'FINISHED' ? 'جاهز' : '—'}</td><td>{i.rollsHere}</td><td>{fmt(i.metersHere)}</td><td>{fmt(i.kgHere)}</td><td>{PLAN_LABEL[i.plan] ?? i.plan}</td></tr>
+                ))}</tbody></table>
+            </div>
+          )}
         </div>
       )}
 

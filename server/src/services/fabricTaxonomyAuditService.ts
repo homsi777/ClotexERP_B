@@ -104,15 +104,19 @@ export async function runTaxonomyAudit(companyId: string, db: Db = getPool() as 
 }
 
 /** شجرة بالأعداد والمجاميع: خامة ← ألوان (مع كود اللون) */
-export async function loadTaxonomyTree(companyId: string, db: Db = getPool() as unknown as Db) {
+/** تبويب المرحلة: الخامة تنتمي لمرحلة إن حُدِّدت لها، وإلا بحسب مستودعات أتوابها (دون تعديل أي بيانات). */
+export const itemStageFilter = (alias: string, p: number) => `($${p}::text IS NULL OR ${alias}.fabric_stage = $${p}::text OR (${alias}.fabric_stage IS NULL AND EXISTS (
+  SELECT 1 FROM fabric_rolls sr JOIN warehouses sw ON sw.id = sr.warehouse_id WHERE sr.item_id = ${alias}.id AND sw.fabric_stage = $${p}::text)))`;
+
+export async function loadTaxonomyTree(companyId: string, db: Db = getPool() as unknown as Db, stage: 'RAW' | 'FINISHED' | null = null) {
   const r = await db.query(
-    `SELECT fi.id AS item_id, fi.name AS item_name, fi.internal_code, fi.supplier_code, fi.is_active AS item_active,
+    `SELECT fi.id AS item_id, fi.name AS item_name, fi.internal_code, fi.supplier_code, fi.is_active AS item_active, fi.fabric_stage,
             fc.id AS color_id, fc.name_ar, fc.name_tr, fc.color_code, fc.supplier_color_code,
             count(r.id)::int AS rolls, COALESCE(sum(CASE WHEN r.entry_basis='WEIGHT' THEN 0 ELSE r.length_m END),0)::float AS meters, COALESCE(sum(CASE WHEN r.entry_basis='WEIGHT' THEN r.length_m ELSE 0 END),0)::float AS kg
        FROM fabric_items fi
        LEFT JOIN fabric_rolls r ON r.item_id=fi.id AND r.company_id=fi.company_id AND r.status<>'INACTIVE'
        LEFT JOIN fabric_colors fc ON fc.id=r.color_id
-      WHERE fi.company_id=$1
-      GROUP BY fi.id, fc.id ORDER BY fi.name, fc.name_ar`, [companyId]);
+      WHERE fi.company_id=$1 AND ${itemStageFilter('fi', 2)}
+      GROUP BY fi.id, fc.id ORDER BY fi.name, fc.name_ar`, [companyId, stage]);
   return r.rows;
 }

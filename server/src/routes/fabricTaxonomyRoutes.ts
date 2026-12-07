@@ -7,6 +7,7 @@ import { getPool } from '../db/pool.js';
 import { applyRelink, editDefinition, listOperations, mergeDefinitions, previewMerge, previewRelink, undoOperation, withTx } from '../services/fabricTaxonomyService.js';
 import { loadTaxonomyTree, runTaxonomyAudit } from '../services/fabricTaxonomyAuditService.js';
 import { applyDecision, listConflictGroups, previewDecision } from '../services/fabricTaxonomyDecisionService.js';
+import { previewRawWarehouseReclass } from '../services/fabricStageReclassService.js';
 import { applyCorrection, planCorrection } from '../services/fabricTaxonomyCorrectionService.js';
 
 export type TaxonomyAction = 'edit' | 'merge' | 'move' | 'delete' | 'audit' | 'audit_imports' | 'approve_bulk' | 'view_log' | 'undo';
@@ -37,8 +38,20 @@ export const fabricTaxonomyRoutes: FastifyPluginAsync = async (app) => {
     if (!canTaxonomy(req.user, action)) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
   };
 
-  app.get('/tree', { preHandler: guard('audit') }, async (req, reply) =>
-    reply.send({ ok: true, data: await loadTaxonomyTree(req.user!.companyId) }));
+  const stageQ = z.object({ stage: z.enum(['RAW', 'FINISHED']).optional() });
+  app.get('/tree', { preHandler: guard('audit') }, async (req, reply) => {
+    const q = stageQ.safeParse(req.query);
+    if (!q.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    return reply.send({ ok: true, data: await loadTaxonomyTree(req.user!.companyId, undefined, q.data.stage ?? null) });
+  });
+
+  // معاينة فقط: إعادة تصنيف أتواب مستودع خام كـ«خام» — لا تنفيذ قبل اعتماد المالك
+  app.post('/stage-reclass/preview', { preHandler: guard('audit') }, async (req, reply) => {
+    const b = z.object({ warehouseId: uuid }).safeParse(req.body);
+    if (!b.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    try { return reply.send({ ok: true, data: await previewRawWarehouseReclass(getPool() as never, req.user!.companyId, b.data.warehouseId) }); }
+    catch (e) { return fail(reply, e); }
+  });
 
   app.get('/audit', { preHandler: guard('audit') }, async (req, reply) =>
     reply.send({ ok: true, data: await runTaxonomyAudit(req.user!.companyId) }));
@@ -125,8 +138,11 @@ export const fabricTaxonomyRoutes: FastifyPluginAsync = async (app) => {
   const target = z.union([z.object({ colorId: uuid }), z.object({ name: z.string().trim().min(1).max(200), code: z.string().trim().min(1).max(100) })]);
   const decisionBody = z.object({ itemId: uuid, colorIds: z.array(uuid).min(1).max(100), target });
 
-  app.get('/conflicts', { preHandler: guard('audit') }, async (req, reply) =>
-    reply.send({ ok: true, data: await listConflictGroups(req.user!.companyId, getPool() as never) }));
+  app.get('/conflicts', { preHandler: guard('audit') }, async (req, reply) => {
+    const q = stageQ.safeParse(req.query);
+    if (!q.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    return reply.send({ ok: true, data: await listConflictGroups(req.user!.companyId, getPool() as never, q.data.stage ?? null) });
+  });
 
   app.post('/conflicts/preview', { preHandler: guard('audit') }, async (req, reply) => {
     const b = decisionBody.safeParse(req.body);

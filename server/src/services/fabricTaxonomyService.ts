@@ -33,6 +33,20 @@ export interface RelinkPreview {
 
 const err = (message: string, code = 'VALIDATION') => Object.assign(new Error(message), { code });
 
+/** المرحلة (خام/جاهز) جزء من هوية الخامة: لا نقل ولا دمج بين خامتين مرحلتاهما محددتان ومختلفتان. */
+async function assertStageCompatible(db: Db, companyId: string, sourceItemIds: string[], targetItemId: string) {
+  const r = await db.query(
+    `SELECT s.name AS sname, s.fabric_stage AS sstage, t.name AS tname, t.fabric_stage AS tstage
+       FROM fabric_items s, fabric_items t
+      WHERE s.company_id=$1 AND t.company_id=$1 AND t.id=$3 AND s.id = ANY($2::uuid[])
+        AND s.fabric_stage IS NOT NULL AND t.fabric_stage IS NOT NULL AND s.fabric_stage <> t.fabric_stage LIMIT 1`,
+    [companyId, sourceItemIds, targetItemId]);
+  if (r.rows[0]) {
+    const lbl = (v: string) => (v === 'RAW' ? 'خام' : 'جاهز');
+    throw err(`لا يمكن الدمج/النقل بين مرحلتين مختلفتين: «${r.rows[0].sname}» (${lbl(r.rows[0].sstage)}) ← «${r.rows[0].tname}» (${lbl(r.rows[0].tstage)}). الخام والجاهز تصنيفان منفصلان.`, 'CONFLICT');
+  }
+}
+
 async function loadTarget(db: Db, companyId: string, itemId: string, colorId: string | null | undefined) {
   if (!colorId) {
     const i = await db.query('SELECT 1 FROM fabric_items WHERE id=$1 AND company_id=$2', [itemId, companyId]);
@@ -52,6 +66,8 @@ async function loadTarget(db: Db, companyId: string, itemId: string, colorId: st
 export async function previewRelink(db: Db, input: Pick<RelinkInput, 'companyId' | 'rollIds' | 'targetItemId'> & { targetColorId?: string | null }): Promise<RelinkPreview> {
   await loadTarget(db, input.companyId, input.targetItemId, input.targetColorId);
   const ids = [...new Set(input.rollIds)];
+  await assertStageCompatible(db, input.companyId,
+    (await db.query(`SELECT DISTINCT item_id FROM fabric_rolls WHERE company_id=$1 AND id = ANY($2::uuid[])`, [input.companyId, ids])).rows.map((x) => x.item_id), input.targetItemId);
   const r = await db.query(
     `SELECT id, item_id, color_id, length_m, entry_basis, warehouse_id
        FROM fabric_rolls WHERE company_id=$1 AND id = ANY($2::uuid[])`,
@@ -115,8 +131,10 @@ export async function applyRelink(client: Db, input: RelinkInput) {
   if (dup.rows.length) return { operationId: dup.rows[0].id as string, duplicate: true, summary: dup.rows[0].summary };
 
   await loadTarget(client, input.companyId, input.targetItemId, input.targetColorId);
-  await client.query("SELECT set_config('app.taxonomy_bulk','on',true)");
   const ids = [...new Set(input.rollIds)];
+  await assertStageCompatible(client, input.companyId,
+    (await client.query(`SELECT DISTINCT item_id FROM fabric_rolls WHERE company_id=$1 AND id = ANY($2::uuid[])`, [input.companyId, ids])).rows.map((x) => x.item_id), input.targetItemId);
+  await client.query("SELECT set_config('app.taxonomy_bulk','on',true)");
   const rolls = await client.query(
     `SELECT id, barcode, item_id, color_id, variant_id, length_m, entry_basis
        FROM fabric_rolls WHERE company_id=$1 AND id = ANY($2::uuid[]) FOR UPDATE`,
@@ -214,7 +232,7 @@ export async function withTx<T>(fn: (c: PoolClient) => Promise<T>): Promise<T> {
 // ───────── تعريفات الخامات/الألوان: تعديل، دمج، تعطيل (مع لقطة قبل/بعد) ─────────
 type Entity = 'item' | 'color';
 const FIELDS: Record<Entity, string[]> = {
-  item: ['name', 'supplier_code', 'is_active', 'category_id', 'internal_code'],
+  item: ['name', 'supplier_code', 'is_active', 'category_id', 'internal_code', 'fabric_stage'],
   color: ['name_ar', 'name_tr', 'color_code', 'supplier_color_code', 'is_active'],
 };
 const TABLE: Record<Entity, string> = { item: 'fabric_items', color: 'fabric_colors' };
@@ -248,8 +266,9 @@ export interface DefinitionEdit {
 /** اكتشاف تكرار بعد التعديل: خامة بنفس الاسم+الكود التجاري، أو لون بنفس الاسم+الكود داخل الشركة. */
 async function findDuplicate(db: Db, companyId: string, e: Entity, id: string, next: Record<string, unknown>) {
   if (e === 'item') {
-    const r = await db.query(`SELECT id,name,supplier_code FROM fabric_items WHERE company_id=$1 AND id<>$2`, [companyId, id]);
-    return r.rows.find((x) => norm(x.name) === norm(next.name) && norm(x.supplier_code) === norm(next.supplier_code)) ?? null;
+    const r = await db.query(`SELECT id,name,supplier_code,fabric_stage FROM fabric_items WHERE company_id=$1 AND id<>$2`, [companyId, id]);
+    return r.rows.find((x) => norm(x.name) === norm(next.name) && norm(x.supplier_code) === norm(next.supplier_code)
+      && norm(x.fabric_stage) === norm(next.fabric_stage)) ?? null;
   }
   const r = await db.query(`SELECT id,name_ar,name_tr,color_code FROM fabric_colors WHERE (company_id=$1 OR company_id IS NULL) AND id<>$2`, [companyId, id]);
   return r.rows.find((x) => norm(x.color_code) === norm(next.color_code)
@@ -293,6 +312,11 @@ export async function editDefinition(client: Db, input: DefinitionEdit) {
   if (!Object.keys(patch).length) throw err('لا توجد حقول صالحة للتعديل');
   const before = await readDefinition(client, input.companyId, input.entity, input.id);
   if (!before) throw err('التعريف غير موجود ضمن هذه الشركة', 'NOT_FOUND');
+  if ('fabric_stage' in patch) {
+    const v = patch.fabric_stage == null || patch.fabric_stage === '' ? null : String(patch.fabric_stage);
+    if (v !== null && v !== 'RAW' && v !== 'FINISHED') throw err('نوع القماش يجب أن يكون خام أو جاهز');
+    patch.fabric_stage = v;
+  }
   const after = { ...before, ...patch };
   // كود الخامة اختياري: إضافته/تعديله/إزالته تُزامن المعرّف الداخلي (يُعرض الكود التجاري فقط؛ الداخلي تقني IMP-AUTO عند الإزالة)
   if (input.entity === 'item' && 'supplier_code' in patch) {
@@ -427,6 +451,7 @@ const clash = (a: ColorKey, b: ColorKey) => !!a.name && !!a.code && !!b.name && 
 async function assertNoMergeConflict(db: Db, input: MergeInput, movedRollIds: string[]) {
   const colorSql = `SELECT DISTINCT c.name_ar, c.name_tr, c.color_code, c.supplier_color_code FROM fabric_rolls r JOIN fabric_colors c ON c.id=r.color_id`;
   if (input.entity === 'item') {
+    await assertStageCompatible(db, input.companyId, [input.sourceId], input.targetId);
     const moving = (await db.query(`${colorSql} WHERE r.company_id=$1 AND r.id = ANY($2::uuid[])`, [input.companyId, movedRollIds])).rows.map(colorKey);
     const there = (await db.query(`${colorSql} WHERE r.company_id=$1 AND r.item_id=$2`, [input.companyId, input.targetId])).rows.map(colorKey);
     for (const a of moving) for (const b of there) {

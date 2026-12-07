@@ -3,7 +3,7 @@ import type { PoolClient } from 'pg';
 import { getPool } from '../db/pool.js';
 import { resolveFabricColorForImport } from '../utils/importColorResolver.js';
 import { findColorConflictForItem } from '../utils/classificationConflict.js';
-import { findFabricItemByNameAndCode, resolveFabricItemInternalCode } from '../utils/fabricItemIdentity.js';
+import { findFabricItemByNameAndCode, resolveFabricItemInternalCode, stageMatchSql } from '../utils/fabricItemIdentity.js';
 import { cleanString } from '../utils/importColumnDetector.js';
 import { sanitizeStockImportRow } from '../utils/importMaterialCodeResolver.js';
 import {
@@ -48,6 +48,8 @@ export interface StockImportJobRow {
   /** نمط القماش المختار بالمعاينة (داخلي) وتأكيد تغيير النمط الموجود. */
   patternId?: string | null;
   patternOverwrite?: boolean;
+  /** نوع القماش (خام/جاهز): جزء من هوية الخامة، لا يُدمج الخام مع الجاهز. */
+  fabricStage?: 'RAW' | 'FINISHED';
 }
 
 export interface StartStockImportBatchParams {
@@ -346,6 +348,7 @@ function parseRowPayload(payload: unknown): StockImportJobRow {
     seasonOverwrite: row.seasonOverwrite === true,
     patternId: typeof row.patternId === 'string' && /^[0-9a-f-]{36}$/i.test(row.patternId) ? row.patternId : undefined,
     patternOverwrite: row.patternOverwrite === true,
+    fabricStage: row.fabricStage === 'RAW' || row.fabricStage === 'FINISHED' ? row.fabricStage : undefined,
   };
 }
 
@@ -393,6 +396,7 @@ export interface PreparedRow {
   date: string;
   purchaseInvoiceNo: string;
   wasClamped: boolean;
+  fabricStage?: 'RAW' | 'FINISHED';
 }
 
 export function prepareRow(row: StockImportJobRow, rowNo: number, importLayout: StockImportLayout | string = 'unknown'): PreparedRow {
@@ -483,18 +487,26 @@ export async function ensureItem(
   if (matCode) {
     // الهوية = اسم الخامة + كود الخامة معاً. كود الخامة التجاري ليس معرّفاً فريداً على مستوى الشركة:
     // COMO/1001 ≠ POPLIN 50*50/1001، ولا تُدمج خامتان باسمين مختلفين مهما تشابه الكود.
-    const found = await findFabricItemByNameAndCode(client, companyId, materialName, matCode);
+    const found = await findFabricItemByNameAndCode(client, companyId, materialName, matCode, prepared.fabricStage ?? null);
+    if (found && prepared.fabricStage) {
+      await client.query(`UPDATE fabric_items SET fabric_stage=$3 WHERE id=$1 AND company_id=$2 AND fabric_stage IS NULL`, [found.id, companyId, prepared.fabricStage]);
+    }
     if (found) return { id: found.id, created: false };
     internalCode = await resolveFabricItemInternalCode(client, companyId, materialName, matCode);
   } else {
     const existingByName = await client.query<{ id: string }>(
       `SELECT id FROM fabric_items
-       WHERE company_id = $1 AND lower(btrim(name)) = lower(btrim($2))
-       ORDER BY created_at
+       WHERE company_id = $1 AND lower(btrim(name)) = lower(btrim($2)) AND ${stageMatchSql(3)}
+       ORDER BY (fabric_stage IS NULL), created_at
        LIMIT 1`,
-      [companyId, prepared.materialName],
+      [companyId, prepared.materialName, prepared.fabricStage ?? null],
     );
-    if (existingByName.rows[0]?.id) return { id: existingByName.rows[0].id, created: false };
+    if (existingByName.rows[0]?.id) {
+      if (prepared.fabricStage) {
+        await client.query(`UPDATE fabric_items SET fabric_stage=$3 WHERE id=$1 AND company_id=$2 AND fabric_stage IS NULL`, [existingByName.rows[0].id, companyId, prepared.fabricStage]);
+      }
+      return { id: existingByName.rows[0].id, created: false };
+    }
   }
 
   // internal_code فريد بالشركة (حتى للمعطّلة): نضمن عدم الاصطدام دون المساس بكود المورّد التجاري.
@@ -510,8 +522,8 @@ export async function ensureItem(
   const supplierCode = prepared.materialCode.trim() || null;
   const inserted = await client.query<{ id: string }>(
     `INSERT INTO fabric_items
-       (company_id, supplier_id, internal_code, supplier_code, name, unit, notes)
-     VALUES ($1,$2,$3,$4,$5,$6,$7)
+       (company_id, supplier_id, internal_code, supplier_code, name, unit, notes, fabric_stage)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
      RETURNING id`,
     [
       companyId,
@@ -521,6 +533,7 @@ export async function ensureItem(
       prepared.materialName,
       prepared.unit || 'meter',
       'تم إنشاؤه تلقائياً عبر استيراد وارد Excel',
+      prepared.fabricStage ?? null,
     ],
   );
   return { id: inserted.rows[0].id, created: true };
@@ -654,6 +667,7 @@ export async function advanceStockImportBatch(
         const original = parseRowPayload(rowRec.normalized_data ?? rowRec.raw_data);
         const prepared = prepareRow(original, rowRec.row_no, importLayout);
         if (prepared.wasClamped) clampedValues += 1;
+        prepared.fabricStage = original.fabricStage;
 
         const item = await ensureItem(client, companyId, batch.supplier_id ?? null, prepared, rowRec.row_no);
         if (item.created) createdItems += 1;

@@ -2,6 +2,7 @@
  * قرارات تعارض الألوان داخل الخامة: مجموعة = (خامة + ألوان متعارضة). قرار واحد يوحّد كل أتواب المجموعة
  * على لون واحد (اسم + كود). إعادة ربط فقط، بمعاينة وسجل وتراجع (عبر applyRelink).
  */
+import { itemStageFilter } from './fabricTaxonomyAuditService.js';
 import { applyRelink } from './fabricTaxonomyService.js';
 import { normCode, normText } from './fabricImportAuditCore.js';
 import { findColorConflictForItem } from '../utils/classificationConflict.js';
@@ -15,14 +16,14 @@ export interface ConflictGroup {
   options: ConflictOption[]; totalRolls: number; totalMeters: number;
 }
 
-export async function listConflictGroups(companyId: string, db: Db): Promise<ConflictGroup[]> {
+export async function listConflictGroups(companyId: string, db: Db, stage: 'RAW' | 'FINISHED' | null = null): Promise<ConflictGroup[]> {
   const r = await db.query(
     `SELECT i.id AS item_id, i.name AS item_name, COALESCE(NULLIF(i.supplier_code,''), CASE WHEN i.internal_code ~* '^(IMP|AUTO)-' THEN '' ELSE i.internal_code END) AS item_code,
             c.id AS color_id, COALESCE(NULLIF(c.name_ar,''), c.name_tr, '') AS cname, COALESCE(NULLIF(c.color_code,''), c.supplier_color_code, '') AS ccode,
             count(*)::int AS rolls, COALESCE(sum(CASE WHEN r.entry_basis='WEIGHT' THEN 0 ELSE r.length_m END),0)::float AS meters, COALESCE(sum(CASE WHEN r.entry_basis='WEIGHT' THEN r.length_m ELSE 0 END),0)::float AS kg
        FROM fabric_rolls r JOIN fabric_items i ON i.id=r.item_id JOIN fabric_colors c ON c.id=r.color_id
-      WHERE r.company_id=$1 AND r.status<>'INACTIVE'
-      GROUP BY i.id, c.id`, [companyId]);
+      WHERE r.company_id=$1 AND r.status<>'INACTIVE' AND ${itemStageFilter('i', 2)}
+      GROUP BY i.id, c.id`, [companyId, stage]);
   const byItem = new Map<string, any[]>();
   for (const x of r.rows) { if (!byItem.has(x.item_id)) byItem.set(x.item_id, []); byItem.get(x.item_id)!.push(x); }
   const out: ConflictGroup[] = [];
