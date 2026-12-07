@@ -27,6 +27,8 @@ import { getCategoryTree, type ApiCategory } from '../../lib/api/fabricCategorie
 import { resolveFabricClassification } from '../../lib/api/fabricClassificationApi';
 import { buildRollQrPayload } from '../../lib/labels/buildRollQrPayload';
 import { getManufacturing, manufacturingAction, type ManufacturingResponse } from '../../lib/api/externalManufacturingApi';
+import { createLegacyReceiptApi, listSupplierServicesApi, type SupplierServiceLink } from '../../lib/api/externalMfgApi';
+import { listSuppliers, type ApiSupplier } from '../../lib/api/suppliersApi';
 import { getCategoryCode, getCategoryLabel } from '../../lib/fabricCategoryValues';
 import {ManufacturingRawReceiptAdapter} from '../../components/manufacturing/ProductionQualityPanel';
 
@@ -174,11 +176,15 @@ export const CreateItem = () => {
   return jobId ? <CreateItemForm key={jobId} receiptJobId={jobId} /> : <CreateItemForm />;
 };
 
-const CreateItemForm = ({ receiptJobId }: { receiptJobId?: string }) => {
+/** «استلام مصنعية من البرنامج القديم»: نفس شاشة استلام المصنعية الخارجية، بلا إرسالية سابقة ولا خصم (المورد والخدمات تُحدَّد بالخطوة الأولى). */
+export const CreateItemLegacyReceipt = () => <CreateItemForm key="legacy-receipt" legacy />;
+
+const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: string; legacy?: boolean }) => {
   const { defaultCurrency: branchCurrency } = useDefaultCurrency();
   const { t } = useTranslation('createItem');
   const { t: tj } = useTranslation('externalJobs');
-  const isReceipt = Boolean(receiptJobId);
+  const isLegacy = legacy;
+  const isReceipt = Boolean(receiptJobId) || isLegacy;
   const { addFabric, updateFabric, inventory, warehouses } = useStore();
   const navigate = useNavigate();
   const { id } = useParams();
@@ -360,6 +366,14 @@ const CreateItemForm = ({ receiptJobId }: { receiptJobId?: string }) => {
   const [dyePaper, setDyePaper] = useState('');
   const [receiptNotes, setReceiptNotes] = useState('');
   const [completedServices, setCompletedServices] = useState<string[]>([]);
+  // الاستلام من البرنامج القديم: مورد + خدمات منفذة + بيانات الفوترة السابقة (تُحدَّد بالخطوة الأولى)
+  const [legacySuppliers, setLegacySuppliers] = useState<ApiSupplier[]>([]);
+  const [legacySupplierId, setLegacySupplierId] = useState('');
+  const [legacyServices, setLegacyServices] = useState<SupplierServiceLink[]>([]);
+  const [legacyServiceIds, setLegacyServiceIds] = useState<string[]>([]);
+  const [legacyDispatchNo, setLegacyDispatchNo] = useState('');
+  const [legacyBilling, setLegacyBilling] = useState('UNKNOWN');
+  const [legacyBillingNote, setLegacyBillingNote] = useState('');
   const [rItemId, setRItemId] = useState('');
   const [rColorName, setRColorName] = useState('');
   const [rColorCode, setRColorCode] = useState('');
@@ -383,6 +397,19 @@ const CreateItemForm = ({ receiptJobId }: { receiptJobId?: string }) => {
     }).catch((e) => { if (active) setSaveError(e instanceof Error ? e.message : String(e)); });
     return () => { active = false; };
   }, [receiptJobId]);
+
+  useEffect(() => {
+    if (!isLegacy) return;
+    void listSuppliers({ isProcessingParty: true } as never).then((r) => setLegacySuppliers((r as unknown as { data: ApiSupplier[] }).data)).catch(() => setLegacySuppliers([]));
+  }, [isLegacy]);
+  useEffect(() => {
+    setLegacyServiceIds([]); setLegacyServices([]);
+    if (!isLegacy || !legacySupplierId) return;
+    let active = true;
+    void listSupplierServicesApi(legacySupplierId, true).then((r) => { if (active) setLegacyServices(r.filter((x) => x.domain !== 'YARN')); }).catch(() => {});
+    return () => { active = false; };
+  }, [isLegacy, legacySupplierId]);
+  const legacyStep1Ok = !isLegacy || (Boolean(legacySupplierId) && legacyServiceIds.length > 0);
 
   useEffect(() => {
     setLocationId(''); setLocations([]);
@@ -1022,9 +1049,9 @@ const CreateItemForm = ({ receiptJobId }: { receiptJobId?: string }) => {
       return;
     }
 
-    if (isReceipt && receiptJobId) {
-      if (!warehouseId || !dyePaper.trim()) { setSaveError(tj('lifecycle.step1Hint')); setReceiptStep(1); return; }
-      if (draftMeters > receiptRemaining + 0.0005) { setSaveError(tj('lifecycle.missing.exceeds')); return; }
+    if (isReceipt && (receiptJobId || isLegacy)) {
+      if (!warehouseId || !dyePaper.trim() || !legacyStep1Ok) { setSaveError(tj('lifecycle.step1Hint')); setReceiptStep(1); return; }
+      if (!isLegacy && draftMeters > receiptRemaining + 0.0005) { setSaveError(tj('lifecycle.missing.exceeds')); return; }
       setSaving(true);
       const resolvedCache = new Map<string, Awaited<ReturnType<typeof resolveFabricClassification>>>();
       const resolvedFor: Array<Awaited<ReturnType<typeof resolveFabricClassification>>> = [];
@@ -1046,6 +1073,35 @@ const CreateItemForm = ({ receiptJobId }: { receiptJobId?: string }) => {
       } catch (error) {
         setSaveError((error as { message?: string }).message ?? t('errors.saveFailedGeneric'));
         setSaving(false);
+        return;
+      }
+      if (isLegacy) {
+        const legacyPayload = {
+          supplierId: legacySupplierId, serviceIds: legacyServiceIds, legacyDispatchNo: legacyDispatchNo.trim() || null, supplierReceiptNo: dyePaper.trim(),
+          notes: receiptNotes.trim() || undefined, attachments: [] as string[], billingStatus: legacyBilling, billingNote: legacyBillingNote.trim() || null,
+          destinationWarehouseId: warehouseId, destinationLocationId: locationId || null,
+          lines: draftRolls.map((d, i) => ({
+            itemId: resolvedFor[i].itemId, variantId: resolvedFor[i].variantId ?? null, colorId: resolvedFor[i].colorId ?? null,
+            lengthM: Number(toMeters(d).toFixed(3)), weightKg: d.weight > 0 ? d.weight : null, barcode: d.barcode.trim() || undefined,
+            widthCm: d.rollWidth > 0 ? Number((d.widthUnit === 'cm' ? d.rollWidth : d.rollWidth * 2.54).toFixed(2)) : null,
+            gsm: d.weightMultiplier > 0 ? d.weightMultiplier : null,
+            defective: Boolean(d.receipt?.defective), defectReason: d.receipt?.defective ? d.receipt.defectReason : undefined,
+            responsibleParty: d.receipt?.defective ? d.receipt.responsibleParty : undefined, notes: d.receipt?.notes || undefined,
+          })),
+        };
+        const sig = JSON.stringify(legacyPayload);
+        if (!retryRef.current || retryRef.current.payload !== sig) retryRef.current = { payload: sig, id: crypto.randomUUID() };
+        try {
+          const r = await createLegacyReceiptApi({ ...legacyPayload, requestId: retryRef.current.id });
+          retryRef.current = null;
+          setDraftRolls([]);
+          setSuccessMessage(`تم الاستلام — المرجع الداخلي ${r.data.jobNo}`);
+          setTimeout(() => navigate(`/suppliers/${legacySupplierId}/external`), 1500);
+        } catch (error) {
+          setSaveError((error as { message?: string }).message ?? t('errors.saveFailedGeneric'));
+        } finally {
+          setSaving(false);
+        }
         return;
       }
       const payload = {
@@ -1280,14 +1336,14 @@ const CreateItemForm = ({ receiptJobId }: { receiptJobId?: string }) => {
             <ArrowRight className="w-5 h-5" />
           </button>
           <div>
-            <h2 className="text-2xl font-bold text-slate-900">{isReceipt ? tj('receiptScreen.title', { no: receipt?.data.job.job_no ?? '' }) : t('page.title')}</h2>
-            <p className="text-slate-500 mt-1">{isReceipt ? tj('receiptScreen.subtitle') : t('page.subtitle')}</p>
+            <h2 className="text-2xl font-bold text-slate-900">{isLegacy ? 'استلام مصنعية من البرنامج القديم' : isReceipt ? tj('receiptScreen.title', { no: receipt?.data.job.job_no ?? '' }) : t('page.title')}</h2>
+            <p className="text-slate-500 mt-1">{isLegacy ? 'نفس شاشة إدخال الأتواب — بلا إرسالية سابقة ولا خصم من المخزون الحالي' : isReceipt ? tj('receiptScreen.subtitle') : t('page.subtitle')}</p>
           </div>
         </div>
         <div className="flex items-center gap-3">
           <button 
             type="button"
-            onClick={() => navigate(isReceipt ? `/purchases/external-jobs/${receiptJobId}` : '/inventory')}
+            onClick={() => navigate(isLegacy ? '/purchases/external-jobs' : isReceipt ? `/purchases/external-jobs/${receiptJobId}` : '/inventory')}
             className="bg-white border border-slate-200 text-slate-700 px-4 py-2 rounded-lg hover:bg-slate-50 transition shadow-sm font-medium"
           >
             {t('page.cancel')}
@@ -1342,11 +1398,11 @@ const CreateItemForm = ({ receiptJobId }: { receiptJobId?: string }) => {
 
       {isReceipt && (
         <div className="space-y-4 rounded-xl border border-indigo-200 bg-indigo-50/60 p-4">
-          <div className="grid grid-cols-3 gap-2 rounded-lg border bg-white p-3 text-center text-sm">
+          {!isLegacy && <div className="grid grid-cols-3 gap-2 rounded-lg border bg-white p-3 text-center text-sm">
             <div><div className="text-xs text-slate-500">{tj('lifecycle.totalSent')}</div><b>{receipt ? receipt.data.lines.reduce((n, l) => n + Number(l.sent_length_m) + Number(l.excess_m), 0).toFixed(3) : '—'}</b></div>
             <div><div className="text-xs text-slate-500">{tj('lifecycle.totalReceived')}</div><b>{receipt ? receipt.data.lines.reduce((n, l) => n + Number(l.returned_m), 0).toFixed(3) : '—'}</b></div>
             <div><div className="text-xs text-slate-500">{tj('lifecycle.totalRemaining')}</div><b className="text-amber-700">{Math.max(0, receiptRemaining - draftMeters).toFixed(3)}</b></div>
-          </div>
+          </div>}
           {receiptStep === 1 ? (
             <>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -1366,9 +1422,42 @@ const CreateItemForm = ({ receiptJobId }: { receiptJobId?: string }) => {
                   <input className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-3" value={dyePaper} onChange={(e) => setDyePaper(e.target.value)} />
                 </label>
               </div>
-              <button type="button" disabled={!warehouseId || !dyePaper.trim()} onClick={() => setReceiptStep(2)}
+              {isLegacy && (
+                <div className="space-y-3 rounded-lg border bg-white p-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <label className="text-sm font-bold text-slate-700">المورد *
+                      <select className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-3" value={legacySupplierId} onChange={(e) => setLegacySupplierId(e.target.value)}>
+                        <option value="">— اختر —</option>
+                        {legacySuppliers.map((sp) => <option key={sp.id} value={sp.id}>{sp.name}</option>)}
+                      </select>
+                    </label>
+                    <label className="text-sm font-bold text-slate-700">رقم ورقة الإرسال القديمة (اختياري)
+                      <input className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-3" value={legacyDispatchNo} onChange={(e) => setLegacyDispatchNo(e.target.value)} />
+                    </label>
+                    <label className="text-sm font-bold text-slate-700">حالة الفوترة السابقة
+                      <select className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-3" value={legacyBilling} onChange={(e) => setLegacyBilling(e.target.value)}>
+                        <option value="UNKNOWN">غير معروفة (تُراجع قبل الفوترة)</option>
+                        <option value="UNBILLED">غير مفوترة</option>
+                        <option value="PARTIAL">مفوترة جزئياً</option>
+                        <option value="FULL">مفوترة بالكامل (تُستبعد من الفوترة)</option>
+                      </select>
+                    </label>
+                  </div>
+                  <input className="w-full rounded-lg border border-slate-300 bg-white p-2 text-sm" placeholder="ملاحظة الفوترة السابقة" value={legacyBillingNote} onChange={(e) => setLegacyBillingNote(e.target.value)} />
+                  <div>
+                    <div className="mb-1 text-sm font-bold">الخدمات المنفذة (من خدمات المورد) *</div>
+                    {legacySupplierId && !legacyServices.length
+                      ? <p className="text-sm text-rose-700">لا خدمات مرتبطة بهذا المورد. اربطها من <Link className="underline" to={`/suppliers/${legacySupplierId}/external`}>ملف المورد</Link>.</p>
+                      : <div className="flex flex-wrap gap-2">{legacyServices.map((sv) => (
+                        <label key={sv.service_id} className={`flex items-center gap-1 rounded-full border px-3 py-1 text-sm ${legacyServiceIds.includes(sv.service_id) ? 'border-indigo-500 bg-indigo-50 font-bold' : ''}`}>
+                          <input type="checkbox" checked={legacyServiceIds.includes(sv.service_id)} onChange={(e) => setLegacyServiceIds((a) => (e.target.checked ? [...a, sv.service_id] : a.filter((x) => x !== sv.service_id)))} /> {sv.name}
+                        </label>))}</div>}
+                  </div>
+                </div>
+              )}
+              <button type="button" disabled={!warehouseId || !dyePaper.trim() || !legacyStep1Ok} onClick={() => setReceiptStep(2)}
                 className="rounded-lg bg-indigo-700 px-5 py-2 font-bold text-white disabled:opacity-40">{tj('lifecycle.continueToRolls')}</button>
-              {(!warehouseId || !dyePaper.trim()) && <p className="text-xs text-amber-700">{tj('lifecycle.step1Hint')}</p>}
+              {(!warehouseId || !dyePaper.trim() || !legacyStep1Ok) && <p className="text-xs text-amber-700">{tj('lifecycle.step1Hint')}</p>}
             </>
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-white p-2 text-sm">
@@ -1934,7 +2023,7 @@ const CreateItemForm = ({ receiptJobId }: { receiptJobId?: string }) => {
         )}
         {isReceipt && receiptStep === 2 && (
           <div className="grid grid-cols-1 gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2">
-            <div>
+            {!isLegacy && <div>
               <p className="mb-1 text-sm font-bold">{tj('lifecycle.completedServices')}</p>
               {(receipt?.data.services ?? []).map((sv) => (
                 <label className="block text-sm" key={sv.id}>
@@ -1942,7 +2031,7 @@ const CreateItemForm = ({ receiptJobId }: { receiptJobId?: string }) => {
                     onChange={(e) => setCompletedServices((a) => (e.target.checked ? [...new Set([...a, sv.id])] : a.filter((id) => id !== sv.id)))} /> {sv.name}
                 </label>
               ))}
-            </div>
+            </div>}
             <textarea placeholder={tj('lifecycle.receiptNotes')} className="w-full rounded-lg border border-slate-300 p-3 text-sm" value={receiptNotes} onChange={(e) => setReceiptNotes(e.target.value)} />
           </div>
         )}
