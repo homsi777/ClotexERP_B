@@ -72,14 +72,12 @@ export function renderCustomerDuesReportHtml(input: {
   const summary = summarizeDuesByCurrency(rows);
   const customers = distinctCustomerCount(rows);
 
-  // الرصيد: المدين بالأعلى والدائن بالأسفل بفاصل بينهما، بلا كلمتي مدين/دائن داخل الخلية.
-  const balanceCell = (row: DuesRow): string => {
-    if (row.failed) return '—';
-    const d = row.balance > 0.005 ? money(row.balance) : '';
-    const c = row.balance < -0.005 ? money(-row.balance) : '';
-    if (!d && !c) return `<div class="bh">${money(0)}</div><div class="bl"></div>`;
-    return `<div class="bh">${d}</div><div class="bl">${c}</div>`;
-  };
+  // قسمان عموديان: المدين (الرصيد النهائي > 0) ثم فاصل «الدائن» ثم الدائن؛ كل عميل/عملة مرة واحدة.
+  // أسطر تعذّر جلبها تُعرض بقسم مستقل أخيراً حتى لا تُنسب لجهة غير معروفة.
+  const debitRows = rows.filter((r) => !r.failed && r.balance > -0.005);
+  const creditRows = rows.filter((r) => !r.failed && r.balance <= -0.005);
+  const failedRows = rows.filter((r) => r.failed);
+  const balanceCell = (row: DuesRow): string => (row.failed ? '—' : money(Math.abs(row.balance)));
 
   const summaryRows = summary
     .map((s) => `
@@ -92,20 +90,38 @@ export function renderCustomerDuesReportHtml(input: {
       </tr>`)
     .join('') || `<tr><td colspan="5" class="center">${esc(L.noTotals)}</td></tr>`;
 
-  const bodyRows = rows
-    .map((row) => `
+  const rowHtml = (row: DuesRow): string => `
       <tr>
         <td class="code">${esc(row.code)}</td>
         <td class="name">${esc(row.name)}</td>
         <td class="cur">${esc(row.currency)}</td>
         <td class="num">${row.failed ? '—' : money(row.debit)}</td>
         <td class="num">${row.failed ? '—' : money(row.credit)}</td>
-        <td class="bal">${balanceCell(row)}</td>
+        <td class="bal num">${balanceCell(row)}</td>
         <td class="num">${row.lastPaymentAmount > 0 ? money(row.lastPaymentAmount) : '—'}</td>
         <td class="date">${row.lastPaymentDate ? esc(row.lastPaymentDate) : '—'}</td>
         <td class="note">${row.failed ? `<b>${esc(L.fetchFailed)}</b> ` : ''}${esc(input.noteSanitizer(row.notes))}</td>
-      </tr>`)
-    .join('') || `<tr><td colspan="9" class="center">${esc(L.noData)}</td></tr>`;
+      </tr>`;
+  // الفاصل المظلّل + رؤوس الأعمدة داخل thead فيتكرران معاً عند كل صفحة جديدة
+  const section = (cls: string, band: string, list: DuesRow[], balLabel: string): string => `
+  <table class="sec ${cls}">
+    <thead>
+      <tr class="band"><th colspan="9">${esc(band)}</th></tr>
+      <tr>
+        <th>${esc(L.colCode)}</th><th>${esc(L.colName)}</th><th>${esc(L.colCurrency)}</th>
+        <th>${esc(L.colDebit)}</th><th>${esc(L.colCredit)}</th><th>${esc(balLabel)}</th>
+        <th>${esc(L.colLastPayment)}</th><th>${esc(L.colLastPaymentDate)}</th><th>${esc(L.colNote)}</th>
+      </tr>
+    </thead>
+    <tbody>${list.map(rowHtml).join('') || `<tr><td colspan="9" class="center">${esc(L.noData)}</td></tr>`}</tbody>
+  </table>`;
+  const sectionsHtml = rows.length === 0
+    ? `<table class="sec"><tbody><tr><td colspan="9" class="center">${esc(L.noData)}</td></tr></tbody></table>`
+    : [
+      section('sec-debit', L.debitSide, debitRows, `${L.colBalance} (${L.debitSide})`),
+      section('sec-credit', L.creditSide, creditRows, `${L.colBalance} (${L.creditSide})`),
+      failedRows.length ? section('sec-failed', L.fetchFailed, failedRows, L.colBalance) : '',
+    ].join('');
 
   return `<!doctype html>
 <html lang="${input.lang}" dir="rtl" data-clotex-doc="party-dues-a4" data-report-date="${esc(reportDate)}" data-page-label="${esc(L.page)}" data-of-label="${esc(L.of)}">
@@ -130,10 +146,6 @@ export function renderCustomerDuesReportHtml(input: {
   tbody tr:nth-child(even) { background: #f8fafc; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .summary { margin-bottom: 6px; border: 1px solid #94a3b8; }
   .summary td, .summary th { font-size: 12px; }
-  .bh, .bl { direction: ltr; text-align: right; padding: 2px 6px; min-height: 17px; font-weight: 800; white-space: nowrap; }
-  .bh { border-bottom: 1.5px solid #64748b; color: #1e3a8a; }
-  .bl { color: #047857; }
-  .balsub { display: flex; flex-direction: column; font-size: 9.5px; font-weight: 600; color: #475569; line-height: 1.2; }
   .num { direction: ltr; text-align: right; white-space: nowrap; }
   .center { text-align: center; }
   .code { white-space: nowrap; width: 9%; }
@@ -141,7 +153,14 @@ export function renderCustomerDuesReportHtml(input: {
   .cur { width: 6%; text-align: center; font-weight: 700; }
   .date { white-space: nowrap; width: 9%; }
   .note { color: #334155; width: 14%; font-size: 11px; font-weight: 500; word-break: break-word; }
-  .bal { padding: 0; width: 15%; }
+  .bal { width: 15%; font-weight: 800; }
+  .sec { margin-bottom: 8px; }
+  .sec tr.band th { text-align: center; font-size: 15px; font-weight: 800; padding: 5px; letter-spacing: 1px; }
+  .sec-debit tr.band th { background: #dbeafe !important; color: #1e3a8a; }
+  .sec-credit tr.band th { background: #d1fae5 !important; color: #047857; }
+  .sec-failed tr.band th { background: #fee2e2 !important; color: #991b1b; }
+  .sec-debit .bal { color: #1e3a8a; }
+  .sec-credit .bal { color: #047857; }
 </style>
 </head>
 <body>
@@ -160,14 +179,7 @@ export function renderCustomerDuesReportHtml(input: {
     </tr></thead>
     <tbody>${summaryRows}</tbody>
   </table>
-  <table>
-    <thead><tr>
-      <th>${esc(L.colCode)}</th><th>${esc(L.colName)}</th><th>${esc(L.colCurrency)}</th>
-      <th>${esc(L.colDebit)}</th><th>${esc(L.colCredit)}</th><th class="balh">${esc(L.colBalance)}<div class="balsub"><span>${esc(L.debitSide)}</span><span>${esc(L.creditSide)}</span></div></th>
-      <th>${esc(L.colLastPayment)}</th><th>${esc(L.colLastPaymentDate)}</th><th>${esc(L.colNote)}</th>
-    </tr></thead>
-    <tbody>${bodyRows}</tbody>
-  </table>
+  ${sectionsHtml}
 </body>
 </html>`;
 }

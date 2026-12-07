@@ -89,8 +89,9 @@ const html = renderCustomerDuesReportHtml({
   brand: { name: 'CLOTEX', logoSrc: 'data:image/png;base64,AA==' },
   noteSanitizer: (n) => String(n ?? ''),
 });
-const bodyTrs = html.split('<tbody>')[2].split('</tbody>')[0].match(/<tr>/g)!.length;
-assert.equal(bodyTrs, rows.length, 'كل الأسطر تُطبع');
+const tbodies = html.split('<tbody>').slice(2).map((x) => x.split('</tbody>')[0]);
+const bodyTrs = tbodies.reduce((n, t) => n + (t.match(/<tr>/g)?.length ?? 0), 0);
+assert.equal(bodyTrs, rows.length, 'كل الأسطر تُطبع مرة واحدة فقط');
 assert.ok(html.includes('data-clotex-doc="party-dues-a4"'));
 assert.ok(html.includes('thead { display: table-header-group; }'), 'عناوين الأعمدة تتكرر بكل صفحة');
 assert.ok(html.includes('page-break-inside: avoid'));
@@ -99,15 +100,26 @@ assert.ok(html.includes('<td class="cur">EGP</td>') && html.includes('<td class=
 // بلا عمود «مجموع» المكرر
 assert.ok(!html.includes('مجموع'));
 
-// تخطيط v2: الرصيد مدين بالأعلى/دائن بالأسفل بلا كلمتي مدين/دائن داخل الخلايا، بلا شرح ولا نص هوية، وترتيب من الأكبر
-const bodyHtml = html.split('<tbody>')[2].split('</tbody>')[0];
-assert.ok(!bodyHtml.includes('مدين') && !bodyHtml.includes('دائن'), 'لا كلمتا مدين/دائن داخل جدول الأسطر');
-assert.ok(html.includes('class="bh"') && html.includes('class="bl"'));
+// تخطيط الأقسام: قسم المدين أولاً ثم فاصل «دائن» مظلّل ثم قسم الدائن؛ كل عميل بقسم واحد حسب صافي رصيده
+const secs = html.split('<table class="sec ').slice(1);
+const secDebit = secs.find((x) => x.startsWith('sec-debit'))!;
+const secCredit = secs.find((x) => x.startsWith('sec-credit'))!;
+assert.ok(html.indexOf('sec-debit') < html.indexOf('sec-credit'), 'المدين أعلى الدائن');
+assert.ok(secDebit.includes('<tr class="band"><th colspan="9">مدين</th></tr>') && secCredit.includes('<tr class="band"><th colspan="9">دائن</th></tr>'));
+assert.ok(secDebit.indexOf('class="band"') < secDebit.indexOf('<tbody>') && secCredit.indexOf('class="band"') < secCredit.indexOf('<tbody>'), 'الفاصل ورؤوس الأعمدة داخل thead فتتكرر');
+const nameCur = (sec: string) => [...sec.split('<tbody>')[1].matchAll(/<td class="name">([^<]*)<\/td>\s*<td class="cur">([A-Z]+)/g)].map((m) => `${m[1]}|${m[2]}`);
+const expDebit = rows.filter((r) => !r.failed && r.balance > -0.005).map((r) => `${r.name}|${r.currency}`).sort();
+const expCredit = rows.filter((r) => !r.failed && r.balance <= -0.005).map((r) => `${r.name}|${r.currency}`).sort();
+assert.deepEqual(nameCur(secDebit).sort(), expDebit, 'قسم المدين = الأرصدة المدينة فقط');
+assert.deepEqual(nameCur(secCredit).sort(), expCredit, 'قسم الدائن = الأرصدة الدائنة فقط');
+assert.ok(!html.includes('class="bh"') && !html.includes('class="bl"'), 'لا خلية رصيد مكدّسة');
 assert.ok(!html.includes('class="legend"') && !html.includes('شرح'));
 assert.ok(!html.includes('class="brand"') && !html.includes('>CLOTEX<'), 'اللوغو فقط بلا نص');
 assert.ok(html.includes('<img class="logo"'));
-const names = [...bodyHtml.matchAll(/<td class="name">([^<]*)<\/td>\s*<td class="cur">EGP/g)].map((m) => m[1]);
-const balOf = (n: string) => Math.abs(rows.find((r) => r.name === n && r.currency === 'EGP')!.balance);
-for (let i = 1; i < names.length; i += 1) assert.ok(balOf(names[i - 1]) >= balOf(names[i]), 'ترتيب تنازلي بالرصيد');
+for (const sec of [secDebit, secCredit]) {
+  const names = [...sec.split('<tbody>')[1].matchAll(/<td class="name">([^<]*)<\/td>\s*<td class="cur">EGP/g)].map((m) => m[1]);
+  const balOf = (n: string) => Math.abs(rows.find((r) => r.name === n && r.currency === 'EGP')!.balance);
+  for (let i = 1; i < names.length; i += 1) assert.ok(balOf(names[i - 1]) >= balOf(names[i]), 'ترتيب تنازلي بالرصيد داخل القسم');
+}
 
 console.log('customerDuesReport tests passed');
