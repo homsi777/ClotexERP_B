@@ -1,4 +1,4 @@
-import { displayItemCode } from '../lib/importDisplay';
+import { displayImportedColorCode, displayImportedColorName, displayItemCode } from '../lib/importDisplay';
 import { DateInput } from '../components/common/DateInput';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useCurrencyWithBranchDefault } from '../hooks/useDefaultCurrency';
@@ -106,9 +106,17 @@ function mapReturnToPrintableInvoice(detail: ReturnInvoiceDetail): Invoice {
       unitType: line.unit === 'yard' ? 'yard' : 'meter',
       unitPrice: Number(line.unit_price) || 0,
       total: Number(line.line_total) || 0,
-      fabricName: line.description,
-      materialName: line.description,
-      rollNumber: line.fabric_roll_id || undefined,
+      fabricName: line.item_name || line.description,
+      materialName: line.item_name || line.description,
+      designCode: displayItemCode(line.item_internal_code, line.item_supplier_code) || undefined,
+      colorName: displayImportedColorName(line.color_name) || undefined,
+      colorCode: displayImportedColorCode(line.color_code) || undefined,
+      barcode: line.roll_barcode || undefined,
+      lotNumber: line.roll_lot_no || undefined,
+      widthCm: Number(line.roll_width_cm) > 0 ? Number(line.roll_width_cm) : undefined,
+      gsm: Number(line.roll_gsm) > 0 ? Number(line.roll_gsm) : undefined,
+      weightKg: Number(line.roll_weight_kg) > 0 ? Number(line.roll_weight_kg) : undefined,
+      rollNumber: line.roll_barcode || line.fabric_roll_id || undefined,
       note: line.return_reason || line.notes || undefined,
     })),
     status: 'unpaid',
@@ -913,6 +921,9 @@ export const ReturnInvoices = () => {
                     <thead className="bg-slate-100">
                       <tr>
                         <th className="px-2 py-2 text-right">{t('detail.colItem')}</th>
+                        <th className="px-2 py-2 text-right">{t('detail.colMaterial')}</th>
+                        <th className="px-2 py-2 text-right">{t('detail.colColor')}</th>
+                        <th className="px-2 py-2 text-right">{t('detail.colRoll')}</th>
                         <th className="px-2 py-2">{t('detail.colQty')}</th>
                         <th className="px-2 py-2">{t('detail.colPrice')}</th>
                         <th className="px-2 py-2">{t('detail.colTotal')}</th>
@@ -922,6 +933,21 @@ export const ReturnInvoices = () => {
                       {detail.lines.map((ln) => (
                         <tr key={ln.id} className="border-t">
                           <td className="px-2 py-2">{ln.description}</td>
+                          <td className="px-2 py-2">
+                            <div className="font-bold">{ln.item_name || '—'}</div>
+                            <div className="font-mono text-[11px] text-slate-500">{displayItemCode(ln.item_internal_code, ln.item_supplier_code) || '—'}</div>
+                          </td>
+                          <td className="px-2 py-2">
+                            <div className="font-bold">{displayImportedColorName(ln.color_name) || '—'}</div>
+                            <div className="font-mono text-[11px] text-slate-500">{displayImportedColorCode(ln.color_code) || '—'}</div>
+                          </td>
+                          <td className="px-2 py-2 text-[11px]">
+                            <div className="font-mono">{ln.roll_barcode || '—'}</div>
+                            {ln.roll_lot_no ? <div>{t('detail.lot')}: {ln.roll_lot_no}</div> : null}
+                            {Number(ln.roll_width_cm) > 0 ? <div>{t('detail.width')}: {ln.roll_width_cm}</div> : null}
+                            {Number(ln.roll_gsm) > 0 ? <div>GSM: {ln.roll_gsm}</div> : null}
+                            {Number(ln.roll_weight_kg) > 0 ? <div>{t('detail.weightKg')}: {ln.roll_weight_kg}</div> : null}
+                          </td>
                           <td className="px-2 py-2">
                             {ln.quantity} {ln.unit}
                           </td>
