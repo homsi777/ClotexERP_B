@@ -1,13 +1,15 @@
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
-import { authenticateRequest } from '../middleware/auth.js';
+import { authenticateRequest, canPrice } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
 import {
   createItemCreationSlip,
   createPurchaseInvoiceFromDispatchSlip,
   getDispatchSlipWithLines,
+  getReturnSlipWithLines,
   listDispatchSlips,
+  listReturnSlips,
   updateDispatchSlipLinePrices,
   voidIntakeDispatchSlip,
 } from '../services/intakeDispatchSlipService.js';
@@ -24,8 +26,9 @@ function handleServiceError(reply: FastifyReply, e: unknown) {
 export const intakeDispatchSlipRoutes: FastifyPluginAsync = async (app) => {
   app.get('/', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
-    const rows = await listDispatchSlips(getPool(), companyId);
-    return reply.send({ ok: true, data: rows });
+    const [rows, returns] = await Promise.all([listDispatchSlips(getPool(), companyId), listReturnSlips(getPool(), companyId)]);
+    const all = [...rows, ...returns].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+    return reply.send({ ok: true, data: all });
   });
 
   // إنشاء مادة جديدة: بعد إضافة الأتواب تُنشأ إرسالية قابلة للطباعة بها.
@@ -53,7 +56,8 @@ export const intakeDispatchSlipRoutes: FastifyPluginAsync = async (app) => {
   app.get('/:id', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
     const { id } = req.params as { id: string };
-    const result = await getDispatchSlipWithLines(getPool(), companyId, id);
+    const result = (await getDispatchSlipWithLines(getPool(), companyId, id))
+      ?? (await getReturnSlipWithLines(getPool(), companyId, id, { showPrices: canPrice(req.user, 'sales.returns') }));
     if (!result) return sendError(reply, 404, 'الإرسالية غير موجودة', 'NOT_FOUND');
     return reply.send({ ok: true, data: result });
   });

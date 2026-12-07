@@ -23,6 +23,7 @@ const SLIP_TYPE_LABEL: Record<ApiIntakeDispatchSlip['slip_type'], string> = {
   STOCK: 'إدخال مخزون',
   EXTERNAL: 'استلام مصنعية خارجية',
   ITEM_CREATION: 'إنشاء مادة جديدة',
+  RETURN: 'مرتجع',
 };
 type SlipTypeFilter = '' | ApiIntakeDispatchSlip['slip_type'];
 
@@ -275,7 +276,7 @@ export const IntakeDispatchSlips: React.FC = () => {
                 </td>
                 <td className="p-3">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <button
+                    {row.slip_type !== 'RETURN' && <button
                       type="button"
                       disabled={isVoid || isPosted}
                       onClick={() => void openPricing(row.id)}
@@ -283,7 +284,7 @@ export const IntakeDispatchSlips: React.FC = () => {
                     >
                       <Tag className="w-3.5 h-3.5" />
                       {t('priceButton')}
-                    </button>
+                    </button>}
                     <button
                       type="button"
                       disabled={printingId === row.id}
@@ -305,7 +306,7 @@ export const IntakeDispatchSlips: React.FC = () => {
                         {t('postInvoice.button')}
                       </button>
                     )}
-                    {!isVoid && !isPosted && (
+                    {row.slip_type !== 'RETURN' && !isVoid && !isPosted && (
                       <button
                         type="button"
                         disabled={voidingId === row.id}

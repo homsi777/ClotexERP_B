@@ -67,6 +67,7 @@
   "void.statusActive": "سارية",
   "print.button": "طباعة",
   "print.popupBlocked": "تم حظر نافذة الطباعة من المتصفح — اسمح بالنوافذ المنبثقة لهذا الموقع وأعد المحاولة.",
+  "print.titleReturn": "كشف إرسالية مرتجع",
   "print.titleStock": "كشف إرسالية مخزون",
   "print.titlePurchase": "كشف إرسالية شراء",
   "print.slipNo": "رقم الإرسالية",
