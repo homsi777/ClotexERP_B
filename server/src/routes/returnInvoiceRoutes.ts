@@ -243,10 +243,20 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
     if (!head.rows.length) return sendError(reply, 404, 'فاتورة المرتجع غير موجودة', 'NOT_FOUND');
 
     const lines = await pool.query(
-      `SELECT id, fabric_roll_id, fabric_item_id, description, quantity, unit, unit_price, line_total, notes,
-              original_sales_invoice_line_id, original_purchase_invoice_line_id,
-              returned_from_quantity, return_reason
-       FROM return_invoice_lines WHERE return_invoice_id = $1 AND company_id = $2 ORDER BY id ASC`,
+      `SELECT l.id, l.fabric_roll_id, l.fabric_item_id, l.description, l.quantity, l.unit, l.unit_price, l.line_total, l.notes,
+              l.original_sales_invoice_line_id, l.original_purchase_invoice_line_id,
+              l.returned_from_quantity, l.return_reason,
+              -- بيانات التوب/الخامة كاملة (كما بفاتورة البيع/الشراء) لا الوصف فقط
+              fr.barcode AS roll_barcode,
+              NULLIF(COALESCE(fr.lot_no, fr.batch_no), '') AS roll_lot_no,
+              fr.width_cm AS roll_width_cm, fr.gsm AS roll_gsm, fr.actual_weight_kg AS roll_weight_kg,
+              fi.name AS item_name, fi.internal_code AS item_internal_code, fi.supplier_code AS item_supplier_code,
+              fc.name_ar AS color_name, fc.color_code AS color_code
+       FROM return_invoice_lines l
+       LEFT JOIN fabric_rolls  fr ON fr.id = l.fabric_roll_id AND fr.company_id = l.company_id
+       LEFT JOIN fabric_items  fi ON fi.id = COALESCE(fr.item_id, l.fabric_item_id) AND fi.company_id = l.company_id
+       LEFT JOIN fabric_colors fc ON fc.id = fr.color_id
+       WHERE l.return_invoice_id = $1 AND l.company_id = $2 ORDER BY l.id ASC`,
       [id, companyId],
     );
 

@@ -49,6 +49,16 @@ export interface ReturnInvoiceLine {
   original_purchase_invoice_line_id?: string | null;
   returned_from_quantity?: string | null;
   return_reason?: string | null;
+  roll_barcode?: string | null;
+  roll_lot_no?: string | null;
+  roll_width_cm?: string | null;
+  roll_gsm?: string | null;
+  roll_weight_kg?: string | null;
+  item_name?: string | null;
+  item_internal_code?: string | null;
+  item_supplier_code?: string | null;
+  color_name?: string | null;
+  color_code?: string | null;
 }
 
 export interface ReturnInvoiceDetail extends ReturnInvoice {

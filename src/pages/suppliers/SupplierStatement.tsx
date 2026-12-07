@@ -545,6 +545,8 @@ const SupplierStatementInner = () => {
       remaining: number;
       balance: number;
       currency: string;
+      lastPaymentDate?: string | null;
+      lastPaymentAmount?: number;
       notes?: string | null;
     }>,
   ) => {
@@ -638,6 +640,8 @@ const SupplierStatementInner = () => {
               <th>${t('duesReport.colDebit', { ns: 'terminology' })}</th>
               <th>${t('duesReport.colRemaining', { ns: 'terminology' })}</th>
               <th>${t('duesReport.colCurrency', { ns: 'terminology' })}</th>
+              <th>${t('duesReport.colLastPayment', { ns: 'terminology' })}</th>
+              <th>${t('duesReport.colLastPaymentDate', { ns: 'terminology' })}</th>
               <th>${t('duesReport.colNote', { ns: 'terminology' })}</th>
             </tr>
           </thead>
@@ -654,11 +658,13 @@ const SupplierStatementInner = () => {
                       <td class="num">${formatDuesMoney(row.debit)}</td>
                       <td class="num">${formatDuesMoney(row.remaining)}</td>
                       <td>${escapeDuesHtml(row.currency)}</td>
+                      <td class="num">${row.lastPaymentAmount && row.lastPaymentAmount > 0 ? formatDuesMoney(row.lastPaymentAmount) : '—'}</td>
+                      <td class="num">${row.lastPaymentDate ? escapeDuesHtml(row.lastPaymentDate) : '—'}</td>
                       <td class="note">${escapeDuesHtml(sanitizePartyNotesForExport(row.notes))}</td>
                     </tr>
                   `,
                 )
-                .join('') || `<tr><td colspan="8" style="text-align:center;">${t('duesReport.noData', { ns: 'terminology' })}</td></tr>`
+                .join('') || `<tr><td colspan="10" style="text-align:center;">${t('duesReport.noData', { ns: 'terminology' })}</td></tr>`
             }
           </tbody>
         </table>
@@ -678,6 +684,13 @@ const SupplierStatementInner = () => {
             const statement = statementRes.data;
             const debit = Number(statement.totals.debit || 0);
             const credit = Number(statement.totals.credit || 0);
+            // آخر دفعة للمورد = آخر سند دفع (مدين بكشفه)
+            let lastPaymentDate: string | null = null;
+            let lastPaymentAmount = 0;
+            for (let i = statement.rows.length - 1; i >= 0; i -= 1) {
+              const r = statement.rows[i];
+              if (r.type === 'PAYMENT_VOUCHER' && r.debit > 0) { lastPaymentDate = r.date; lastPaymentAmount = r.debit; break; }
+            }
             return {
               code: supplier.code,
               name: supplier.name,
@@ -687,6 +700,8 @@ const SupplierStatementInner = () => {
               remaining: credit - debit,
               balance: credit - debit,
               currency: String(statement.rows[0]?.currency || 'USD'),
+              lastPaymentDate,
+              lastPaymentAmount,
               notes: supplier.notes,
             };
           } catch {
