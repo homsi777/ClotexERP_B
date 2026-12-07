@@ -202,7 +202,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
         name,
         rollCount: groupRolls.length,
         totalMeters: groupRolls.reduce((sum, r) => sum + rollMeters(r), 0),
-        byCode: buildBuckets(groupRolls, (r) => (r.internal_code ?? '').trim() || '—'),
+        byCode: buildBuckets(groupRolls, (r) => displayItemCode(r.internal_code, r.supplier_code_item).trim() || '—'),
         byColor: buildBuckets(groupRolls, (r) => (r.color_name_ar ?? '').trim() || t('material.noColor')),
         rolls: groupRolls,
       }))
@@ -221,7 +221,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
     const byLot = lotFilter ? rolls.filter((r) => String(r.lot_no ?? '').trim() === lotFilter) : rolls;
     if (!focus) return byLot;
     if (focus.kind === 'code') {
-      return byLot.filter((r) => ((r.internal_code ?? '').trim() || '—') === focus.value);
+      return byLot.filter((r) => (displayItemCode(r.internal_code, r.supplier_code_item).trim() || '—') === focus.value);
     }
     return byLot.filter((r) => ((r.color_name_ar ?? '').trim() || t('material.noColor')) === focus.value);
   }, [rolls, focus, lotFilter, t]);
@@ -256,7 +256,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
     const first = visibleRolls[0];
     setPrintCtx({
       rolls: visibleRolls, searchQuery: query.trim(), warehouseLabel: '', scopeLabel: t('print.scopeLabel'), scope: 'cartela',
-      materialName: String(first.item_name ?? ''), baseCode: String(first.internal_code ?? ''), cartelaCode: '',
+      materialName: String(first.item_name ?? ''), baseCode: displayItemCode(first.internal_code, first.supplier_code_item), cartelaCode: '',
     });
   };
 
