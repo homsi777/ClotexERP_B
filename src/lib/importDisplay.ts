@@ -11,6 +11,13 @@ export function stripImportLevelPrefix(value: string | null | undefined): string
   return match ? trimmed.slice(match[0].length).trim() : trimmed;
 }
 
+/** كود داخلي بصيغة «اسم الخامة::الكود» (يولّده الاستيراد لتمييز الخامات) — يُعرض الكود وحده دون الاسم. */
+export function stripMaterialNamePrefix(value: string | null | undefined): string {
+  const v = String(value ?? '').trim();
+  const i = v.lastIndexOf('::');
+  return i >= 0 ? v.slice(i + 2).trim() : v;
+}
+
 /** يُعرض في المخزون بدل الحقول الفارغة (اللون، كود اللون، …). */
 export const EMPTY_INVENTORY_FIELD = '0';
 
@@ -27,7 +34,7 @@ export function displayInventoryMaterialCode(roll: {
   internal_code?: string | null;
   supplier_code_item?: string | null;
 }): string {
-  const internal = stripImportLevelPrefix(roll.internal_code);
+  const internal = stripMaterialNamePrefix(stripImportLevelPrefix(roll.internal_code));
   const supplier = stripImportLevelPrefix(roll.supplier_code_item);
   // Shared source codes can carry a generated suffix to keep items distinct.
   if (supplier && internal.startsWith(`${supplier}-`) &&

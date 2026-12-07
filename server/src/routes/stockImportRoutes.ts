@@ -4,6 +4,9 @@ import { authenticateRequest } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
 import {
   advanceStockImportBatch,
+  backgroundImportEnabled,
+  isStockImportBatchDriven,
+  resumeStalledStockImportBatches,
   getStockImportBatchStatus,
   queueStockImportBatchJob,
   startStockImportBatch,
@@ -50,6 +53,16 @@ const batchIdParams = z.object({
 });
 
 export const stockImportRoutes: FastifyPluginAsync = async (app) => {
+  // استئناف الدفعات العالقة بعد إعادة تشغيل الخادم + مسح دوري (كل دقيقة)
+  let sweepTimer: ReturnType<typeof setInterval> | undefined;
+  app.addHook('onReady', async () => {
+    if (!backgroundImportEnabled()) return;
+    const sweep = () => { void resumeStalledStockImportBatches(app.log).catch((e) => app.log.error(e, 'stock-import sweep failed')); };
+    setTimeout(sweep, 8000).unref();
+    sweepTimer = setInterval(sweep, 60000);
+    sweepTimer.unref();
+  });
+  app.addHook('onClose', async () => { if (sweepTimer) clearInterval(sweepTimer); });
   app.post('/', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId, sub: userId } = req.user!;
     const parsed = importBody.safeParse(req.body);
@@ -121,7 +134,7 @@ export const stockImportRoutes: FastifyPluginAsync = async (app) => {
     }
 
     try {
-      await advanceStockImportBatch(app.log, companyId, parsed.data.batchId);
+      if (!isStockImportBatchDriven(parsed.data.batchId)) await advanceStockImportBatch(app.log, companyId, parsed.data.batchId);
       const status = await getStockImportBatchStatus(companyId, parsed.data.batchId);
       if (!status) return sendError(reply, 404, 'دفعة الاستيراد غير موجودة', 'NOT_FOUND');
       return reply.send({ ok: true, data: status });

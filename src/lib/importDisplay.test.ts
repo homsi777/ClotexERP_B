@@ -57,3 +57,11 @@ console.log('importDisplay tests passed');
   assertEq(displayItemCode('DYED-0123456789ab', 'DYED'), 'DYED', 'لاحقة معرّف مضافة لكود مشترك → الكود الأصلي فقط');
   assertEq(displayItemCode(null, null), '', 'لا كود → فارغ');
 }
+
+// كود داخلي بصيغة «اسم::كود» يُعرض كوداً فقط
+{
+  const { displayItemCode } = await import('./importDisplay');
+  assert.equal(displayItemCode('SEE SAKER::TT', null), 'TT');
+  assert.equal(displayItemCode('TT', null), 'TT');
+  assert.equal(displayItemCode('IMP-X-1', 'S1'), 'S1');
+}

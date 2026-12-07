@@ -255,7 +255,64 @@ export function queueStockImportBatchJob(
     supplierName: string | null;
   },
 ): void {
-  logger.info({ batchId: params.batchId }, 'stock-import batch queued for polling-driven processing');
+  logger.info({ batchId: params.batchId }, 'stock-import batch queued');
+  // المعالجة تستمر على الخادم حتى لو أغلق المستخدم الصفحة أو انتقل لشاشة أخرى (كانت تقف عند أول 10 أتواب)
+  if (backgroundImportEnabled()) void driveStockImportBatchInBackground(logger, params.companyId, params.batchId);
+}
+
+const drivenBatches = new Set<string>();
+
+export function backgroundImportEnabled(): boolean {
+  return process.env.NODE_ENV !== 'test' && process.env.CLOTEX_MANUFACTURING_LOCAL_TESTS !== '1' && process.env.CLOTEX_IMPORT_BACKGROUND !== '0';
+}
+
+/** هل الخادم نفسه يعالج هذه الدفعة الآن؟ (استعلام الحالة لا يتقدم بها حينئذ فلا يتنازع القفل) */
+export function isStockImportBatchDriven(batchId: string): boolean {
+  return drivenBatches.has(batchId);
+}
+
+/** يُقدّم الدفعة على الخادم حتى تنتهي — دفعة واحدة بالمرة (حارس لكل دفعة). */
+export async function driveStockImportBatchInBackground(
+  logger: Pick<FastifyBaseLogger, 'info' | 'error'>,
+  companyId: string,
+  batchId: string,
+): Promise<void> {
+  if (drivenBatches.has(batchId)) return;
+  drivenBatches.add(batchId);
+  let failures = 0;
+  try {
+    for (let i = 0; i < 5000; i += 1) {
+      try {
+        await advanceStockImportBatch(logger, companyId, batchId);
+        failures = 0;
+      } catch (error) {
+        failures += 1;
+        logger.error({ err: error, batchId }, 'stock-import background advance failed');
+        if (failures >= 3) return; // يستأنفها المسح الدوري لاحقاً
+        await new Promise((r) => setTimeout(r, 1500));
+        continue;
+      }
+      const status = await getStockImportBatchStatus(companyId, batchId);
+      if (!status || ['CONFIRMED', 'PARTIALLY_CONFIRMED', 'FAILED', 'CANCELLED'].includes(status.status)) return;
+    }
+  } finally {
+    drivenBatches.delete(batchId);
+  }
+}
+
+/** دفعات علقت (إعادة تشغيل الخادم أثناء المعالجة): حالة «جاري التأكيد» وبها أسطر معلّقة ولم يتحرك تحديثها مؤخراً. */
+export async function resumeStalledStockImportBatches(logger: Pick<FastifyBaseLogger, 'info' | 'error'>): Promise<number> {
+  const r = await getPool().query<{ id: string; company_id: string }>(
+    `SELECT b.id, b.company_id FROM purchase_import_batches b
+     WHERE b.status = 'CONFIRMING' AND b.updated_at < now() - interval '45 seconds'
+       AND EXISTS (SELECT 1 FROM purchase_import_rows r WHERE r.batch_id = b.id AND r.company_id = b.company_id AND r.status = 'PENDING')
+     LIMIT 20`,
+  );
+  for (const row of r.rows) {
+    logger.info({ batchId: row.id }, 'stock-import resuming stalled batch');
+    void driveStockImportBatchInBackground(logger, row.company_id, row.id);
+  }
+  return r.rows.length;
 }
 
 function errorReason(error: unknown): string {
