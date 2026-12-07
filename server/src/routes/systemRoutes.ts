@@ -35,6 +35,16 @@ const userBody = z.object({
   companyId: z.string().uuid().optional(),
 });
 
+/** رسالة واضحة بدل «البيانات المرسلة غير صالحة» عند فشل إنشاء/تعديل مستخدم. */
+function userValidationMessage(error: z.ZodError): string {
+  const first = error.issues[0];
+  const field = String(first?.path?.[0] ?? '');
+  if (field === 'password') return 'كلمة المرور يجب ألا تقل عن 6 أحرف';
+  if (field === 'username') return 'اسم المستخدم يجب ألا يقل عن حرفين';
+  if (field === 'role') return 'اختر دور المستخدم';
+  return ArabicErrors.validation;
+}
+
 const roleBody = z.object({
   name: z.string().min(1),
   permissionCodes: z.array(z.string()).default([]),
@@ -418,7 +428,7 @@ export const systemRoutes: FastifyPluginAsync = async (app) => {
     }
 
     const parsed = userBody.required({ password: true }).safeParse(req.body);
-    if (!parsed.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    if (!parsed.success) return sendError(reply, 400, userValidationMessage(parsed.error), 'VALIDATION');
 
     const targetCompanyId =
       requirePlatformAdmin(req.user) && parsed.data.companyId ? parsed.data.companyId : companyId;
@@ -460,7 +470,7 @@ export const systemRoutes: FastifyPluginAsync = async (app) => {
 
     const { id } = req.params as { id: string };
     const parsed = userBody.safeParse(req.body);
-    if (!parsed.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    if (!parsed.success) return sendError(reply, 400, userValidationMessage(parsed.error), 'VALIDATION');
 
     // مدير المنصة يقدر يعدّل مستخدماً بأي فرع (يعرضه أصلاً عبر ?companyId=)،
     // غيره مقيَّد بحسابه فقط — نفس حد الأمان المتبع بباقي المسارات.
