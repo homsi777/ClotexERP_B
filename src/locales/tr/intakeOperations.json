@@ -67,6 +67,7 @@
   "void.statusActive": "Geçerli",
   "print.button": "Yazdır",
   "print.popupBlocked": "Tarayıcı yazdırma penceresini engelledi — bu site için açılır pencerelere izin verip tekrar deneyin.",
+  "print.titleReturn": "İade irsaliyesi dökümü",
   "print.titleStock": "Stok İrsaliyesi Dökümü",
   "print.titlePurchase": "Satın Alma İrsaliyesi Dökümü",
   "print.slipNo": "İrsaliye No",

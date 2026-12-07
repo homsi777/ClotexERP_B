@@ -10,7 +10,7 @@ export type IntakeDispatchSlipRow = {
   intake_operation_id: string | null;
   external_job_id?: string | null;
   slip_no: string;
-  slip_type: 'STOCK' | 'PURCHASE' | 'EXTERNAL' | 'ITEM_CREATION';
+  slip_type: 'STOCK' | 'PURCHASE' | 'EXTERNAL' | 'ITEM_CREATION' | 'RETURN';
   warehouse_id: string;
   supplier_id: string | null;
   purchase_invoice_id: string | null;
@@ -39,6 +39,87 @@ export type IntakeDispatchSlipLineRow = {
   item_name: string;
   color_name_ar: string | null;
 };
+
+/**
+ * إرساليات المرتجعات: كل مرتجع مؤكد (أو أُلغي بعد تأكيده) يظهر هنا كإرسالية نوعها RETURN لمتابعته بمكان واحد مع الشراء والمخزون.
+ * قراءة فقط من return_invoices (لا جدول ولا ترحيل): المعرّف = معرّف المرتجع، والحالة تتبع حالته (ملغى ← VOID).
+ */
+const RETURN_SLIP_SELECT = `
+  SELECT r.id, r.company_id, r.return_no AS slip_no, r.return_type, r.status AS return_status,
+         COALESCE(r.posted_at, r.created_at) AS created_at, r.updated_at,
+         r.customer_id, r.supplier_id, COALESCE(c.name, s.name) AS party_name,
+         COALESCE(osi.invoice_no, opi.invoice_no, NULLIF(r.original_invoice_no, ''), '—') AS ref_no,
+         (SELECT fr.warehouse_id FROM return_invoice_lines l JOIN fabric_rolls fr ON fr.id = l.fabric_roll_id
+           WHERE l.return_invoice_id = r.id ORDER BY l.id LIMIT 1) AS roll_warehouse_id,
+         (SELECT w.name FROM return_invoice_lines l JOIN fabric_rolls fr ON fr.id = l.fabric_roll_id JOIN warehouses w ON w.id = fr.warehouse_id
+           WHERE l.return_invoice_id = r.id ORDER BY l.id LIMIT 1) AS roll_warehouse_name,
+         (SELECT count(*) FROM return_invoice_lines l WHERE l.return_invoice_id = r.id) AS line_count
+  FROM return_invoices r
+  LEFT JOIN customers c ON c.id = r.customer_id AND c.company_id = r.company_id
+  LEFT JOIN suppliers s ON s.id = r.supplier_id AND s.company_id = r.company_id
+  LEFT JOIN sales_invoices osi ON osi.id = r.original_sales_invoice_id AND osi.company_id = r.company_id
+  LEFT JOIN purchase_invoices opi ON opi.id = r.original_purchase_invoice_id AND opi.company_id = r.company_id
+  WHERE r.company_id = $1 AND r.posted_at IS NOT NULL AND r.status IN ('CONFIRMED', 'CANCELLED')`;
+
+function mapReturnSlip(r: Record<string, unknown>): IntakeDispatchSlipRow {
+  const lineCount = Number(r.line_count ?? 0);
+  const label = r.return_type === 'PURCHASE_RETURN' ? 'مرتجع مشتريات' : 'مرتجع مبيعات';
+  return {
+    id: String(r.id), company_id: String(r.company_id), intake_operation_id: null,
+    slip_no: String(r.slip_no), slip_type: 'RETURN',
+    warehouse_id: String(r.roll_warehouse_id ?? ''), supplier_id: (r.supplier_id as string | null) ?? null,
+    purchase_invoice_id: null, created_at: new Date(String(r.created_at)).toISOString(), updated_at: new Date(String(r.updated_at)).toISOString(),
+    warehouse_name: String(r.roll_warehouse_name ?? '—'), supplier_name: String(r.party_name ?? '—'),
+    order_no: `${label} — ${String(r.ref_no ?? '—')}`,
+    operation_status: r.return_status === 'CANCELLED' ? 'VOID' : 'COMPLETED',
+    line_count: lineCount, priced_line_count: lineCount,
+  };
+}
+
+export async function listReturnSlips(pool: Pool, companyId: string): Promise<IntakeDispatchSlipRow[]> {
+  const res = await pool.query(`${RETURN_SLIP_SELECT} ORDER BY COALESCE(r.posted_at, r.created_at) DESC`, [companyId]);
+  return res.rows.map(mapReturnSlip);
+}
+
+export async function getReturnSlipWithLines(
+  pool: Pool,
+  companyId: string,
+  id: string,
+  opts: { showPrices: boolean },
+): Promise<{ slip: IntakeDispatchSlipRow; lines: IntakeDispatchSlipLineRow[] } | null> {
+  const head = await pool.query(`${RETURN_SLIP_SELECT} AND r.id = $2`, [companyId, id]);
+  if (!head.rows.length) return null;
+  const lines = await pool.query(
+    `SELECT l.id, l.return_invoice_id AS slip_id, COALESCE(l.fabric_roll_id::text, '') AS fabric_roll_id,
+            l.unit_price, l.line_total, l.quantity, l.unit,
+            COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg) AS roll_weight_kg, fr.entry_basis,
+            COALESCE(fr.barcode, '') AS barcode, COALESCE(fi.name, l.description) AS item_name, fc.name_ar AS color_name_ar
+     FROM return_invoice_lines l
+     LEFT JOIN fabric_rolls fr ON fr.id = l.fabric_roll_id AND fr.company_id = l.company_id
+     LEFT JOIN fabric_items fi ON fi.id = COALESCE(fr.item_id, l.fabric_item_id) AND fi.company_id = l.company_id
+     LEFT JOIN fabric_colors fc ON fc.id = fr.color_id
+     WHERE l.return_invoice_id = $1 AND l.company_id = $2
+     ORDER BY fr.barcode NULLS LAST, l.id`,
+    [id, companyId],
+  );
+  return {
+    slip: mapReturnSlip(head.rows[0]),
+    lines: lines.rows.map((l): IntakeDispatchSlipLineRow => {
+      const qty = Number(l.quantity) || 0;
+      const kg = l.unit === 'kg';
+      return {
+        id: String(l.id), slip_id: String(l.slip_id), fabric_roll_id: String(l.fabric_roll_id),
+        unit_price: opts.showPrices ? (l.unit_price == null ? null : String(l.unit_price)) : null,
+        line_total: opts.showPrices ? (l.line_total == null ? null : String(l.line_total)) : null,
+        price_basis: kg ? 'KG' : 'METER',
+        weight_kg: kg ? String(qty) : (l.roll_weight_kg == null ? null : String(l.roll_weight_kg)),
+        entry_basis: (l.entry_basis as 'LENGTH' | 'WEIGHT' | null) ?? (kg ? 'WEIGHT' : 'LENGTH'),
+        barcode: String(l.barcode), length_m: String(kg ? 0 : l.unit === 'yard' ? Number((qty * 0.9144).toFixed(3)) : qty),
+        item_name: String(l.item_name ?? ''), color_name_ar: (l.color_name_ar as string | null) ?? null,
+      };
+    }),
+  };
+}
 
 export async function listDispatchSlips(pool: Pool, companyId: string): Promise<IntakeDispatchSlipRow[]> {
   const res = await pool.query<IntakeDispatchSlipRow>(
