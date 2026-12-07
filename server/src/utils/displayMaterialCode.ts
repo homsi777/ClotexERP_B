@@ -5,7 +5,9 @@ export function displayMaterialCode(input: {
   internalCode?: string | null;
   supplierCode?: string | null;
 }): string {
-  const internal = String(input.internalCode ?? '').trim();
+  const rawInternal = String(input.internalCode ?? '').trim();
+  // «اسم الخامة::الكود» (ترميز الاستيراد) → الكود وحده
+  const internal = rawInternal.includes('::') ? rawInternal.slice(rawInternal.lastIndexOf('::') + 2).trim() : rawInternal;
   const supplier = String(input.supplierCode ?? '').trim();
   if (supplier && internal.startsWith(`${supplier}-`) && /^[0-9a-f]{12}$/i.test(internal.slice(supplier.length + 1))) return supplier;
   if (internal && !GENERATED_CODE_PREFIX_RE.test(internal)) return internal;
@@ -22,5 +24,5 @@ export function itemCodeDisplaySql(alias = 'fi'): string {
   return `(CASE
     WHEN ${sp} <> '' AND left(${i}, length(${sp}) + 1) = ${sp} || '-' AND substr(${i}, length(${sp}) + 2) ~* '^[0-9a-f]{12}$' THEN ${sp}
     WHEN ${i} ~* '^(IMP|AUTO)-' THEN ${sp}
-    ELSE ${i} END)`;
+    ELSE regexp_replace(${i}, '^.*::', '') END)`;
 }

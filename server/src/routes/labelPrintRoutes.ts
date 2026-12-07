@@ -169,7 +169,7 @@ export const labelPrintRoutes: FastifyPluginAsync = async (app) => {
 
     const rows = await pool.query<RollLabelRow>(
       `${ROLL_LABEL_SELECT} WHERE fr.id = ANY($1) AND fr.company_id=$2
-         AND fr.status = 'AVAILABLE' AND fr.length_m > 0
+         AND fr.status IN ('AVAILABLE', 'RESERVED') AND fr.length_m > 0
          ORDER BY fr.created_at ASC`,
       [rollIds, companyId],
     );
@@ -275,7 +275,7 @@ export const labelPrintRoutes: FastifyPluginAsync = async (app) => {
 
     const rows = await pool.query<RollLabelRow>(
       `${ROLL_LABEL_SELECT} WHERE fr.id = ANY($1) AND fr.company_id=$2
-         AND fr.status = 'AVAILABLE' AND fr.length_m > 0
+         AND fr.status IN ('AVAILABLE', 'RESERVED') AND fr.length_m > 0
          ORDER BY fr.created_at ASC`,
       [rollIds, companyId],
     );

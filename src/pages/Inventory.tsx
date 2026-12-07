@@ -68,6 +68,24 @@ type InventoryScope = 'available' | 'sold' | 'inactive' | 'all';
 type InventorySortableField = 'created_at' | 'item_name' | 'internal_code' | 'barcode' | 'color_name_ar';
 type InventoryMaterialSort = { field: 'item_name' | 'internal_code'; dir: 'asc' | 'desc' };
 
+/** حالة عرض المخزون المحفوظة بالجلسة (تبقى عند الذهاب لتفاصيل توب والرجوع) */
+interface InventoryViewState {
+  search: string; filterColorId: string; selectedMaterialCode: string; inventoryScope: InventoryScope;
+  filterWarehouseId: string; classFilter: ClassFilter; sortBy: InventorySortableField; sortDir: 'asc' | 'desc';
+  materialSort: InventoryMaterialSort; filterLot: string;
+}
+const INVENTORY_VIEW_KEY = 'clotex.inventory.view.v1';
+function loadInventoryView(): Partial<InventoryViewState> {
+  try {
+    const raw = sessionStorage.getItem(INVENTORY_VIEW_KEY);
+    const v = raw ? (JSON.parse(raw) as Partial<InventoryViewState>) : {};
+    return v && typeof v === 'object' ? v : {};
+  } catch { return {}; }
+}
+function saveInventoryView(v: InventoryViewState): void {
+  try { sessionStorage.setItem(INVENTORY_VIEW_KEY, JSON.stringify(v)); } catch { /* ignore */ }
+}
+
 function useScopeLabels(): Record<InventoryScope, string> {
   const { t } = useTranslation('inventory');
   return {
@@ -753,22 +771,24 @@ export const Inventory = () => {
   const [error, setError] = useState('');
 
    const [searchParams] = useSearchParams();
-   const [filterLot, setFilterLot] = useState('');
+   // آخر عرض للمخزون (بحث/فلاتر/ترتيب) يُستعاد عند الرجوع من تفاصيل التوب أو التعديل بدل البدء من جديد
+   const savedView = useMemo(() => (searchParams.get('search') || searchParams.get('colorId') ? {} : loadInventoryView()), []); // eslint-disable-line react-hooks/exhaustive-deps
+   const [filterLot, setFilterLot] = useState(savedView.filterLot ?? '');
    const [lotOptions, setLotOptions] = useState<RollLotOption[]>([]);
-   const [search, setSearch] = useState(() => searchParams.get('search') ?? '');
-   const [debouncedSearch, setDebouncedSearch] = useState(() => (searchParams.get('search') ?? '').trim());
-   const [filterColorId, setFilterColorId] = useState(() => searchParams.get('colorId') ?? '');
-   const [selectedMaterialCode, setSelectedMaterialCode] = useState('');
+   const [search, setSearch] = useState(() => searchParams.get('search') ?? savedView.search ?? '');
+   const [debouncedSearch, setDebouncedSearch] = useState(() => (searchParams.get('search') ?? savedView.search ?? '').trim());
+   const [filterColorId, setFilterColorId] = useState(() => searchParams.get('colorId') ?? savedView.filterColorId ?? '');
+   const [selectedMaterialCode, setSelectedMaterialCode] = useState(savedView.selectedMaterialCode ?? '');
    const [materialCodeOptions, setMaterialCodeOptions] = useState<MaterialCodeOption[]>([]);
    const [materialCodePickerOpen, setMaterialCodePickerOpen] = useState(false);
-   const searchInputRef = useRef(searchParams.get('search') ?? '');
+   const searchInputRef = useRef((searchParams.get('search') ?? savedView.search ?? '').trim());
    const rollsRequestIdRef = useRef(0);
-   const [inventoryScope, setInventoryScope] = useState<InventoryScope>('available');
-   const [filterWarehouseId, setFilterWarehouseId] = useState('');
-  const [classFilter, setClassFilter] = useState<ClassFilter>(EMPTY_CLASS_FILTER);
-   const [sortBy, setSortBy] = useState<InventorySortableField>('created_at');
-   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
-   const [materialSort, setMaterialSort] = useState<InventoryMaterialSort>({ field: 'item_name', dir: 'asc' });
+   const [inventoryScope, setInventoryScope] = useState<InventoryScope>(savedView.inventoryScope ?? 'available');
+   const [filterWarehouseId, setFilterWarehouseId] = useState(savedView.filterWarehouseId ?? '');
+  const [classFilter, setClassFilter] = useState<ClassFilter>(savedView.classFilter ?? EMPTY_CLASS_FILTER);
+   const [sortBy, setSortBy] = useState<InventorySortableField>(savedView.sortBy ?? 'created_at');
+   const [sortDir, setSortDir] = useState<'asc' | 'desc'>(savedView.sortDir ?? 'desc');
+   const [materialSort, setMaterialSort] = useState<InventoryMaterialSort>(savedView.materialSort ?? { field: 'item_name', dir: 'asc' });
    const [warehouses, setWarehouses] = useState<ApiWarehouse[]>([]);
   const [showFilters, setShowFilters] = useState(false);
   const [statusModal, setStatusModal] = useState<FabricRollDto | null>(null);
@@ -794,6 +814,9 @@ export const Inventory = () => {
    const [soldMaterialsReportOpen, setSoldMaterialsReportOpen] = useState(false);
    const [rollsReportOpen, setRollsReportOpen] = useState(false);
    const [patternOptions, setPatternOptions] = useState<FabricPattern[]>([]);
+   useEffect(() => {
+     saveInventoryView({ search, filterColorId, selectedMaterialCode, inventoryScope, filterWarehouseId, classFilter, sortBy, sortDir, materialSort, filterLot });
+   }, [search, filterColorId, selectedMaterialCode, inventoryScope, filterWarehouseId, classFilter, sortBy, sortDir, materialSort, filterLot]);
    useEffect(() => { void listPatterns(true).then(setPatternOptions).catch(() => setPatternOptions([])); }, []);
 
   // إحصائيات الصفحة الحالية فقط (مع توضيح نطاق العرض في التسميات)
