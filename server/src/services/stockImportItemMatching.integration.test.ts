@@ -71,6 +71,14 @@ test('stock import item matching: a shared generic code (DYED) never merges diff
     assert.deepEqual(await col('بيج', 'v2'), { id: beige2.id, created: false });
     assert.deepEqual(await col('بيج', 'V3'), { id: beige3.id, created: false });
     assert.equal((await q('SELECT color_code FROM fabric_colors WHERE id=$1', [beige3.id]))[0].color_code, 'V3');
+
+    // 8) مسار فواتير المشتريات/الاستلام الخارجي: findOrCreateColor بالاسم+الكود أيضاً (كان بالكود وحده ثم بالاسم وحده)
+    const { findOrCreateColor } = await import('./purchaseInvoiceService.js');
+    const red = await findOrCreateColor(client, company, 'أحمر', 'R1');
+    const wine = await findOrCreateColor(client, company, 'نبيتي', 'R1'); // نفس الكود، لون مختلف ← لون مستقل
+    const red2 = await findOrCreateColor(client, company, 'أحمر', 'R2');  // نفس الاسم، كود مختلف ← لون مستقل
+    assert.ok(red && wine && red2 && new Set([red, wine, red2]).size === 3);
+    assert.equal(await findOrCreateColor(client, company, 'أحمر', 'r1'), red);
   } finally {
     await db.query('ROLLBACK');
     await db.end();
