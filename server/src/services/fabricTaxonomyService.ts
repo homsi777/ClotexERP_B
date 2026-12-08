@@ -92,7 +92,7 @@ export async function previewRelink(db: Db, input: Pick<RelinkInput, 'companyId'
   };
 }
 
-async function ensureVariant(db: Db, companyId: string, itemId: string, colorId: string): Promise<string> {
+export async function ensureVariant(db: Db, companyId: string, itemId: string, colorId: string): Promise<string> {
   const ex = await db.query(
     `SELECT id FROM fabric_item_variants WHERE company_id=$1 AND item_id=$2 AND color_id=$3 ORDER BY created_at LIMIT 1`,
     [companyId, itemId, colorId],
@@ -258,7 +258,7 @@ async function writeDefinition(db: Db, companyId: string, e: Entity, id: string,
     [id, companyId, ...keys.map((k) => data[k] ?? null)]);
 }
 
-const norm = (v: unknown) => String(v ?? '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+export const norm = (v: unknown) => String(v ?? '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
 
 export interface DefinitionEdit {
   companyId: string; userId: string | null; entity: Entity; id: string;
@@ -277,7 +277,7 @@ async function findDuplicate(db: Db, companyId: string, e: Entity, id: string, n
     && (norm(x.name_ar) === norm(next.name_ar) || (norm(next.name_tr) && norm(x.name_tr) === norm(next.name_tr)))) ?? null;
 }
 
-async function logOperation(client: Db, companyId: string, opType: string, requestKey: string, reason: string, userId: string | null) {
+export async function logOperation(client: Db, companyId: string, opType: string, requestKey: string, reason: string, userId: string | null) {
   const op = await client.query(
     `INSERT INTO taxonomy_operations(company_id,op_type,request_key,reason,user_id) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
     [companyId, opType, requestKey, reason.trim(), userId]);

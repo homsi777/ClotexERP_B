@@ -9,7 +9,7 @@ async function post<T>(path: string, body: unknown): Promise<T> { return (await 
 export interface TreeRow {
   item_id: string; item_name: string; internal_code: string; supplier_code: string | null; item_active: boolean;
   color_id: string | null; name_ar: string | null; name_tr: string | null; color_code: string | null; supplier_color_code: string | null;
-  rolls: number; meters: number; kg: number; fabric_stage?: 'RAW' | 'FINISHED' | null;
+  rolls: number; meters: number; kg: number; fabric_stage?: 'RAW' | 'FINISHED' | null; merged_into?: string | null; reserved?: number;
 }
 export type StageFilter = 'ALL' | 'RAW' | 'FINISHED';
 const stageQs = (s?: StageFilter) => (s && s !== 'ALL' ? `?stage=${s}` : '');
@@ -31,8 +31,46 @@ export interface ConflictGroup { id: string; kind: 'COLOR_MULTI_CODES' | 'CODE_M
 export type DecisionTarget = { colorId: string } | { name: string; code: string };
 export interface DecisionPreview { target: { name: string; code: string; willCreate: boolean }; rolls: number; alreadyOnTarget: number; meters: number; kg: number; conflict: string | null }
 
+export interface ConflictFilters { q?: string; kind?: string; warehouseId?: string; sort?: 'rolls' | 'quantity' }
+export type InfoState = 'ACTIVE' | 'EMPTY' | 'MERGED' | 'ARCHIVED';
+export interface InfoCardData {
+  kind: 'item' | 'color'; id: string; name?: string; itemCode?: string; itemName?: string; colorName?: string; colorCode?: string; itemId?: string;
+  stage: 'RAW' | 'FINISHED' | null; season: string; pattern: string | null; category?: string | null; warehouses: string[];
+  rolls: number; meters: number; kg: number; reservedRolls: number; state: InfoState; mergedInto: string | null;
+}
+export interface BeforeAfter { before: InfoCardData; after: InfoCardData }
+export interface MergePreview {
+  rolls: number; meters: number; kg: number; unifiedColors: string[]; addedColors: string[]; conflict: string | null;
+  source?: BeforeAfter; target?: BeforeAfter;
+}
+export interface RelinkPreviewData { rolls: number; meters: number; kg: number; alreadyCorrect: number; sources?: Array<BeforeAfter & { moved: number }>; target?: BeforeAfter }
+export interface ColorTableRowData {
+  colorId: string; name: string; code: string; rolls: number; meters: number; kg: number; reserved: number; noSource: number;
+  originals: Array<{ name: string; code: string; rolls: number; files: string[] }>;
+}
+export interface ColorTableData { item: { id: string; name: string; code: string; stage: string | null }; rows: ColorTableRowData[]; totalRolls: number }
+export interface ColorTableInput { colorId?: string | null; rollIds?: string[]; name: string; code: string }
+export interface ColorTablePreview {
+  changedRolls: number; selectedRolls: number; meters: number; kg: number; conflicts: string[]; remainingConflicts: string[]; ok: boolean;
+  targets: Array<{ name: string; code: string; willCreate: boolean; rolls: number; meters: number; kg: number; fromLabels: string[] }>;
+}
+export interface Suggestion { fromColorId: string; rollIds: string[]; name: string; code: string; rolls: number; changed: boolean; sources: string[] }
+export interface InfoRoll { id: string; barcode: string; status: string; quantity: number; unit: 'm' | 'kg'; warehouse: string | null; originalName: string | null; originalCode: string | null; sourceFile: string | null }
+export interface ResolvedEntry { id: string; op_type: string; status: 'APPLIED' | 'UNDONE'; reason: string; created_at: string; item_id: string | null; item_name: string | null; summary: { rolls?: number } }
+
+const qs = (o: Record<string, string | undefined>) => { const p = Object.entries(o).filter(([, v]) => v).map(([k, v]) => `${k}=${encodeURIComponent(v!)}`); return p.length ? `?${p.join('&')}` : ''; };
+
 export const taxonomyApi = {
-  conflicts: (stage?: StageFilter) => get<ConflictGroup[]>(`/conflicts${stageQs(stage)}`),
+  conflicts: (stage?: StageFilter, f: ConflictFilters = {}) => get<ConflictGroup[]>(`/conflicts${qs({ stage: stage && stage !== 'ALL' ? stage : undefined, q: f.q?.trim(), kind: f.kind, warehouseId: f.warehouseId, sort: f.sort })}`),
+  resolvedConflicts: () => get<ResolvedEntry[]>('/conflicts/resolved'),
+  colorTable: (itemId: string) => get<ColorTableData>(`/color-table?itemId=${itemId}`),
+  suggestOriginals: (itemId: string) => get<{ rows: Suggestion[]; unchangedRolls: number; noSourceRolls: number }>(`/color-table/suggest-originals?itemId=${itemId}`),
+  previewColorTable: (itemId: string, rows: ColorTableInput[]) => post<ColorTablePreview>('/color-table/preview', { itemId, rows }),
+  applyColorTable: (itemId: string, rows: ColorTableInput[], reason: string, requestKey: string) =>
+    post<{ summary: { rolls: number } }>('/color-table/apply', { itemId, rows, reason, requestKey }),
+  newRequestKey: reqKey,
+  info: (itemId: string, colorId?: string | null) => get<InfoCardData>(`/info?itemId=${itemId}${colorId ? `&colorId=${colorId}` : ''}`),
+  infoRolls: (itemId: string, colorId?: string | null) => get<InfoRoll[]>(`/info/rolls?itemId=${itemId}${colorId ? `&colorId=${colorId}` : ''}`),
   applyReclass: (warehouseId: string, reason: string) => post<{ summary: { items: number; rolls: number; failed: Array<{ name: string; error: string }> } }>('/stage-reclass/apply', { warehouseId, reason, requestKey: reqKey() }),
   previewReclass: (warehouseId: string) => post<ReclassPreview>('/stage-reclass/preview', { warehouseId }),
   previewDecision: (itemId: string, colorIds: string[], target: DecisionTarget) => post<DecisionPreview>('/conflicts/preview', { itemId, colorIds, target }),
@@ -46,11 +84,11 @@ export const taxonomyApi = {
   edit: (entity: 'item' | 'color', id: string, patch: Record<string, unknown>, reason: string) =>
     post('/edit', { entity, id, patch, reason, requestKey: reqKey() }),
   previewMerge: (entity: 'item' | 'color', sourceId: string, targetId: string, withinItemId?: string) =>
-    post<{ rolls: number; meters: number; kg: number; unifiedColors: string[]; addedColors: string[]; conflict: string | null }>('/preview-merge', { entity, sourceId, targetId, withinItemId }),
+    post<MergePreview>('/preview-merge', { entity, sourceId, targetId, withinItemId }),
   merge: (entity: 'item' | 'color', sourceId: string, targetId: string, reason: string, withinItemId?: string) =>
     post<{ summary: { movedRolls: number; deactivatedSource: boolean } }>('/merge', { entity, sourceId, targetId, withinItemId, reason, requestKey: reqKey() }),
   previewRelink: (rollIds: string[], targetItemId: string, targetColorId?: string | null) =>
-    post<{ rolls: number; meters: number; kg: number; alreadyCorrect: number }>('/preview-relink', { rollIds, targetItemId, targetColorId }),
+    post<RelinkPreviewData>('/preview-relink', { rollIds, targetItemId, targetColorId }),
   relink: (rollIds: string[], targetItemId: string, targetColorId: string | null, reason: string) =>
     post('/relink', { rollIds, targetItemId, targetColorId, reason, requestKey: reqKey() }),
   plan: (batchIds?: string[]) => post<CorrectionPlan>('/correction/plan', { batchIds }),
