@@ -99,7 +99,7 @@ export function PurchaseReceiving() {
 
 function ReceiveDialog({ draft, warehouses, suppliers, onClose, onDone }: { draft: Draft; warehouses: ApiWarehouse[]; suppliers: ApiSupplier[]; onClose: () => void; onDone: (rollIds?: string[]) => void }) {
   const line = draft.line;
-  const [warehouseId, setWarehouseId] = useState(line?.warehouseId ?? ''), [supplierId, setSupplierId] = useState(draft.invoice?.supplierId ?? ''), [notes, setNotes] = useState('');
+  const [warehouseId, setWarehouseId] = useState(line?.warehouseId ?? ''), [fabricStage, setFabricStage] = useState<'' | 'RAW' | 'FINISHED'>(''), [supplierId, setSupplierId] = useState(draft.invoice?.supplierId ?? ''), [notes, setNotes] = useState('');
   const [kind, setKind] = useState<api.MaterialKind>(line?.materialKind ?? 'FABRIC'), [unit, setUnit] = useState<api.ReceiveUnit>((line?.unit as api.ReceiveUnit) ?? 'meter'), [description, setDescription] = useState(line?.description ?? '');
   const [rolls, setRolls] = useState<RollInput[]>([{}]), [lots, setLots] = useState<LotInput[]>([{ weightKg: 0 }]), [qty, setQty] = useState(''), [factor, setFactor] = useState('');
   const [busy, setBusy] = useState(false), [err, setErr] = useState('');
@@ -119,7 +119,7 @@ function ReceiveDialog({ draft, warehouses, suppliers, onClose, onDone }: { draf
       if (kind === 'FABRIC') l.rolls = rolls.filter((r) => r.lengthM || r.weightKg).map((r) => ({ ...r }));
       else if (kind === 'YARN') l.lots = lots.filter((x) => x.weightKg > 0);
       else { l.quantity = Number(qty); if (!sameUnit) l.conversionFactor = Number(factor) || undefined; l.catalogItemId = catalogId || null; l.operatingWarehouseId = opWhId || null; }
-      const saved = await api.createReceipt({ invoiceId: draft.invoice?.id ?? null, supplierId: draft.invoice ? undefined : supplierId, warehouseId: kind === 'OTHER' ? null : warehouseId, notes: notes || undefined, lines: [l] });
+      const saved = await api.createReceipt({ invoiceId: draft.invoice?.id ?? null, supplierId: draft.invoice ? undefined : supplierId, warehouseId: kind === 'OTHER' ? null : warehouseId, fabricStage: kind === 'FABRIC' ? (fabricStage || null) : null, notes: notes || undefined, lines: [l] });
       onDone(saved.rollIds);
     } catch (e) { setErr(msg(e)); } finally { setBusy(false); }
   };
@@ -131,6 +131,7 @@ function ReceiveDialog({ draft, warehouses, suppliers, onClose, onDone }: { draf
     {line && <p className="mb-2 rounded-lg bg-slate-50 p-2 text-sm">المطلوب {nf(line.quantity)} {UNIT[line.unit]} · المستلم {nf(line.received)} · المتبقي <b>{nf(line.remaining)}</b></p>}
     <div className="grid gap-2 sm:grid-cols-2">
       {kind !== 'OTHER' && <label className="text-sm font-bold">المخزن<select value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)} className="mt-1 w-full rounded-lg border px-2 py-2 text-sm font-normal"><option value="">— اختر —</option>{warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>}
+      {kind === 'FABRIC' && <label className="text-sm font-bold">نوع القماش<select value={fabricStage} onChange={(e) => setFabricStage(e.target.value as '' | 'RAW' | 'FINISHED')} className="mt-1 w-full rounded-lg border px-2 py-2 text-sm font-normal"><option value="">تلقائي حسب المستودع</option><option value="RAW">خام</option><option value="FINISHED">جاهز</option></select></label>}
       {!draft.invoice && <label className="text-sm font-bold">المورد<select value={supplierId} onChange={(e) => setSupplierId(e.target.value)} className="mt-1 w-full rounded-lg border px-2 py-2 text-sm font-normal"><option value="">— اختر —</option>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>}
       {!line && <label className="text-sm font-bold">نوع المادة<select value={kind} onChange={(e) => { const k = e.target.value as api.MaterialKind; setKind(k); setUnit(k === 'FABRIC' ? 'meter' : k === 'YARN' ? 'kg' : 'piece'); }} className="mt-1 w-full rounded-lg border px-2 py-2 text-sm font-normal">{Object.entries(KIND).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>}
       {!line && <label className="text-sm font-bold">وصف المادة<input value={description} onChange={(e) => setDescription(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2 text-sm font-normal" /></label>}

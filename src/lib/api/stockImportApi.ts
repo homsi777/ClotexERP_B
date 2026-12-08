@@ -3,6 +3,7 @@
  * Mirrors the Zod schema in `server/src/routes/stockImportRoutes.ts`.
  */
 import { apiFetch } from './client';
+import { withStageConfirm } from './fabricClassificationApi';
 
 export interface StockImportRow {
   itemName: string;
@@ -37,6 +38,7 @@ export interface StockImportPayload {
   detectedColumns?: Array<Record<string, unknown>>;
   extractedMetadata?: Record<string, unknown>;
   sourceLabel?: string;
+  confirmStageMismatch?: boolean;
   rows: StockImportRow[];
 }
 
@@ -70,15 +72,18 @@ export interface StockImportResult {
 }
 
 export async function startStockImport(payload: StockImportPayload): Promise<StockImportResult> {
-  const res = await apiFetch<{ ok: boolean; data: StockImportResult }>(
-    '/api/inventory/stock-import',
-    {
-      method: 'POST',
-      body: JSON.stringify(payload),
-      timeoutMs: 180_000,
-    },
-  );
-  return res.data;
+  // نوع الأسطر يخالف نوع المستودع ⇒ الخادم يرفض (409) حتى يؤكّد المستخدم صراحةً
+  return withStageConfirm(async (confirmStageMismatch) => {
+    const res = await apiFetch<{ ok: boolean; data: StockImportResult }>(
+      '/api/inventory/stock-import',
+      {
+        method: 'POST',
+        body: JSON.stringify({ ...payload, confirmStageMismatch }),
+        timeoutMs: 180_000,
+      },
+    );
+    return res.data;
+  });
 }
 
 export async function getStockImportStatus(batchId: string): Promise<StockImportResult> {

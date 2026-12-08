@@ -36,7 +36,7 @@ export function PurchaseReceiveLine() {
   const invoiceId = sp.get('invoice') ?? '', lineId = sp.get('line') ?? '';
   const [invoice, setInvoice] = useState<ReceivingInvoice | null>(null), [warehouses, setWarehouses] = useState<ApiWarehouse[]>([]), [tree, setTree] = useState<ApiCategory[]>([]);
   const [sel, setSel] = useState<Record<Level, string>>({ 1: '', 2: '', 3: '', 4: '' });
-  const [warehouseId, setWarehouseId] = useState(''), [notes, setNotes] = useState('');
+  const [warehouseId, setWarehouseId] = useState(''), [fabricStage, setFabricStage] = useState<'' | 'RAW' | 'FINISHED'>(''), [notes, setNotes] = useState('');
   const [rolls, setRolls] = useState<RollRow[]>([]);
   const [barcode, setBarcode] = useState(''), [qty, setQty] = useState(''), [weight, setWeight] = useState(''), [lot, setLot] = useState(''), [widthCm, setWidthCm] = useState(''), [gsm, setGsm] = useState('');
   const [saved, setSaved] = useState<{ receiptNo: string; rollIds: string[] } | null>(null), [printing, setPrinting] = useState(false), [printMsg, setPrintMsg] = useState('');
@@ -116,7 +116,7 @@ export function PurchaseReceiveLine() {
     try {
       const names = { materialName: node(1)?.name ?? line.description, designCode: node(2)?.code ?? undefined, colorName: node(3)?.name ?? undefined, colorCode: node(4)?.code ?? undefined };
       const created = await api.createReceipt({
-        invoiceId: invoice.id, warehouseId, notes: notes || undefined, clientRequestId: requestId.current, allowOver: over && canOver && allowOver ? true : undefined,
+        invoiceId: invoice.id, warehouseId, fabricStage: fabricStage || null, notes: notes || undefined, clientRequestId: requestId.current, allowOver: over && canOver && allowOver ? true : undefined,
         lines: [{
           invoiceLineId: line.id, materialKind: 'FABRIC', unit: unit as api.ReceiveUnit, description: line.description,
           rolls: rolls.map((r) => ({
@@ -203,6 +203,7 @@ export function PurchaseReceiveLine() {
 
       <section className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:grid-cols-2">
         <label className="text-xs font-bold text-slate-600">المخزن<select value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)} className={`${inp} mt-1 font-normal`}><option value="">— اختر المخزن —</option>{warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
+        <label className="text-xs font-bold text-slate-600">نوع القماش<select value={fabricStage} onChange={(e) => setFabricStage(e.target.value as '' | 'RAW' | 'FINISHED')} className="mt-1 w-full rounded-lg border px-2 py-2 text-sm font-normal"><option value="">تلقائي حسب المستودع</option><option value="RAW">خام</option><option value="FINISHED">جاهز</option></select></label>
         <label className="text-xs font-bold text-slate-600">ملاحظات<input value={notes} onChange={(e) => setNotes(e.target.value)} className={`${inp} mt-1 font-normal`} /></label>
       </section>
 
