@@ -240,6 +240,8 @@ export async function postCheckReturnToGl(
     ledgerCurrency?: string;
     partyType: string | null;
     partyId: string | null;
+    /** الحساب البنكي الذي أُودع فيه الشيك إن كان قد أُودع قبل الارتجاع (فيُخرَج المبلغ منه لا من 1104). */
+    depositedCashboxId?: string | null;
     userId: string | null;
   },
 ): Promise<void> {
@@ -273,7 +275,14 @@ export async function postCheckReturnToGl(
   } else {
     lines.push({ glAccountId: suspRec, debit: amt, credit: 0, currencyCode: input.ledgerCurrency || 'USD', description: desc });
   }
-  lines.push({ glAccountId: checksId, debit: 0, credit: amt, currencyCode: input.ledgerCurrency || 'USD', description: desc });
+  if (input.depositedCashboxId) {
+    // بعد الإيداع كان الإيداع قد أخرج المبلغ من 1104 إلى البنك؛ الارتجاع يستردّه من البنك (لا يُجعل 1104 سالباً).
+    const kind = await client.query<{ account_kind: string }>(`SELECT account_kind FROM cashboxes WHERE id=$1 AND company_id=$2`, [input.depositedCashboxId, input.companyId]);
+    const bankGlId = await resolveCashboxGlAccountId(client, input.companyId, kind.rows[0]?.account_kind ?? 'BANK');
+    lines.push({ glAccountId: bankGlId, debit: 0, credit: amt, currencyCode: input.ledgerCurrency || 'USD', description: desc, cashboxId: input.depositedCashboxId } as never);
+  } else {
+    lines.push({ glAccountId: checksId, debit: 0, credit: amt, currencyCode: input.ledgerCurrency || 'USD', description: desc });
+  }
 
   await insertBalancedJournal(client, {
     companyId: input.companyId,

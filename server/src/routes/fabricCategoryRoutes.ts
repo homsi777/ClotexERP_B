@@ -6,6 +6,7 @@ import { ArabicErrors } from '../utils/arabicErrors.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { syncCategoryUpdateToMasterData } from '../services/syncCategoryToMasterData.js';
 import { resolveDisplayedMaterialCode } from '../utils/importMaterialCodeResolver.js';
+import { parseFabricStage } from '../utils/fabricStageResolve.js';
 
 const categoryBody = z.object({
   name: z.string().optional(),
@@ -25,6 +26,7 @@ function validateAtLeastOneField(
 }
 
 type DbCategory = {
+  fabric_stage?: string | null;
   id: string;
   parent_id: string | null;
   code: string;
@@ -271,10 +273,13 @@ const ensureCategory = async (
     const q = req.query as Record<string, string>;
     const search = q.search?.trim() || '';
     const parentIdRaw = q.parentId?.trim() || '';
+    const stageQ = parseFabricStage(q.stage);
     const pool = getPool();
     const conditions = ['company_id=$1'];
     const params: unknown[] = [companyId];
     let p = 2;
+    // شجرة المرحلة المطلوبة: تصنيفاتها + المشترك (غير المصنّف بعد)
+    if (stageQ) { conditions.push(`(fabric_stage IS NULL OR fabric_stage=$${p})`); params.push(stageQ); p++; }
     if (search) {
       conditions.push(`(name ILIKE $${p} OR code ILIKE $${p})`);
       params.push(`%${search}%`);
@@ -288,7 +293,7 @@ const ensureCategory = async (
       p++;
     }
     const rows = await pool.query<DbCategory>(
-      `SELECT id,parent_id,code,name,is_active FROM fabric_categories
+      `SELECT id,parent_id,code,name,is_active,fabric_stage FROM fabric_categories
        WHERE ${conditions.join(' AND ')} ORDER BY name ASC`,
       params,
     );
@@ -332,7 +337,7 @@ const ensureCategory = async (
     const cats = (await pool.query<{ id: string; parent_id: string | null; code: string; name: string }>(
       `SELECT id,parent_id,code,name FROM fabric_categories WHERE company_id=$1`, [companyId])).rows;
     const items = (await pool.query<{ id: string; name: string; internal_code: string; supplier_code: string | null; design_code: string | null; season: string; pattern_id: string | null }>(
-      `SELECT id,name,internal_code,supplier_code,design_code,season,pattern_id FROM fabric_items WHERE company_id=$1`, [companyId])).rows;
+      `SELECT id,name,internal_code,supplier_code,design_code,season,pattern_id FROM fabric_items WHERE company_id=$1 AND ($2::text IS NULL OR fabric_stage=$2)`, [companyId, parseFabricStage(q.stage)])).rows;
     const norm = (v: unknown) => String(v ?? '').trim().toLowerCase();
     const byName = new Map<string, typeof items>();
     for (const it of items) { const k = norm(it.name); byName.set(k, [...(byName.get(k) ?? []), it]); }
@@ -366,10 +371,11 @@ const ensureCategory = async (
   app.get('/tree', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
     const pool = getPool();
+    const stageQ = parseFabricStage((req.query as Record<string, string>).stage);
     const rows = await pool.query<DbCategory>(
-      `SELECT id,parent_id,code,name,is_active FROM fabric_categories
-       WHERE company_id=$1 AND is_active=true ORDER BY name ASC`,
-      [companyId],
+      `SELECT id,parent_id,code,name,is_active,fabric_stage FROM fabric_categories
+       WHERE company_id=$1 AND is_active=true AND ($2::text IS NULL OR fabric_stage IS NULL OR fabric_stage=$2) ORDER BY name ASC`,
+      [companyId, stageQ],
     );
     return reply.send({ ok: true, data: buildTree(rows.rows) });
   });
@@ -433,10 +439,16 @@ const ensureCategory = async (
     }
 
     try {
+      // الفرع يرث مرحلة أصله؛ الجذر يأخذ المرحلة المطلوبة (أو NULL = مشترك)
+      let stage = parseFabricStage((req.body as { fabric_stage?: unknown }).fabric_stage);
+      if (d.parent_id) {
+        const ps = await pool.query<{ fabric_stage: string | null }>('SELECT fabric_stage FROM fabric_categories WHERE id=$1 AND company_id=$2', [d.parent_id, companyId]);
+        stage = parseFabricStage(ps.rows[0]?.fabric_stage) ?? stage;
+      }
       const row = await pool.query(
-        `INSERT INTO fabric_categories(company_id,parent_id,code,name)
-         VALUES($1,$2,$3,$4) RETURNING id,parent_id,code,name,is_active,created_at`,
-        [companyId, d.parent_id ?? null, d.code ?? null, d.name ?? null],
+        `INSERT INTO fabric_categories(company_id,parent_id,code,name,fabric_stage)
+         VALUES($1,$2,$3,$4,$5) RETURNING id,parent_id,code,name,is_active,fabric_stage,created_at`,
+        [companyId, d.parent_id ?? null, d.code ?? null, d.name ?? null, stage],
       );
       return reply.status(201).send({ ok: true, data: row.rows[0] });
     } catch (e: unknown) {

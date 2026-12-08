@@ -242,6 +242,8 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   const [warehouseId, setWarehouseId] = useState(isReceipt ? '' : activeWarehouses[0]?.id || '');
   // نوع القماش عند الإدخال: فارغ = تلقائي حسب نوع المستودع، أو اختيار يدوي (خام/جاهز)
   const [entryStage, setEntryStage] = useState<'' | 'RAW' | 'FINISHED'>('');
+  // شجرة التصنيف المعروضة: النوع المختار يدوياً، وإلا نوع المستودع (فارغ = كل التصنيفات)
+  const treeStage: '' | 'RAW' | 'FINISHED' = entryStage || (apiWarehouses.find((w) => w.id === warehouseId)?.fabric_stage ?? '');
   const [barcode, setBarcode] = useState('');
   const [lotNumber, setLotNumber] = useState('');
 
@@ -485,14 +487,15 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       return;
     }
     setTreeLoading(true);
-    getCategoryTree()
+    getCategoryTree(treeStage)
       .then((t) => {
         setCategoryApiTree(t);
         setTreeLoadErr('');
       })
       .catch(() => setTreeLoadErr(t('errors.categoryTreeLoadFailed')))
       .finally(() => setTreeLoading(false));
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [treeStage]);
 
   useEffect(() => {
     if (!catL1Id) return;

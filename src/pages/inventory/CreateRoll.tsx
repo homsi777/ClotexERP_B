@@ -160,6 +160,12 @@ export const CreateRoll = () => {
   }, []);
 
   useEffect(() => { void loadMasterData(); }, [loadMasterData]);
+  // شجرة التصنيف تتبع نوع المستودع المختار (خام/جاهز)؛ مستودع غير مصنّف = كل التصنيفات
+  const whStage = warehouses.find((w) => w.id === warehouseId)?.fabric_stage ?? '';
+  useEffect(() => {
+    if (!warehouses.length) return;
+    void getCategoryTree(whStage).then(setCategoryTree).catch(() => undefined);
+  }, [whStage, warehouses.length]);
 
   useEffect(() => {
     if (!warehouseId) { setLocations([]); setLocationId(''); return; }

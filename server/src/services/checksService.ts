@@ -473,6 +473,7 @@ export async function returnCheck(
     ledgerCurrency: await checkLedgerCurrency(client, input.companyId, check.id, check.currency_code),
     partyType: check.party_type,
     partyId: check.party_id,
+    depositedCashboxId: check.status === 'DEPOSITED' ? fromCashboxId : null,
     userId: input.userId,
   });
 

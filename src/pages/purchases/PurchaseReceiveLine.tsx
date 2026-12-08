@@ -50,12 +50,14 @@ export function PurchaseReceiveLine() {
   const byWeight = unit === 'kg';
   const canOver = user?.role === 'admin' || user?.role === 'manager';
 
-  const loadTree = useCallback(async () => { try { setTree(await getCategoryTree()); } catch { /* يبقى فارغاً */ } }, []);
+  // شجرة التصنيف حسب نوع القماش المختار، وإلا نوع المستودع
+  const treeStage: '' | 'RAW' | 'FINISHED' = fabricStage || (warehouses.find((w) => w.id === warehouseId)?.fabric_stage ?? '');
+  const loadTree = useCallback(async () => { try { setTree(await getCategoryTree(treeStage)); } catch { /* يبقى فارغاً */ } }, [treeStage]);
+  useEffect(() => { void loadTree(); }, [loadTree]);
   useEffect(() => {
     if (!invoiceId) return;
     void api.getReceivingInvoice(invoiceId).then((r) => setInvoice(r.invoice)).catch((e) => setErr(e instanceof Error ? e.message : 'تعذر تحميل الفاتورة'));
     void listWarehouses({}).then(setWarehouses).catch(() => undefined);
-    void loadTree();
     void getNextRollBarcode().then(setBarcode).catch(() => undefined);
   }, [invoiceId, loadTree]);
 

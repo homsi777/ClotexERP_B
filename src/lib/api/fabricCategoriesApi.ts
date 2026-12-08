@@ -6,6 +6,7 @@ export interface ApiCategory {
   code: string;
   name: string;
   is_active: boolean;
+  fabric_stage?: 'RAW' | 'FINISHED' | null;
   children?: ApiCategory[];
   sync?: {
     itemsUpdated: number;
@@ -18,13 +19,16 @@ export interface CategoryPayload {
   code: string;
   name: string;
   parent_id?: string | null;
+  /** مرحلة شجرة الجذر الجديد (الفروع ترث من أصلها) */
+  fabric_stage?: 'RAW' | 'FINISHED' | null;
 }
 
 export async function listCategories(
-  params: { search?: string; parentId?: string | null } = {},
+  params: { search?: string; parentId?: string | null; stage?: 'RAW' | 'FINISHED' | '' | null } = {},
 ): Promise<ApiCategory[]> {
   const q = new URLSearchParams();
   if (params.search) q.set('search', params.search);
+  if (params.stage) q.set('stage', params.stage);
   if (params.parentId !== undefined) {
     q.set('parentId', params.parentId === null ? 'root' : params.parentId);
   }
@@ -38,8 +42,8 @@ export async function getCategoryPath(id: string): Promise<ApiCategory[]> {
   return res.data;
 }
 
-export async function getCategoryTree(): Promise<ApiCategory[]> {
-  const res = await apiFetch<{ ok: boolean; data: ApiCategory[] }>('/api/fabric/categories/tree');
+export async function getCategoryTree(stage?: 'RAW' | 'FINISHED' | '' | null): Promise<ApiCategory[]> {
+  const res = await apiFetch<{ ok: boolean; data: ApiCategory[] }>(`/api/fabric/categories/tree${stage ? `?stage=${stage}` : ''}`);
   return res.data;
 }
 

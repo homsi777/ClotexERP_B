@@ -114,6 +114,11 @@ export const Categories = () => {
     void getTreeClassification({ season: seasonF, patternId: patternF || undefined }).then(setClassif).catch(() => setClassif(null));
   }, [seasonF, patternF]);
 
+  // شجرتان مستقلتان: الكل / الخام / الجاهز (الجذر الجديد يُنشأ بمرحلة التبويب المختار)
+  const [stageTab, setStageTab] = useState<'' | 'RAW' | 'FINISHED'>('');
+  const stageRef = useRef<'' | 'RAW' | 'FINISHED'>('');
+  stageRef.current = stageTab;
+
   const quickInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const childrenCacheRef = useRef(childrenCache);
   childrenCacheRef.current = childrenCache;
@@ -143,7 +148,7 @@ export const Categories = () => {
 
       setLoadingParents((prev) => new Set(prev).add(key));
       try {
-        const data = await listCategories({ parentId });
+        const data = await listCategories({ parentId, stage: stageRef.current });
         setChildrenCache((prev) => ({ ...prev, [key]: data }));
         data.forEach(mergeFlat);
         return data;
@@ -162,7 +167,7 @@ export const Categories = () => {
     setError(null);
     if (!force) setInitialLoading(true);
     try {
-      const [roots, all] = await Promise.all([listCategories({ parentId: null }), listCategories({})]);
+      const [roots, all] = await Promise.all([listCategories({ parentId: null, stage: stageRef.current }), listCategories({ stage: stageRef.current })]);
       setChildrenCache((prev) => ({ ...prev, [ROOT_KEY]: roots }));
       setAllCategoriesFlat(all);
       roots.forEach(mergeFlat);
@@ -226,8 +231,11 @@ export const Categories = () => {
   }, [autoSyncing, loadRoots]);
 
   useEffect(() => {
+    setChildrenCache({});
+    setSelectedPath([]);
     void loadRoots();
-  }, [loadRoots]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadRoots, stageTab]);
 
   const byIdMap = useMemo(
     () => new Map(allCategoriesFlat.map((c) => [c.id, c])),
@@ -348,9 +356,9 @@ export const Categories = () => {
   const buildQuickPayload = (level: number, value: string, parentId: string | null): CategoryPayload => {
     const text = value.trim();
     if (level === 2) {
-      return { name: text, code: '', parent_id: parentId };
+      return { name: text, code: '', parent_id: parentId, fabric_stage: stageRef.current || null };
     }
-    return { name: text, code: text, parent_id: parentId };
+    return { name: text, code: text, parent_id: parentId, fabric_stage: stageRef.current || null };
   };
 
   const afterCreate = useCallback(
@@ -406,7 +414,7 @@ export const Categories = () => {
           );
         }
       } else {
-        const created = await createCategory(form);
+        const created = await createCategory({ ...form, fabric_stage: stageRef.current || null });
         const parentId = form.parent_id ?? null;
         const level = parentId ? depthFromRoot(parentId, byIdMap) + 1 : 0;
         afterCreate(created, level, parentId, quickKey(level, parentId));
@@ -488,6 +496,11 @@ export const Categories = () => {
             {t('pageSubtitlePrefix')} <strong>{t('levelMaterialName')}</strong> {t('pageSubtitleArrow')} <strong>{t('levelMaterialCode')}</strong> {t('pageSubtitleArrow')} <strong>{t('levelColor')}</strong> {t('pageSubtitleArrow')}{' '}
             <strong>{t('levelColorCode')}</strong>. {t('quickAddHint')}
           </p>
+          <div className="mt-3 inline-flex rounded-lg border border-slate-300 bg-white p-1 text-sm font-bold" data-testid="category-stage-tabs">
+            {([['', 'الكل'], ['RAW', 'شجرة الخام'], ['FINISHED', 'شجرة الجاهز']] as const).map(([v, label]) => (
+              <button key={v || 'all'} type="button" onClick={() => setStageTab(v)} className={`rounded-md px-3 py-1 ${stageTab === v ? 'bg-indigo-600 text-white' : 'text-slate-700 hover:bg-slate-100'}`}>{label}</button>
+            ))}
+          </div>
           {breadcrumb ? (
             <p className="text-xs text-indigo-700 mt-2 bg-indigo-50 inline-block px-2 py-1 rounded-lg">
               {t('currentPathLabel', { path: breadcrumb })}
