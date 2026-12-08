@@ -46,6 +46,8 @@ export const IntakeDispatchSlips: React.FC = () => {
   const [colorOpen, setColorOpen] = useState<Record<string, boolean>>({});
   const [qtyOverride, setQtyOverride] = useState<Record<string, string>>({}); // كمية التسعير اليدوية لكل سطر
   const [qtyOpen, setQtyOpen] = useState<Record<string, boolean>>({});
+  /** كمية التسعير الإجمالية للخامة بالإدخال اليدوي (متر أو كغ حسب أساس السعر) — توزَّع على الأتواب بنسبة الفعلي */
+  const [totalOverride, setTotalOverride] = useState<Record<string, string>>({});
   const [suggested, setSuggested] = useState<SuggestedSlipPrice[]>([]);
   const [detailLoading, setDetailLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -105,7 +107,7 @@ export const IntakeDispatchSlips: React.FC = () => {
       setLines(ls);
       setSuggested(suggestedPrices ?? []);
       setQtyOverride(Object.fromEntries(ls.filter((l) => l.billable_qty != null).map((l) => [l.id, String(Number(l.billable_qty))])));
-      setQtyOpen({});
+      setQtyOpen({}); setTotalOverride({});
       setPrices(Object.fromEntries(ls.map((l) => [l.id, l.unit_price ?? ''])));
       // قيمة موحّدة موجودة مسبقاً لكل خامة تُعرض كسعر الخامة
       const seed: Record<string, string> = {};
@@ -132,10 +134,25 @@ export const IntakeDispatchSlips: React.FC = () => {
       if (i !== undefined && i !== '') return i;
       return prices[l.id] ?? '';
     };
+    const actualFor = (l: ApiIntakeDispatchSlipLine) => ((basis[l.item_name] ?? 'METER') === 'KG' ? Number(l.weight_kg) || 0 : l.entry_basis === 'WEIGHT' ? 0 : Number(l.length_m) || 0);
+    // إجمالي يدوي لخامة ما يوزَّع على أتوابها بنسبة الفعلي (والباقي على آخر توب) ليطابق الإجمالي المكتوب تماماً
+    const distributed: Record<string, number> = {};
+    for (const g of new Set(lines.map((l) => l.item_name))) {
+      const tv = totalOverride[g];
+      const gl = lines.filter((l) => l.item_name === g);
+      if (tv === undefined || tv === '' || !(Number(tv) >= 0) || gl.some((l) => qtyOverride[l.id] !== undefined && qtyOverride[l.id] !== '')) continue;
+      const total = Math.round(Number(tv) * 1000) / 1000;
+      const sumActual = gl.reduce((a, l) => a + actualFor(l), 0);
+      let used = 0;
+      gl.forEach((l, i) => {
+        const v = i === gl.length - 1 ? Math.round((total - used) * 1000) / 1000 : Math.round(total * (sumActual > 0 ? actualFor(l) / sumActual : 1 / gl.length) * 1000) / 1000;
+        used += v; distributed[l.id] = v;
+      });
+    }
     const payload = lines
       .filter((l) => effective(l) !== '')
       .map((l) => ({ lineId: l.id, unitPrice: Number(effective(l)) || 0, basis: basis[l.item_name] ?? 'METER',
-        billableQty: qtyOverride[l.id] !== undefined && qtyOverride[l.id] !== '' && Number(qtyOverride[l.id]) >= 0 ? Number(qtyOverride[l.id]) : null }));
+        billableQty: qtyOverride[l.id] !== undefined && qtyOverride[l.id] !== '' && Number(qtyOverride[l.id]) >= 0 ? Number(qtyOverride[l.id]) : (distributed[l.id] ?? null) }));
     if (payload.length === 0) {
       showToast({ type: 'warning', message: t('enterAtLeastOnePrice') });
       return;
@@ -406,8 +423,9 @@ export const IntakeDispatchSlips: React.FC = () => {
                     const price = Number(itemPrice[g]) || 0;
                     const actualOf = (l: ApiIntakeDispatchSlipLine) => (b === 'KG' ? Number(l.weight_kg) || 0 : l.entry_basis === 'WEIGHT' ? 0 : Number(l.length_m) || 0);
                     const qtyOf = (l: ApiIntakeDispatchSlipLine) => (qtyOverride[l.id] !== undefined && qtyOverride[l.id] !== '' ? Number(qtyOverride[l.id]) || 0 : actualOf(l));
-                    const billTotal = gl.reduce((a, l) => a + qtyOf(l), 0);
                     const overridden = gl.some((l) => qtyOverride[l.id] !== undefined && qtyOverride[l.id] !== '');
+                    const manualTotal = !overridden && totalOverride[g] !== undefined && totalOverride[g] !== '' && Number(totalOverride[g]) >= 0 ? Number(totalOverride[g]) : null;
+                    const billTotal = manualTotal ?? gl.reduce((a, l) => a + qtyOf(l), 0);
                     const estimate = price * billTotal;
                     return (
                       <div key={g} className="rounded-xl border border-slate-200 p-3">
@@ -421,6 +439,12 @@ export const IntakeDispatchSlips: React.FC = () => {
                             <input type="number" min={0} step="0.01" value={itemPrice[g] ?? ''} onChange={(e) => setItemPrice((p) => ({ ...p, [g]: e.target.value }))} className="w-24 rounded border border-slate-200 px-2 py-1 text-sm font-mono" dir="ltr" />
                           </label>
                         </div>
+                        <label className="mt-2 flex flex-wrap items-center gap-2 text-xs font-bold text-slate-700">
+                          {b === 'KG' ? 'الوزن المسعّر يدوياً (كغ)' : 'الأمتار المسعّرة يدوياً (م)'}
+                          <input type="number" min={0} step="0.01" dir="ltr" disabled={overridden} placeholder={`تلقائي: ${gl.reduce((a, l) => a + actualOf(l), 0).toFixed(2)}`} value={totalOverride[g] ?? ''}
+                            onChange={(e) => setTotalOverride((p) => ({ ...p, [g]: e.target.value }))} className="w-32 rounded border border-slate-200 px-2 py-1 font-mono text-sm disabled:bg-slate-100" aria-label={`كمية التسعير اليدوية ${g}`} />
+                          <span className="font-normal text-slate-500">{overridden ? 'مُعطَّل: تُستخدم الكميات المحدَّدة لكل توب أدناه' : 'اتركه فارغاً لاستعمال الفعلي؛ يوزَّع الإجمالي على الأتواب بنسبة أطوالها'}</span>
+                        </label>
                         <div className="mt-2">
                           <button type="button" className="text-xs font-bold text-indigo-700" onClick={() => setQtyOpen((o) => ({ ...o, [g]: !o[g] }))}>
                             {qtyOpen[g] ? 'إخفاء' : `الكمية المسعّرة لكل توب (${b === 'KG' ? 'كغ' : 'م'}) — الناتج بعد المصنعية، قابل للتعديل${overridden ? ' ●' : ''}`}
