@@ -46,6 +46,7 @@ export function renderExternalJobDispatchA4Html(opts: {
       <td class="cell center num">${line.roll_width_cm != null ? formatNum(line.roll_width_cm) : '—'}</td>
       <td class="cell center num">${line.roll_gsm != null ? formatNum(line.roll_gsm) : '—'}</td>
       <td class="cell center mono">${escapeHtml(line.sent_barcode || line.current_barcode || '—')}</td>
+      <td class="cell center mono">${escapeHtml(line.roll_lot_no || '—')}</td>
       <td class="cell center num">${formatNum(line.sent_length_m)}</td>
       <td class="cell center num">${line.roll_weight_kg != null ? formatNum(line.roll_weight_kg) : '—'}</td>
     </tr>`,
@@ -134,6 +135,7 @@ export function renderExternalJobDispatchA4Html(opts: {
           <th>${t('print.colWidth')}</th>
           <th>${t('print.colGsm')}</th>
           <th>${t('processingNew.colBarcode')}</th>
+          <th>اللوط</th>
           <th>${t('processingNew.colLength')}</th>
           <th>${t('processingNew.colWeight')}</th>
         </tr>
@@ -141,7 +143,7 @@ export function renderExternalJobDispatchA4Html(opts: {
       <tbody>${rowsHtml}</tbody>
       <tfoot>
         <tr>
-          <td colspan="7">${t('print.totalsLabel', { count: totalRolls })}</td>
+          <td colspan="8">${t('print.totalsLabel', { count: totalRolls })}</td>
           <td class="num">${formatNum(totalM)}</td>
           <td class="num">${formatNum(totalKg)}</td>
         </tr>

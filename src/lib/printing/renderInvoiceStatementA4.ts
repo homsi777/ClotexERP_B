@@ -195,7 +195,7 @@ export function renderInvoiceStatementA4Html(opts: {
         '—',
       ),
       barcode: normalizeBarcodeValue(item),
-      lotNo: normalizeText(item.rollNo || item.rollNumber, ''),
+      lotNo: normalizeText(item.rollNo || item.rollNumber || (item as { lotNumber?: string }).lotNumber || (item as { lotNo?: string }).lotNo, ''),
       meters,
       kg: q.kg,
       colorCode: normalizeText(item.colorCode, ''),

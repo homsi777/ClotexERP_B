@@ -109,6 +109,7 @@ export interface ExternalJobLine {
   new_color_code?: string | null;
   receipt_notes: string | null;
   current_barcode?: string | null;
+  roll_lot_no?: string | null;
   current_length_m?: string | number | null;
   current_color_name_ar?: string | null;
   current_color_code?: string | null;

@@ -255,7 +255,7 @@ const LINE_SELECT = `
   l.sent_color_id, l.sent_length_m, l.sent_barcode,
   l.received_at, l.received_by_user_id,
   l.new_color_id, l.new_barcode, l.new_length_m, l.receipt_notes,
-  fr.barcode AS current_barcode, fr.status AS roll_status, fr.length_m AS current_length_m,
+  NULLIF(fr.lot_no, '') AS roll_lot_no, fr.barcode AS current_barcode, fr.status AS roll_status, fr.length_m AS current_length_m,
   fr.width_cm AS roll_width_cm, fr.gsm AS roll_gsm,
   COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg) AS roll_weight_kg,
   fi.name AS item_name, fi.internal_code AS item_internal_code, fi.supplier_code AS item_supplier_code,

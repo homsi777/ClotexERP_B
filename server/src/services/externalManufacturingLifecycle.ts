@@ -169,7 +169,7 @@ export async function manufacturingOverview(db: Db, companyId: string, jobId: st
     WHERE l.job_id=$1 AND l.company_id=$2 AND l.line_status<>'CANCELLED' ORDER BY l.id`, [jobId, companyId])).rows;
   const services = (await db.query('SELECT * FROM external_job_services WHERE job_id=$1 AND company_id=$2 ORDER BY id', [jobId, companyId])).rows;
   const batches = (await db.query(`SELECT b.*,COALESCE((SELECT jsonb_agg(jsonb_build_object('id',q.id,'source_line_id',q.source_line_id,
-    'customer_order_id',q.customer_order_id,'customer_order_line_id',q.customer_order_line_id,'original_barcode',q.original_barcode,'barcode',r.barcode,'length_m',q.length_m,'weight_kg',q.weight_kg,'defective',q.defective,
+    'customer_order_id',q.customer_order_id,'customer_order_line_id',q.customer_order_line_id,'original_barcode',q.original_barcode,'barcode',r.barcode,'lot_no',NULLIF(r.lot_no,''),'length_m',q.length_m,'weight_kg',q.weight_kg,'defective',q.defective,
     'defect_reason',q.defect_reason,'responsible_party',q.responsible_party,'notes',q.notes,'resolution',q.resolution,
     'resolution_notes',q.resolution_notes,'resolved_at',q.resolved_at,'status',r.status))
     FROM external_job_return_lines q JOIN fabric_rolls r ON r.id=q.result_roll_id AND r.company_id=q.company_id

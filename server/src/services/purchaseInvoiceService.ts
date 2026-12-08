@@ -530,6 +530,7 @@ export async function getPurchaseInvoiceById(
     `SELECT pil.*,
             fi.internal_code AS item_internal_code,
             fi.supplier_code AS item_supplier_code,
+            COALESCE(NULLIF(fr.lot_no, ''), CASE WHEN fr.import_batch_id IS NULL THEN NULLIF(fr.batch_no, '') END) AS roll_lot_no,
             COALESCE(ret.returned_qty, 0) AS returned_quantity
      FROM purchase_invoice_lines pil
      LEFT JOIN fabric_rolls fr ON fr.id = pil.fabric_roll_id AND fr.company_id = pil.company_id

@@ -47,6 +47,11 @@ test('bulk sale from entry screens: creates a DRAFT unpriced sales invoice (no v
     assert.equal((await q('SELECT status FROM fabric_rolls WHERE id=$1', [c]))[0].status, 'AVAILABLE');
     assert.equal((await q('SELECT count(*)::int n FROM intake_dispatch_slip_lines WHERE slip_id=$1', [r1.dispatchSlip!.id]))[0].n, 1, 'الإرسالية بالتوب غير المباع فقط');
     assert.equal((await q("SELECT count(*)::int n FROM journal_entries WHERE source_type='SALES_INVOICE'"))[0].n, 0, 'لا قيد قبل الاعتماد');
+    // اللوط المحفوظ على التوب يصل لسطر الفاتورة (كشف/طباعة)
+    await q("UPDATE fabric_rolls SET lot_no='LOT7' WHERE id=$1", [a]);
+    const { getSalesInvoiceById } = await import('./salesInvoiceService.js');
+    const full = await getSalesInvoiceById(client, co, r1.salesInvoice!.id);
+    assert.ok(full!.lines.some((l) => l.roll_lot_no === 'LOT7'), 'roll_lot_no في سطر البيع');
     const queue = await listPricingQueue(client, co);
     assert.ok(queue.items.some((i) => i.kind === 'SALES' && i.id === r1.salesInvoice!.id), 'تظهر في قائمة التسعير للمحاسب');
     // PURCHASE: يدعم البيع الجماعي أيضاً

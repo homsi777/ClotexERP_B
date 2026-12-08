@@ -780,6 +780,7 @@ export async function getSalesInvoiceById(
     `SELECT sil.*,
             fi.internal_code AS item_internal_code,
             fi.supplier_code AS item_supplier_code,
+            COALESCE(NULLIF(fr.lot_no, ''), CASE WHEN fr.import_batch_id IS NULL THEN NULLIF(fr.batch_no, '') END) AS roll_lot_no,
             COALESCE(ret.returned_qty, 0) AS returned_quantity
      FROM sales_invoice_lines sil
      LEFT JOIN fabric_rolls fr ON fr.id = sil.fabric_roll_id AND fr.company_id = sil.company_id

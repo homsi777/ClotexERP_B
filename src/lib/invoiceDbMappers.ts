@@ -67,7 +67,8 @@ function mapLineToInvoiceItem(l: Record<string, unknown>): InvoiceItem {
   const meta = parseMetadata(l.metadata);
   const description = String(l.description ?? '');
   const materialName = stringFromMeta(meta, ['materialName', 'fabricName'], description);
-  const rollNo = stringFromMeta(meta, ['rollNo', 'rollNumber']);
+  // اللوط: من بيانات السطر إن وُجد، وإلا من التوب نفسه (يصل من الخادم كـ roll_lot_no)
+  const rollNo = stringFromMeta(meta, ['rollNo', 'rollNumber']) || String(l.roll_lot_no ?? '').trim();
   const supplierBarcode = stringFromMeta(meta, ['supplierBarcode', 'barcode']);
   const printBarcode = stringFromMeta(meta, ['printBarcode']);
   const rawQrPayload = stringFromMeta(meta, ['rawQrPayload']) || undefined;
@@ -160,7 +161,7 @@ export function buildInvoiceFormLineDraftsFromDbLines(lines: Record<string, unkn
     const meta = parseMetadata(l.metadata);
     const description = String(l.description ?? '');
     const materialName = stringFromMeta(meta, ['materialName', 'fabricName'], description);
-    const rollNo = stringFromMeta(meta, ['rollNo', 'rollNumber']);
+    const rollNo = stringFromMeta(meta, ['rollNo', 'rollNumber']) || String(l.roll_lot_no ?? '').trim();
     const supplierBarcode = stringFromMeta(meta, ['supplierBarcode', 'barcode']);
     const printBarcode = stringFromMeta(meta, ['printBarcode']);
     const isYarnLine = l.unit === 'kg';
