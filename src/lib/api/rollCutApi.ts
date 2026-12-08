@@ -9,7 +9,7 @@ export interface RollCutPayload {
   /** اختياري: غيابه = حفظ القص بلا تسعير (فاتورة معلّقة). الخادم يفرض الصلاحية. */
   unitPrice?: number;
   deferPricing?: boolean;
-  unit?: 'meter' | 'yard';
+  unit?: 'meter' | 'yard' | 'kg';
   currencyCode?: string;
   exchangeRateToUsd?: number;
   invoiceDate?: string;

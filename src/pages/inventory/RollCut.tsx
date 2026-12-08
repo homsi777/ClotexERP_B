@@ -167,6 +167,7 @@ export const RollCut: React.FC = () => {
       const res = await cutAndSellRoll({
         originalRollId: roll.id,
         cutLengthM: cutNum,
+        ...((roll as { entry_basis?: string }).entry_basis === 'WEIGHT' ? { unit: 'kg' as const } : {}),
         customerId,
         ...(priceNow ? { unitPrice: Number(unitPrice) } : { deferPricing: true }),
         currencyCode: currency,
@@ -356,6 +357,7 @@ export const RollCut: React.FC = () => {
         {roll && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-1 text-sm">
+              {(roll as { entry_basis?: string }).entry_basis === 'WEIGHT' && <div className="rounded bg-amber-50 px-2 py-1 text-xs font-bold text-amber-800">توب مُدخل بالكيلو — القص والسعر بالكيلوغرام</div>}
               <div className="flex justify-between"><span className="text-slate-500">{t('barcode')}</span><b className="font-mono" dir="ltr">{roll.barcode}</b></div>
               <div className="flex justify-between"><span className="text-slate-500">{t('item')}</span><b>{roll.item_name || '—'}</b></div>
               <div className="flex justify-between"><span className="text-slate-500">{t('color')}</span><b>{roll.color_name_ar || roll.color_code || '—'}</b></div>

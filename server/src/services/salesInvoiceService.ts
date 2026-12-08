@@ -1563,6 +1563,7 @@ export async function confirmSalesInvoice(
     // فلا خصم ثانٍ هنا؛ نحسب التكلفة من التوب الأصلي فقط (للقيد COGS) ونسجّل أن المخزون مُتجاوَز.
     // المفتاح rollCutPrededucted لا يضعه غير مسار تسعير القص — باقي الفواتير لا تتأثر إطلاقاً.
     const preCut = parseSalesLineMetadata(ln).rollCutPrededucted as { cutId?: string; originalRollId?: string } | undefined;
+    if (preCut?.originalRollId && isFabricKg) qtyM = Number(ln.quantity); // قص توب بالكيلو: الكمية بالكيلو خُصمت عند القص
     if (preCut?.originalRollId && Number.isFinite(qtyM)) {
       const orig = await client.query<{ unit_cost: string | null; currency_code: string | null }>(
         `SELECT unit_cost, currency_code FROM fabric_rolls WHERE id=$1 AND company_id=$2`,
@@ -1628,7 +1629,8 @@ export async function confirmSalesInvoice(
       status: string;
       unit_cost: string | null;
       currency_code: string | null;
-    }>(`SELECT id, length_m, status, unit_cost, currency_code FROM fabric_rolls WHERE id=$1 AND company_id=$2 FOR UPDATE`, [
+      entry_basis: string | null;
+    }>(`SELECT id, length_m, status, unit_cost, currency_code, entry_basis FROM fabric_rolls WHERE id=$1 AND company_id=$2 FOR UPDATE`, [
       rollId,
       companyId,
     ]);
@@ -1646,7 +1648,12 @@ export async function confirmSalesInvoice(
     await consumeRollReservation(client,companyId,userId,rollId);
 
     const len = Number(roll.length_m);
-    if (isFabricKg) {
+    if (isFabricKg && roll.entry_basis === 'WEIGHT') {
+      // توب مُدخل بالكيلو: كميته بالكيلو أصلاً، فيُباع جزئياً بالكيلو (القص/البيع الجزئي) ويُخصم المباع من رصيده.
+      qtyM = Number(ln.quantity);
+      if (!(qtyM > EPS)) throw Object.assign(new Error('كمية الكيلو يجب أن تكون أكبر من صفر'), { code: 'VALIDATION' });
+      if (qtyM > len + EPS) throw Object.assign(new Error('الكمية المباعة أكبر من رصيد الكيلو على الثوب'), { code: 'INVALID_STOCK' });
+    } else if (isFabricKg) {
       // نطاق هذه المرحلة: بيع الثوب كاملاً بالكيلو فقط — الكمية المدخلة
       // بالفاتورة هي الوزن لأغراض التسعير حصراً، ولا تُستخدَم لتحديد كمية
       // الاستهلاك من الثوب (التي تبقى دائماً طوله الكامل).

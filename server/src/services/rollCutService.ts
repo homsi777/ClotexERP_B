@@ -25,7 +25,7 @@ export const rollCutInputSchema = z.object({
   customerId: z.string().uuid(),
   /** سعر المتر — اختياري: غيابه (أو deferPricing) يعني حفظ القص بلا تسعير. */
   unitPrice: z.coerce.number().positive().optional(),
-  unit: z.enum(['meter', 'yard']).default('meter'),
+  unit: z.enum(['meter', 'yard', 'kg']).default('meter'),
   currencyCode: z.string().min(1).default('USD'),
   exchangeRateToUsd: z.coerce.number().positive().optional(),
   invoiceDate: z.string().min(1).optional(),
@@ -84,8 +84,8 @@ async function insertCutPieceRoll(
     `INSERT INTO fabric_rolls
        (company_id, barcode, item_id, color_id, variant_id, warehouse_id, location_id,
         length_m, width_cm, gsm, unit_cost, currency_code, status, cut_from_roll_id,
-        notes, created_by_user_id)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,0,$8,$9,$10,$11,'SOLD',$12,$13,$14)
+        notes, created_by_user_id, entry_basis)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,0,$8,$9,$10,$11,'SOLD',$12,$13,$14,$15)
      RETURNING id, barcode`,
     [
       companyId,
@@ -102,6 +102,7 @@ async function insertCutPieceRoll(
       roll.id,
       note,
       userId,
+      (roll as { entry_basis?: string }).entry_basis === 'WEIGHT' ? 'WEIGHT' : 'LENGTH',
     ],
   );
   return res.rows[0];
@@ -139,7 +140,10 @@ export async function cutAndSellRoll(
   );
   if (!rollRes.rows.length) throw err('التوب غير موجود', 'NOT_FOUND');
   const roll = rollRes.rows[0];
-  if ((roll as { entry_basis?: string }).entry_basis === 'WEIGHT') throw err('هذا التوب مُدخل بالوزن (كيلو) — لا يُقصّ بالمتر؛ يُباع كاملاً بالكيلو', 'VALIDATION');
+  const isWeightRoll = (roll as { entry_basis?: string }).entry_basis === 'WEIGHT';
+  // التوب بالكيلو يُقصّ بالكيلو فقط، والتوب بالمتر لا يُقصّ بالكيلو (وحدتان منفصلتان بلا تحويل)
+  if (isWeightRoll && d.unit !== 'kg') throw err('هذا التوب مُدخل بالوزن (كيلو) — يُقصّ ويُباع بالكيلو فقط (اختر وحدة الكيلو)', 'VALIDATION');
+  if (!isWeightRoll && d.unit === 'kg') throw err('هذا التوب مُدخل بالمتر — لا يُقصّ بالكيلو. غيّر وحدته أولاً من «تغيير وحدة التوب».', 'VALIDATION');
   if (opts.warehouseScope && !opts.warehouseScope.includes(String(roll.warehouse_id).toLowerCase())) {
     throw err('هذا المستودع غير مخصّص لحسابك', 'VALIDATION');
   }
@@ -252,6 +256,7 @@ export async function cutAndSellRoll(
         description: 'قص توب',
         quantity: d.cutLengthM,
         unit: d.unit,
+        ...(d.unit === 'kg' ? { commodityType: 'FABRIC' as const } : {}),
         unitPrice,
         lineDiscount: 0,
         lineTax: 0,
@@ -367,9 +372,11 @@ export async function cutAndSellBatch(
   for (let i = 0; i < d.cuts.length; i++) {
     const c = d.cuts[i];
     try {
+      const basis = (await client.query<{ entry_basis: string | null }>('SELECT entry_basis FROM fabric_rolls WHERE id=$1 AND company_id=$2', [c.originalRollId, companyId])).rows[0]?.entry_basis;
       results.push(await cutAndSellRoll(client, companyId, userId, {
         originalRollId: c.originalRollId,
         cutLengthM: c.cutLengthM,
+        unit: basis === 'WEIGHT' ? 'kg' : 'meter',
         customerId: d.customerId,
         deferPricing: true,
         currencyCode: d.currencyCode,
@@ -551,8 +558,8 @@ export async function priceCutDispatch(
   const disp = dres.rows[0];
   if (disp.status !== 'UNPRICED') throw err('هذه الإرسالية مسعَّرة مسبقاً', 'VALIDATION');
 
-  const cuts = await client.query<{ id: string; original_roll_id: string; cut_piece_roll_id: string; cut_length_m: string; item_id: string; color_id: string | null; variant_id: string | null; warehouse_id: string; pricing_status: string }>(
-    `SELECT rc.id, rc.original_roll_id, rc.cut_piece_roll_id, rc.cut_length_m, fr.item_id, fr.color_id, fr.variant_id, fr.warehouse_id, rc.pricing_status
+  const cuts = await client.query<{ id: string; original_roll_id: string; cut_piece_roll_id: string; cut_length_m: string; item_id: string; color_id: string | null; variant_id: string | null; warehouse_id: string; pricing_status: string; entry_basis: string | null }>(
+    `SELECT rc.id, rc.original_roll_id, rc.cut_piece_roll_id, rc.cut_length_m, fr.item_id, fr.color_id, fr.variant_id, fr.warehouse_id, rc.pricing_status, fr.entry_basis
        FROM fabric_roll_cuts rc
        JOIN fabric_rolls fr ON fr.id = rc.original_roll_id AND fr.company_id = rc.company_id
       WHERE rc.company_id=$1 AND rc.dispatch_id=$2
@@ -575,7 +582,8 @@ export async function priceCutDispatch(
       warehouseId: c.warehouse_id,
       description: `قص توب — إرسالية ${disp.dispatch_no}`,
       quantity: qtyM,
-      unit: 'meter' as const,
+      unit: (c.entry_basis === 'WEIGHT' ? 'kg' : 'meter') as 'kg' | 'meter',
+      ...(c.entry_basis === 'WEIGHT' ? { commodityType: 'FABRIC' as const } : {}),
       unitPrice,
       lineDiscount: 0,
       lineTax: 0,
@@ -660,9 +668,10 @@ export async function priceRollCut(
     item_id: string;
     variant_id: string | null;
     warehouse_id: string;
+    entry_basis: string | null;
   }>(
     `SELECT c.id, c.pricing_status, c.customer_id, c.original_roll_id, c.cut_piece_roll_id, c.cut_length_m, c.notes,
-            r.item_id, r.variant_id, r.warehouse_id
+            r.item_id, r.variant_id, r.warehouse_id, r.entry_basis
        FROM fabric_roll_cuts c
        JOIN fabric_rolls r ON r.id = c.original_roll_id AND r.company_id = c.company_id
       WHERE c.id = $1 AND c.company_id = $2
@@ -700,7 +709,8 @@ export async function priceRollCut(
         warehouseId: cut.warehouse_id,
         description: 'قص توب',
         quantity: qtyM,
-        unit: 'meter',
+        unit: cut.entry_basis === 'WEIGHT' ? 'kg' : 'meter',
+        ...(cut.entry_basis === 'WEIGHT' ? { commodityType: 'FABRIC' as const } : {}),
         unitPrice: d.unitPrice,
         lineDiscount: 0,
         lineTax: 0,
