@@ -75,11 +75,48 @@ async function lockComp(db: Db, companyId: string, id: string) {
 }
 
 /** الاعتماد (محاسب/مدير): يرحّل قيد خصم من ذمة المصبغة. */
-export async function approveCompensation(db: Db, companyId: string, userId: string, id: string, note?: string) {
+export const DISPOSITIONS = ['KEEP', 'QUALITY_HOLD', 'REWORK', 'SCRAP'] as const;
+export type Disposition = typeof DISPOSITIONS[number];
+const DISP_NOTE: Record<Disposition, string> = { KEEP: 'إبقاء التوب', QUALITY_HOLD: 'حجز للفحص', REWORK: 'مخصص لإعادة التصنيع', SCRAP: 'إتلاف' };
+
+/** أتواب التعويض ومصيرها الحالي. */
+export async function listCompensationRolls(db: Pick<PoolClient, 'query'>, companyId: string, id: string) {
+  return (await db.query(
+    `SELECT r.roll_id AS id, fr.barcode, fr.status, fr.inspection_hold_ref, r.disposition, r.cost_snapshot::float AS cost, r.cost_currency
+       FROM external_job_compensation_rolls r JOIN fabric_rolls fr ON fr.id=r.roll_id JOIN external_job_compensations c ON c.id=r.compensation_id
+      WHERE r.compensation_id=$1 AND c.company_id=$2 ORDER BY fr.barcode`, [id, companyId])).rows;
+}
+
+/**
+ * اعتماد التعويض: القيد المحاسبي مستقل عن مصير الأتواب. مصير كل توب يختاره المعتمِد صراحةً (الافتراضي إبقاء = لا تغيير).
+ * الإتلاف يُخرج التوب من المتاح (INACTIVE) بحركة DAMAGE؛ الحجز يمنع البيع/الصرف/النقل؛ إعادة التصنيع تسجّل القرار وتُبقي التوب متاحاً للإرسال.
+ */
+export async function approveCompensation(db: Db, companyId: string, userId: string, id: string, note?: string, dispositions: Record<string, Disposition> = {}) {
   const c = await lockComp(db, companyId, id);
   if (c.status !== 'PROPOSED') fail('التعويض ليس بانتظار الاعتماد', 'INVALID_STATE');
+  const rolls = await listCompensationRolls(db, companyId, id);
+  const known = new Set(rolls.map((r) => r.id as string));
+  for (const [rid, d] of Object.entries(dispositions)) { if (!known.has(rid)) fail('توب غير ضمن هذا التعويض'); if (!DISPOSITIONS.includes(d)) fail('مصير غير معروف'); }
+  for (const r of rolls) {
+    const d: Disposition = dispositions[r.id] ?? 'KEEP';
+    if (d !== 'KEEP' && !['AVAILABLE', 'DAMAGED'].includes(r.status)) fail(`التوب ${r.barcode} حالته ${r.status}؛ لا يمكن تحديد مصيره (يلزم أن يكون متاحاً أو تالفاً)`, 'INVALID_STATE');
+    await db.query(`UPDATE external_job_compensation_rolls SET disposition=$3, disposition_applied_at=now() WHERE compensation_id=$1 AND roll_id=$2`, [id, r.id, d]);
+    if (d === 'KEEP') continue;
+    const target = d === 'SCRAP' ? 'INACTIVE' : r.status;
+    await db.query(`UPDATE fabric_rolls SET status=$3, inspection_hold_ref=CASE WHEN $4='QUALITY_HOLD' THEN $5 ELSE inspection_hold_ref END, inspection_hold_at=CASE WHEN $4='QUALITY_HOLD' THEN now() ELSE inspection_hold_at END, updated_at=now() WHERE id=$1 AND company_id=$2`, [r.id, companyId, target, d, c.comp_no]);
+    await db.query(`INSERT INTO inventory_movements(company_id, roll_id, movement_type, old_status, new_status, reference_type, reference_id, reference_no, notes, created_by_user_id)
+                    VALUES ($1,$2,$3,$4,$5,'EXTERNAL_COMPENSATION',$6,$7,$8,$9)`, [companyId, r.id, d === 'SCRAP' ? 'DAMAGE' : 'STATUS_CHANGE', r.status, target, id, c.comp_no, `تعويض ${c.comp_no}: ${DISP_NOTE[d]}`, userId]);
+  }
   await postExternalCompensationToGl(db, { companyId, compensationId: c.id, compNo: c.comp_no, entryDate: new Date().toISOString().slice(0, 10), supplierId: c.supplier_id, amount: Number(c.amount), currencyCode: c.currency_code, userId });
   await db.query(`UPDATE external_job_compensations SET status='APPROVED', decided_by=$3, decided_at=now(), decision_note=$4 WHERE id=$1 AND company_id=$2`, [id, companyId, userId, note?.trim() || null]);
+}
+/** فك حجز الفحص الذي وضعه هذا التعويض (قرار الفحص: يعود التوب متاحاً للبيع/الصرف). */
+export async function releaseCompensationHold(db: Db, companyId: string, userId: string, id: string, note: string) {
+  const c = await lockComp(db, companyId, id);
+  if (!note?.trim()) fail('سبب فك الحجز مطلوب');
+  const r = await db.query(`UPDATE fabric_rolls SET inspection_hold_ref=NULL, inspection_hold_at=NULL, updated_at=now() WHERE company_id=$1 AND inspection_hold_ref=$2 RETURNING id, status`, [companyId, c.comp_no]);
+  for (const x of r.rows) await db.query(`INSERT INTO inventory_movements(company_id, roll_id, movement_type, old_status, new_status, reference_type, reference_id, reference_no, notes, created_by_user_id) VALUES ($1,$2,'STATUS_CHANGE',$3,$3,'EXTERNAL_COMPENSATION',$4,$5,$6,$7)`, [companyId, x.id, x.status, id, c.comp_no, `فك حجز الفحص: ${note.trim()}`, userId]);
+  return r.rows.length;
 }
 export async function rejectCompensation(db: Db, companyId: string, userId: string, id: string, note: string) {
   const c = await lockComp(db, companyId, id);

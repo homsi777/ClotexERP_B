@@ -45,12 +45,12 @@ test('external yarn job: yarn lots → fabric, partial receipts, consumed/return
 
     // 2) دفعة 1: مستهلك 20، راجع 5، هدر 1، ناتج 100م بخامة/لون مختلفين عن الخيط
     const b1 = await rcv({ requestId: randomUUID(), yarn: [{ dispatchId: disp.id, consumedKg: 20, returnedKg: 5, wasteKg: 1 }], lines: [roll(100)] });
-    assert.equal(b1.unitCost, 1, 'تكلفة المتر = 20كغ × 5 ÷ 100م');
+    assert.equal(b1.unitCost, 1.05, 'تكلفة المتر = (20 مستهلك + 1 هدر طبيعي)كغ × 5 ÷ 100م — الهدر لا يضيع من التكلفة');
     let d = (await q('SELECT consumed_kg::float c, returned_kg::float r, shortage_kg::float s FROM yarn_external_dispatches WHERE id=$1', [disp.id]))[0];
     assert.deepEqual([d.c, d.r, d.s], [20, 5, 1]);
     assert.equal(Number((await q("SELECT sum(weight_kg) w FROM yarn_lots WHERE parent_yarn_lot_id=$1", [lot]))[0].w), 5, 'لوت راجع بالخيط المتبقي');
     const r1 = (await q('SELECT unit_cost::float uc, currency_code, item_id FROM fabric_rolls WHERE id=$1', [b1.rollIds[0]]))[0];
-    assert.deepEqual([r1.uc, r1.currency_code, r1.item_id], [1, 'USD', outItem]);
+    assert.deepEqual([r1.uc, r1.currency_code, r1.item_id], [1.05, 'USD', outItem]);
     // إعادة نفس الطلب لا تكرر
     // 3) دفعة 2 جزئية: مستهلك 30 → ناتج 150م؛ والتجاوز مرفوض
     await db.query('SAVEPOINT over');
@@ -64,9 +64,9 @@ test('external yarn job: yarn lots → fabric, partial receipts, consumed/return
     assert.equal(b4.unitCost, 2.5);
     const b5 = await rcv({ requestId: randomUUID(), lines: [roll(10)] });
     assert.equal(b5.unitCost, null, 'لا كلفة خيط غير محمّلة → لا تكلفة مضافة (منع التكرار)');
-    // مجموع كلفة الخيط المحمّلة على الأتواب = كلفة المستهلك (20+30+4)×5 = 270$
+    // مجموع كلفة الخيط المحمّلة على الأتواب = كلفة المستهلك (20+1 هدر+30+4)×5 = 275$
     const tot = Number((await q("SELECT sum(unit_cost*length_m)::float t FROM fabric_rolls WHERE item_id=$1 AND unit_cost IS NOT NULL", [outItem]))[0].t);
-    assert.equal(Math.round(tot * 100) / 100, 270);
+    assert.equal(Math.round(tot * 100) / 100, 275);
     const sum = await getYarnJob(db as never, co, job.jobId);
     assert.equal(sum.dispatches[0].remaining_kg, 0); assert.equal(sum.batches.length, 5);
     // الباركود: الأتواب الناتجة بباركود جديد، ومخزون الخيط الأصل لم يُمس بعد الإرسال

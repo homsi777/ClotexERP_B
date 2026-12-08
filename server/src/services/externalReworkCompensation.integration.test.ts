@@ -1,3 +1,4 @@
+import { assertNoQualityHold } from './externalJobQualityHold.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
@@ -122,6 +123,43 @@ test('external rework (free/replacement/paid) linked to original job + supplier 
     const c2 = await comp.proposeCompensation(client, co, user, { jobId: j1.id, rollIds: [a1, a2], basis: 'COST', coverage: 'FULL', amount: 200, currencyCode: 'USD', reason: 'تلف كامل' });
     await comp.rejectCompensation(client, co, user, c2.id, 'لم يُتفق');
     assert.deepEqual((await comp.listCompensations(client, co, { supplierId: sup })).map((x) => x.status).sort(), ['CANCELLED', 'REJECTED']);
+
+    // ───── 1) التبديل/الإعادة: القديم لا يبقى متاحاً مع البديل ولا تتكرر القيمة ─────
+    assert.notEqual((await q('SELECT status FROM fabric_rolls WHERE id=$1', [r1]))[0].status, 'AVAILABLE', 'التوب القديم ليس متاحاً (لدى المصنّع حتى الإغلاق ثم INACTIVE) بعد استلام البديل');
+    const n2 = (await q('SELECT result_roll_id AS id FROM external_job_return_lines WHERE job_id=$1', [j2.id]))[0].id as string;
+    const n2row = (await q('SELECT status, unit_cost::float c FROM fabric_rolls WHERE id=$1', [n2]))[0];
+    assert.equal(n2row.c, costR1, 'البديل بنفس التكلفة (لا تكلفة مكررة)');
+    const live = await q("SELECT id FROM fabric_rolls WHERE id = ANY($1::uuid[]) AND status='AVAILABLE'", [[r1, n2]]);
+    assert.equal(live.length, 0, 'القديم والبديل لا يُتاحان معاً (البديل نفسه مُرسَل في j4 المفتوحة)');
+    // ───── 3) لا إرسالان مفتوحان لنفس التوب ─────
+    await db.query('SAVEPOINT dup');
+    await assert.rejects(createProcessingExternalJob(client, co, user, { ...base, rollIds: [n2] }));
+    await db.query('ROLLBACK TO SAVEPOINT dup');
+    // ───── 2) مصير التوب عند اعتماد التعويض مستقل عن القيد ─────
+    const cs = [await roll('C1', 10), await roll('C2', 10), await roll('C3', 10), await roll('C4', 10)];
+    const j6 = await createProcessingExternalJob(client, co, user, { supplierId: sup, fabricStage: 'RAW', preparationTypeId: prep, sourceWarehouseId: whRaw, rollIds: cs });
+    await rcv(j6.id, [10, 10, 10, 10], 'P6');
+    const res = (await q('SELECT result_roll_id AS id FROM external_job_return_lines WHERE job_id=$1 ORDER BY id', [j6.id])).map((x) => x.id as string);
+    assert.equal(res.length, 4);
+    const c3 = await comp.proposeCompensation(client, co, user, { jobId: j6.id, rollIds: res, basis: 'AGREED', coverage: 'PARTIAL', amount: 30, currencyCode: 'USD', reason: 'عيب صباغة في أربعة أتواب' });
+    await db.query('SAVEPOINT bad');
+    await assert.rejects(comp.approveCompensation(client, co, user, c3.id, 'x', { [randomUUID()]: 'SCRAP' }), /غير ضمن/);
+    await db.query('ROLLBACK TO SAVEPOINT bad');
+    await comp.approveCompensation(client, co, user, c3.id, 'ok', { [res[0]]: 'QUALITY_HOLD', [res[1]]: 'REWORK', [res[2]]: 'SCRAP' });
+    const st = async (id: string) => (await q('SELECT status, inspection_hold_ref h FROM fabric_rolls WHERE id=$1', [id]))[0];
+    assert.deepEqual([(await st(res[0])).status, (await st(res[0])).h], ['AVAILABLE', (await q('SELECT comp_no FROM external_job_compensations WHERE id=$1', [c3.id]))[0].comp_no], 'محجوز للفحص');
+    await db.query('SAVEPOINT hold');
+    await assert.rejects(assertNoQualityHold(client, co, res[0]), /محجوزة للفحص/);
+    await db.query('ROLLBACK TO SAVEPOINT hold');
+    assert.equal((await st(res[1])).status, 'AVAILABLE', 'إعادة تصنيع: يبقى متاحاً للإرسال');
+    assert.equal((await st(res[2])).status, 'INACTIVE', 'إتلاف: خرج من المتاح');
+    assert.ok((await q("SELECT 1 FROM inventory_movements WHERE roll_id=$1 AND movement_type='DAMAGE' AND reference_no IS NOT NULL", [res[2]])).length > 0, 'حركة إتلاف مسجّلة');
+    assert.deepEqual([(await st(res[3])).status, (await st(res[3])).h], ['AVAILABLE', null], 'إبقاء: دون تغيير');
+    const dmap = Object.fromEntries((await comp.listCompensationRolls(client, co, c3.id)).map((x) => [x.id, x.disposition]));
+    assert.deepEqual([dmap[res[0]], dmap[res[1]], dmap[res[2]], dmap[res[3]]], ['QUALITY_HOLD', 'REWORK', 'SCRAP', 'KEEP'], 'المصائر محفوظة');
+    assert.equal((await q("SELECT sum(l.debit)::float d FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE e.source_type='EXTERNAL_COMPENSATION' AND e.source_id=$1", [c3.id]))[0].d, 30, 'القيد بالمبلغ المتفق عليه لا بقيمة الإتلاف');
+    assert.equal(await comp.releaseCompensationHold(client, co, user, c3.id, 'فُحص وسليم'), 1);
+    await assertNoQualityHold(client, co, res[0]);
     await db.query('ROLLBACK');
   } finally { await db.query('ROLLBACK').catch(() => undefined); await db.end(); }
 });

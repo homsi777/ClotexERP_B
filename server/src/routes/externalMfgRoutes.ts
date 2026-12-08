@@ -5,7 +5,7 @@ import { authenticateRequest } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { canManageCatalog, canPrices, canSeeFinancial } from '../services/externalMfgAccess.js';
 import { canYarn } from '../services/yarnPermissions.js';
-import { approveCompensation, cancelCompensation, getJobRollsForCompensation, listCompensations, lookupJobByNo, proposeCompensation, rejectCompensation, suggestCompensation } from '../services/externalCompensationService.js';
+import { approveCompensation, listCompensationRolls, releaseCompensationHold, cancelCompensation, getJobRollsForCompensation, listCompensations, lookupJobByNo, proposeCompensation, rejectCompensation, suggestCompensation } from '../services/externalCompensationService.js';
 import { createYarnJob, getYarnJob, listYarnJobs, receiveYarnJob } from '../services/externalYarnJobService.js';
 import { closeSellBuyOrder, createSellBuyOrder, getSellBuyOrder, linkSellBuyDoc, listSellBuyOrders, unlinkSellBuyDoc } from '../services/externalSellBuyService.js';
 import {
@@ -178,8 +178,17 @@ export const supplierExternalRoutes: FastifyPluginAsync = async (app) => {
   });
   app.post('/compensations/:id/approve', auth, async (req, reply) => {
     if (!isFinancial(req)) return deny(reply);
-    const b = z.object({ note: z.string().trim().max(1000).optional() }).parse(req.body ?? {});
-    try { await tx((c) => approveCompensation(c, req.user!.companyId, req.user!.sub, idParam(req), b.note)); return reply.send({ ok: true }); } catch (e) { return handle(reply, e); }
+    const b = z.object({ note: z.string().trim().max(1000).optional(), dispositions: z.record(uuid, z.enum(['KEEP', 'QUALITY_HOLD', 'REWORK', 'SCRAP'])).optional() }).parse(req.body ?? {});
+    try { await tx((c) => approveCompensation(c, req.user!.companyId, req.user!.sub, idParam(req), b.note, b.dispositions)); return reply.send({ ok: true }); } catch (e) { return handle(reply, e); }
+  });
+  app.get('/compensations/:id/rolls', auth, async (req, reply) => {
+    if (!isFinancial(req)) return deny(reply);
+    try { return reply.send({ ok: true, data: await tx((c) => listCompensationRolls(c, req.user!.companyId, idParam(req))) }); } catch (e) { return handle(reply, e); }
+  });
+  app.post('/compensations/:id/release-hold', auth, async (req, reply) => {
+    if (!isFinancial(req)) return deny(reply);
+    const b = z.object({ note: z.string().trim().min(1).max(1000) }).parse(req.body ?? {});
+    try { const n = await tx((c) => releaseCompensationHold(c, req.user!.companyId, req.user!.sub, idParam(req), b.note)); return reply.send({ ok: true, released: n }); } catch (e) { return handle(reply, e); }
   });
   app.post('/compensations/:id/reject', auth, async (req, reply) => {
     if (!isFinancial(req)) return deny(reply);

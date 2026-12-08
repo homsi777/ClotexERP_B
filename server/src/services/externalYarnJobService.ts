@@ -107,9 +107,11 @@ export async function receiveYarnJob(db: Db, companyId: string, userId: string, 
     // خيط يملكه عميل لا يدخل تكلفة الشركة؛ وإلا يلزم كلفة اللوت لحساب تكلفة الناتج بدقة
     const owned = d.owner_type === 'COMPANY';
     let yarnCost = 0;
-    if (y.consumedKg > 0 && owned) {
+    // الهدر الطبيعي المعتمد جزء من تكلفة الإنتاج: يُحمَّل على الناتج مع المستهلك فلا يضيع من التكلفة
+    const costKg = y.consumedKg + y.wasteKg;
+    if (costKg > 0 && owned) {
       if (unitCost == null || !ccy) costKnown = false;
-      else { if (costCcy && costCcy !== ccy) fail('لوتات الخيط المستهلكة بعملات مختلفة؛ استلم كل عملة بدفعة مستقلة'); costCcy = ccy; yarnCost = Math.round(y.consumedKg * unitCost * 10000) / 10000; costTotal += yarnCost; }
+      else { if (costCcy && costCcy !== ccy) fail('لوتات الخيط المستهلكة بعملات مختلفة؛ استلم كل عملة بدفعة مستقلة'); costCcy = ccy; yarnCost = Math.round(costKg * unitCost * 10000) / 10000; costTotal += yarnCost; }
     }
     if (y.consumedKg > 0) await db.query('UPDATE yarn_external_dispatches SET consumed_kg=consumed_kg+$3 WHERE id=$1 AND company_id=$2', [d.id, companyId, y.consumedKg]);
     let returnedAt = 0;

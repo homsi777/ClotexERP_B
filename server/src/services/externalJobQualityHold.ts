@@ -11,6 +11,9 @@ type Db = Pick<PoolClient, 'query'>;
  * salesInvoiceService needs this guard.
  */
 export async function assertNoQualityHold(db: Db, companyId: string, rollId: string) {
+  if ((await db.query(`SELECT 1 FROM fabric_rolls WHERE id=$1 AND company_id=$2 AND inspection_hold_ref IS NOT NULL`, [rollId, companyId])).rows.length) {
+    throw Object.assign(new Error('البضاعة محجوزة للفحص؛ البيع والصرف والنقل ممنوع'), { code: 'INVALID_STOCK' });
+  }
   if (
     (
       await db.query(
