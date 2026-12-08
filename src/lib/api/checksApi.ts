@@ -22,6 +22,10 @@ export interface CheckDto {
   voucher_id?: string | null;
   status: CheckStatus;
   needs_review: boolean;
+  /** NORMAL | OPENING (شيك افتتاحي). */
+  check_kind?: 'NORMAL' | 'OPENING';
+  /** للافتتاحي: قيمته مخصومة مسبقاً من رصيد العميل المستورد. */
+  opening_pre_deducted?: boolean | null;
   created_at: string;
   updated_at: string;
 }
@@ -30,6 +34,7 @@ export type CheckSortBy = 'dueDate' | 'amountDesc' | 'amountAsc' | 'receivedDesc
 
 export async function listChecks(params: {
   status?: CheckStatus;
+  kind?: 'NORMAL' | 'OPENING';
   search?: string;
   dueFrom?: string;
   dueTo?: string;
@@ -39,6 +44,7 @@ export async function listChecks(params: {
 } = {}) {
   const q = new URLSearchParams();
   if (params.status) q.set('status', params.status);
+  if (params.kind) q.set('kind', params.kind);
   if (params.search) q.set('search', params.search);
   if (params.dueFrom) q.set('dueFrom', params.dueFrom);
   if (params.dueTo) q.set('dueTo', params.dueTo);
@@ -61,6 +67,8 @@ export async function createCheck(payload: {
   receivedDate?: string | null;
   dueDate: string;
   imageData?: string | null;
+  checkKind?: 'NORMAL' | 'OPENING';
+  openingPreDeducted?: boolean | null;
 }) {
   return apiFetch<{ ok: boolean; data: CheckDto }>('/api/checks', {
     method: 'POST',

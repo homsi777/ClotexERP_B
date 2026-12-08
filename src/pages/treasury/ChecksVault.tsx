@@ -49,6 +49,8 @@ export const ChecksVault: React.FC = () => {
   const [suppliers, setSuppliers] = useState<ApiSupplier[]>([]);
 
   const [status, setStatus] = useState<CheckStatus | ''>('');
+  /** فلتر نوع الشيك: الكل / عادية / افتتاحية. */
+  const [kind, setKind] = useState<'' | 'NORMAL' | 'OPENING'>('');
   const [urlParams] = useSearchParams();
   const [search, setSearch] = useState(urlParams.get('search') ?? '');
   const [sortBy, setSortBy] = useState<CheckSortBy>('dueDate');
@@ -69,6 +71,7 @@ export const ChecksVault: React.FC = () => {
     checkNo: '', bankName: '', accountHolderName: '',
     partyKind: 'CUSTOMER' as PartyKind, partyId: '', partyName: '',
     amount: '', currencyCode: 'USD', receivedDate: todayStr(), dueDate: '',
+    checkKind: 'NORMAL' as 'NORMAL' | 'OPENING', openingPreDeducted: '' as '' | 'YES' | 'NO',
   });
 
   // العملة الافتراضية للفرع (أو المفضّلة للمستخدم) عند فتح النموذج.
@@ -83,6 +86,7 @@ export const ChecksVault: React.FC = () => {
     try {
       const res = await listChecks({
         status: status || undefined,
+        kind: kind || undefined,
         search: search || undefined,
         sortBy,
         pageSize: 100,
@@ -100,7 +104,7 @@ export const ChecksVault: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [status, search, sortBy]);
+  }, [status, kind, search, sortBy]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -136,12 +140,17 @@ export const ChecksVault: React.FC = () => {
     checkNo: '', bankName: '', accountHolderName: '',
     partyKind: 'CUSTOMER', partyId: '', partyName: '',
     amount: '', currencyCode: defaultCurrency, receivedDate: todayStr(), dueDate: '',
+    checkKind: 'NORMAL', openingPreDeducted: '',
   });
 
   const submitAdd = async () => {
     if (!form.checkNo.trim() || !form.bankName.trim() || !form.dueDate || !(Number(form.amount) > 0)) {
       showToast({ type: 'warning', message: t('form.incompleteWarning') });
       return;
+    }
+    if (form.checkKind === 'OPENING') {
+      if (form.partyKind !== 'CUSTOMER' || !form.partyId) { showToast({ type: 'warning', message: 'الشيك الافتتاحي يتطلب اختيار العميل' }); return; }
+      if (!form.openingPreDeducted) { showToast({ type: 'warning', message: 'حدّد هل قيمة الشيك مخصومة مسبقاً من رصيد العميل المستورد' }); return; }
     }
     setSaving(true);
     try {
@@ -162,6 +171,8 @@ export const ChecksVault: React.FC = () => {
         receivedDate: form.receivedDate,
         dueDate: form.dueDate,
         imageData: formImage,
+        checkKind: form.checkKind,
+        openingPreDeducted: form.checkKind === 'OPENING' ? form.openingPreDeducted === 'YES' : null,
       });
       if (makeDefaultCurrency) savePreferredCurrency(form.currencyCode);
       showToast({ type: 'success', message: t('form.addSuccess') });
@@ -278,6 +289,14 @@ export const ChecksVault: React.FC = () => {
             <option value="PAID_OUT">{t('status.PAID_OUT')}</option>
           </select>
         </div>
+        <div className="flex-1 min-w-[160px] space-y-1">
+          <label className="text-xs font-bold text-slate-600">نوع الشيك</label>
+          <select data-testid="checks-kind-filter" value={kind} onChange={(e) => setKind(e.target.value as '' | 'NORMAL' | 'OPENING')} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm">
+            <option value="">الكل</option>
+            <option value="NORMAL">شيكات عادية</option>
+            <option value="OPENING">شيكات افتتاحية</option>
+          </select>
+        </div>
         <div className="flex-1 min-w-[180px] space-y-1">
           <label className="text-xs font-bold text-slate-600">{t('filters.sortBy')}</label>
           <select value={sortBy} onChange={(e) => setSortBy(e.target.value as CheckSortBy)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm">
@@ -355,7 +374,7 @@ export const ChecksVault: React.FC = () => {
                 </button>
                 <div className="space-y-1 p-3 text-sm">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono font-bold text-slate-800" dir="ltr">{c.check_no}</span>
+                    <span className="font-mono font-bold text-slate-800" dir="ltr">{c.check_no}</span>{c.check_kind === 'OPENING' && <span className="ms-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">افتتاحي</span>}
                     <span className={`rounded px-2 py-0.5 text-[11px] font-bold ${STATUS_BADGE[c.status]}`}>{t(`status.${c.status}`)}</span>
                   </div>
                   <div className="text-slate-600">{c.bank_name}{c.party_name ? ` · ${c.party_name}` : ''}</div>
@@ -377,7 +396,7 @@ export const ChecksVault: React.FC = () => {
           <div className="max-h-[92vh] w-full max-w-2xl overflow-auto rounded-xl bg-white p-4 space-y-3" onClick={(e) => e.stopPropagation()}>
             <CheckImagesPanel checkId={viewing.id} onChanged={() => void load()} />
             <div className="grid grid-cols-2 gap-2 text-sm">
-              <div><span className="text-slate-500">{t('col.checkNo')}: </span><b className="font-mono" dir="ltr">{viewing.check_no}</b></div>
+              <div><span className="text-slate-500">{t('col.checkNo')}: </span><b className="font-mono" dir="ltr">{viewing.check_no}</b>{viewing.check_kind === 'OPENING' && <span className="ms-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">افتتاحي — {viewing.opening_pre_deducted ? 'مخصوم مسبقاً من رصيد العميل' : 'غير مخصوم من رصيد العميل'}</span>}</div>
               <div><span className="text-slate-500">{t('col.bank')}: </span><b>{viewing.bank_name}</b></div>
               <div><span className="text-slate-500">{t('col.party')}: </span><b>{viewing.party_name || viewing.account_holder_name || '—'}</b></div>
               <div><span className="text-slate-500">{t('col.amount')}: </span><b className="font-mono">{Number(viewing.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })} {viewing.currency_code}</b></div>
@@ -419,7 +438,7 @@ export const ChecksVault: React.FC = () => {
                   <td className="p-3">
                     <input type="checkbox" checked={isSelected(c.id)} onChange={() => toggleSelect(c)} />
                   </td>
-                  <td className="p-3 font-mono font-bold text-slate-700">{c.check_no}</td>
+                  <td className="p-3 font-mono font-bold text-slate-700">{c.check_no}{c.check_kind === 'OPENING' && <span className="ms-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">افتتاحي</span>}</td>
                   <td className="p-3 text-slate-700">{c.bank_name}</td>
                   <td className="p-3 text-slate-700">{c.party_name || c.account_holder_name || '—'}</td>
                   <td className="p-3 font-mono text-slate-800">{Number(c.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })} {c.currency_code}</td>
@@ -507,6 +526,22 @@ export const ChecksVault: React.FC = () => {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <div className="bg-white rounded-xl shadow-xl max-w-lg w-full p-6 space-y-3 border border-slate-200 max-h-[90vh] overflow-y-auto">
             <h3 className="text-lg font-bold">{t('form.title')}</h3>
+            <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50/60 p-3">
+              <label className="text-sm font-bold text-slate-700">نوع الشيك
+                <select data-testid="check-kind-select" value={form.checkKind} onChange={(e) => setForm((f) => ({ ...f, checkKind: e.target.value as 'NORMAL' | 'OPENING', openingPreDeducted: '', partyKind: e.target.value === 'OPENING' ? 'CUSTOMER' : f.partyKind }))} className="mt-1 w-full rounded-lg border bg-white px-3 py-2">
+                  <option value="NORMAL">شيك عادي</option>
+                  <option value="OPENING">شيك افتتاحي (مستلم بالنظام السابق)</option>
+                </select>
+              </label>
+              {form.checkKind === 'OPENING' && (
+                <fieldset className="space-y-1 text-sm" data-testid="opening-prededucted">
+                  <legend className="font-bold text-slate-700">المعالجة المحاسبية (إلزامي) *</legend>
+                  <label className="flex items-start gap-2"><input type="radio" name="opd" checked={form.openingPreDeducted === 'YES'} onChange={() => setForm((f) => ({ ...f, openingPreDeducted: 'YES' }))} /> قيمة الشيك مخصومة مسبقاً من رصيد العميل المستورد</label>
+                  <label className="flex items-start gap-2"><input type="radio" name="opd" checked={form.openingPreDeducted === 'NO'} onChange={() => setForm((f) => ({ ...f, openingPreDeducted: 'NO' }))} /> قيمة الشيك غير مخصومة من رصيد العميل المستورد</label>
+                  <p className="text-xs text-slate-600">تسجيل الشيك الافتتاحي لا يؤثر بحد ذاته على رصيد العميل أو الصندوق أو البنك؛ الأثر عند التحصيل أو الارتجاع فقط.</p>
+                </fieldset>
+              )}
+            </div>
             <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-1">
               <p>{t('form.noVoucherWarning')}</p>
               <button type="button" onClick={() => navigate('/bonds/collection?method=check')} className="font-bold text-indigo-700 underline">

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { generateDocumentNo } from '../utils/documentNumbers.js';
-import { ensureCompanyGlCoa, ensureCompanyInvoiceGlAccounts, ensureCompanyOperatingExpenseCoa, ensureCompanyExternalJobCoa, getGlAccountIdByKey, resolveCashboxGlAccountId, GL_KEYS } from './glCoaService.js';
+import { ensureCompanyGlCoa, ensureCompanyOpeningBalanceGlAccount, ensureCompanyInvoiceGlAccounts, ensureCompanyOperatingExpenseCoa, ensureCompanyExternalJobCoa, getGlAccountIdByKey, resolveCashboxGlAccountId, GL_KEYS } from './glCoaService.js';
 import { todayYmd } from '../utils/businessDate.js';
 
 function round2(n: number): number {
@@ -284,6 +284,71 @@ export async function postCheckReturnToGl(
     userId: input.userId,
     lines,
   });
+}
+
+/**
+ * شيك افتتاحي — تحصيل (إيداع بالبنك): قيد واحد لا يتكرر (فهرس فريد على المصدر).
+ *  - مخصوم مسبقاً من رصيد العميل المستورد: مدين البنك / دائن «فروقات أرصدة افتتاحية» — لا يُمسّ العميل (خُصم أصلاً بالاستيراد).
+ *  - غير مخصوم: مدين البنك / دائن ذمم العميل — تنخفض مديونيته عند التحصيل.
+ * العملة = عملة الشيك بلا تحويل (كما الأرصدة الافتتاحية).
+ */
+export async function postOpeningCheckDepositToGl(
+  client: PoolClient,
+  input: { companyId: string; checkId: string; checkNo: string; depositDate: string; amount: number; currencyCode: string; preDeducted: boolean; customerId: string; bankCashboxId: string; userId: string | null },
+): Promise<void> {
+  await ensureCompanyGlCoa(client, input.companyId);
+  await ensureCompanyOpeningBalanceGlAccount(client, input.companyId);
+  const dup = await client.query(`SELECT id FROM journal_entries WHERE company_id=$1 AND source_type='OPENING_CHECK_DEPOSIT' AND source_id=$2`, [input.companyId, input.checkId]);
+  if (dup.rows.length) return;
+  const amt = round2(input.amount);
+  if (amt <= 0) return;
+  const bankKind = await client.query<{ account_kind: string }>(`SELECT account_kind FROM cashboxes WHERE id=$1 AND company_id=$2`, [input.bankCashboxId, input.companyId]);
+  const bankGlId = await resolveCashboxGlAccountId(client, input.companyId, bankKind.rows[0]?.account_kind ?? 'BANK');
+  const ccy = String(input.currencyCode).trim().toUpperCase();
+  const desc = `تحصيل شيك افتتاحي ${input.checkNo}`;
+  const credit = input.preDeducted
+    ? { glAccountId: await getGlAccountIdByKey(client, input.companyId, GL_KEYS.OPENING_BALANCE_EQUITY), debit: 0, credit: amt, currencyCode: ccy, description: desc }
+    : { glAccountId: await getGlAccountIdByKey(client, input.companyId, GL_KEYS.AR), debit: 0, credit: amt, currencyCode: ccy, description: desc, partyType: 'CUSTOMER', partyId: input.customerId };
+  await insertBalancedJournal(client, {
+    companyId: input.companyId, entryDate: input.depositDate.slice(0, 10), description: desc, sourceType: 'OPENING_CHECK_DEPOSIT', sourceId: input.checkId, userId: input.userId,
+    lines: [{ glAccountId: bankGlId, debit: amt, credit: 0, currencyCode: ccy, description: desc, cashboxId: input.bankCashboxId }, credit],
+  });
+}
+
+/**
+ * شيك افتتاحي — ارتجاع. يعيد مديونية العميل مرة واحدة فقط ولا يتكرر (فهرس فريد على المصدر):
+ *  - لم يُودَع بعد + مخصوم مسبقاً: مدين ذمم العميل / دائن «فروقات أرصدة افتتاحية» (عودة الذمة المخصومة بالاستيراد).
+ *  - لم يُودَع بعد + غير مخصوم: لا قيد (لم تتغير مديونية العميل).
+ *  - بعد الإيداع: مدين ذمم العميل / دائن البنك (استرداد المبلغ من البنك وإعادة الذمة إلى ما كانت عليه قبل التحصيل).
+ * يُرجِع true إن أُنشئ قيد.
+ */
+export async function postOpeningCheckReturnToGl(
+  client: PoolClient,
+  input: { companyId: string; checkId: string; checkNo: string; returnDate: string; amount: number; currencyCode: string; preDeducted: boolean; wasDeposited: boolean; customerId: string; bankCashboxId: string | null; userId: string | null },
+): Promise<boolean> {
+  if (!input.wasDeposited && !input.preDeducted) return false;
+  await ensureCompanyGlCoa(client, input.companyId);
+  await ensureCompanyOpeningBalanceGlAccount(client, input.companyId);
+  const dup = await client.query(`SELECT id FROM journal_entries WHERE company_id=$1 AND source_type='OPENING_CHECK_RETURN' AND source_id=$2`, [input.companyId, input.checkId]);
+  if (dup.rows.length) return false;
+  const amt = round2(input.amount);
+  if (amt <= 0) return false;
+  const ccy = String(input.currencyCode).trim().toUpperCase();
+  const desc = `ارتجاع شيك افتتاحي ${input.checkNo}`;
+  const arId = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.AR);
+  let creditLine: { glAccountId: string; debit: number; credit: number; currencyCode: string; description: string; cashboxId?: string | null };
+  if (input.wasDeposited) {
+    if (!input.bankCashboxId) throw Object.assign(new Error('تعذّر تحديد الحساب الذي أُودع به الشيك'), { code: 'VALIDATION' });
+    const kind = await client.query<{ account_kind: string }>(`SELECT account_kind FROM cashboxes WHERE id=$1 AND company_id=$2`, [input.bankCashboxId, input.companyId]);
+    creditLine = { glAccountId: await resolveCashboxGlAccountId(client, input.companyId, kind.rows[0]?.account_kind ?? 'BANK'), debit: 0, credit: amt, currencyCode: ccy, description: desc, cashboxId: input.bankCashboxId };
+  } else {
+    creditLine = { glAccountId: await getGlAccountIdByKey(client, input.companyId, GL_KEYS.OPENING_BALANCE_EQUITY), debit: 0, credit: amt, currencyCode: ccy, description: desc };
+  }
+  await insertBalancedJournal(client, {
+    companyId: input.companyId, entryDate: input.returnDate.slice(0, 10), description: desc, sourceType: 'OPENING_CHECK_RETURN', sourceId: input.checkId, userId: input.userId,
+    lines: [{ glAccountId: arId, debit: amt, credit: 0, currencyCode: ccy, description: desc, partyType: 'CUSTOMER', partyId: input.customerId }, creditLine],
+  });
+  return true;
 }
 
 export async function reverseVoucherGl(

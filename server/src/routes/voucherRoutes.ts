@@ -220,14 +220,17 @@ async function replaceVoucherLines(
     }
 
     if (line.checkId) {
-      const checkRow = await client.query<{ id: string; status: string; amount: string; used_in_voucher_line_id: string | null }>(
-        `SELECT id, status, amount, used_in_voucher_line_id FROM checks WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+      const checkRow = await client.query<{ id: string; status: string; amount: string; used_in_voucher_line_id: string | null; check_kind: string }>(
+        `SELECT id, status, amount, used_in_voucher_line_id, check_kind FROM checks WHERE id=$1 AND company_id=$2 FOR UPDATE`,
         [line.checkId, companyId],
       );
       if (!checkRow.rows.length) {
         throw Object.assign(new Error('الشيك المحدَّد غير موجود'), { code: 'VALIDATION' });
       }
       const check = checkRow.rows[0];
+      if (check.check_kind === 'OPENING') {
+        throw Object.assign(new Error('الشيك الافتتاحي لا يُستخدم كوسيلة دفع — حصّله أو أرجعه من شاشة الشيكات'), { code: 'VALIDATION' });
+      }
       if (check.status !== 'RECEIVED') {
         throw Object.assign(new Error('لا يمكن الدفع إلا بشيك بحالة «مستلم وغير محصّل»'), { code: 'VALIDATION' });
       }

@@ -2,7 +2,7 @@ import type { PoolClient } from 'pg';
 import { getPool } from '../db/pool.js';
 import { generateDocumentNo } from '../utils/documentNumbers.js';
 import { todayYmd, daysUntilYmd } from '../utils/businessDate.js';
-import { postCheckDepositToGl, postCheckReturnToGl } from './glPostingService.js';
+import { postCheckDepositToGl, postCheckReturnToGl, postOpeningCheckDepositToGl, postOpeningCheckReturnToGl } from './glPostingService.js';
 
 type ServiceErrorCode = 'VALIDATION' | 'NOT_FOUND' | 'INVALID_STATE' | 'CONFLICT';
 
@@ -36,6 +36,10 @@ export type CheckRow = {
   voucher_id?: string | null;
   status: CheckStatus;
   needs_review: boolean;
+  /** NORMAL | OPENING (شيك افتتاحي مستورد من نظام سابق). */
+  check_kind: 'NORMAL' | 'OPENING';
+  /** للافتتاحي فقط: قيمته مخصومة مسبقاً من رصيد العميل المستورد. */
+  opening_pre_deducted: boolean | null;
   created_at: string;
   updated_at: string;
 };
@@ -45,7 +49,7 @@ const CHECK_SELECT = `
          amount, currency_code, received_date, due_date, NULL::text AS image_data, (image_data IS NOT NULL) AS has_image,
          (SELECT v.voucher_no FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id WHERE vl.id = checks.source_voucher_line_id) AS voucher_no,
          (SELECT v.id FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id WHERE vl.id = checks.source_voucher_line_id) AS voucher_id,
-         status, needs_review,
+         status, needs_review, check_kind, opening_pre_deducted,
          created_at, updated_at
   FROM checks
 `;
@@ -77,6 +81,10 @@ export type CreateCheckInput = {
   imageData?: string | null;
   sourceVoucherLineId?: string | null;
   needsReview?: boolean;
+  /** افتراضي NORMAL. OPENING: شيك افتتاحي — لا أثر محاسبي عند التسجيل. */
+  checkKind?: 'NORMAL' | 'OPENING';
+  /** إلزامي للافتتاحي: هل القيمة مخصومة مسبقاً من رصيد العميل المستورد؟ */
+  openingPreDeducted?: boolean | null;
 };
 
 /** إنشاء شيك جديد بحالة "مستلم" — يُستدعى إما يدوياً أو من ضمن معاملة سند
@@ -86,15 +94,25 @@ export async function createCheck(client: PoolClient, input: CreateCheckInput): 
   if (!input.bankName.trim()) fail('اسم البنك مطلوب', 'VALIDATION');
   if (!(input.amount > 0)) fail('مبلغ الشيك يجب أن يكون أكبر من صفر', 'VALIDATION');
   if (!input.dueDate) fail('تاريخ استحقاق الشيك مطلوب', 'VALIDATION');
+  const kind = input.checkKind ?? 'NORMAL';
+  if (kind === 'OPENING') {
+    if (typeof input.openingPreDeducted !== 'boolean') fail('حدّد هل قيمة الشيك الافتتاحي مخصومة مسبقاً من رصيد العميل المستورد', 'VALIDATION');
+    if (input.partyType !== 'CUSTOMER' || !input.partyId) fail('الشيك الافتتاحي يتطلب اختيار العميل', 'VALIDATION');
+    const cust = await client.query('SELECT 1 FROM customers WHERE id=$1 AND company_id=$2', [input.partyId, input.companyId]);
+    if (!cust.rows.length) fail('العميل غير موجود', 'VALIDATION');
+    if (input.sourceVoucherLineId) fail('الشيك الافتتاحي لا يرتبط بسند', 'VALIDATION');
+  } else if (input.openingPreDeducted != null) {
+    fail('خيار الخصم المسبق خاص بالشيك الافتتاحي فقط', 'VALIDATION');
+  }
 
   const row = await client.query<CheckRow>(
     `INSERT INTO checks (
        company_id, check_no, bank_name, account_holder_name, party_type, party_id, party_name,
        amount, currency_code, received_date, due_date, image_data, status,
-       source_voucher_line_id, needs_review, created_by_user_id
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,COALESCE($10,current_date),$11,$12,'RECEIVED',$13,$14,$15)
+       source_voucher_line_id, needs_review, created_by_user_id, check_kind, opening_pre_deducted
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,COALESCE($10,current_date),$11,$12,'RECEIVED',$13,$14,$15,$16,$17)
      RETURNING id, check_no, bank_name, account_holder_name, party_type, party_id, party_name,
-               amount, currency_code, received_date, due_date, image_data, status, needs_review,
+               amount, currency_code, received_date, due_date, image_data, status, needs_review, check_kind, opening_pre_deducted,
                created_at, updated_at`,
     [
       input.companyId,
@@ -112,10 +130,15 @@ export async function createCheck(client: PoolClient, input: CreateCheckInput): 
       input.sourceVoucherLineId ?? null,
       input.needsReview ?? false,
       input.userId,
+      kind,
+      kind === 'OPENING' ? input.openingPreDeducted : null,
     ],
   );
   const check = row.rows[0];
-  await insertStatusHistory(client, { checkId: check.id, fromStatus: null, toStatus: 'RECEIVED', userId: input.userId });
+  await insertStatusHistory(client, {
+    checkId: check.id, fromStatus: null, toStatus: 'RECEIVED', userId: input.userId,
+    note: kind === 'OPENING' ? `شيك افتتاحي — ${input.openingPreDeducted ? 'مخصوم مسبقاً من رصيد العميل' : 'غير مخصوم من رصيد العميل'} (لا أثر محاسبي عند التسجيل)` : null,
+  });
   if (input.imageData) {
     // الصورة الأولى تُحفظ أيضاً كأصل في check_images كي يمكن تعديلها لاحقاً دون فقدان الأصل.
     await client.query(
@@ -130,6 +153,8 @@ export async function listChecks(
   companyId: string,
   filters: {
     status?: CheckStatus;
+    /** NORMAL | OPENING؛ غيابه = الكل. */
+    kind?: 'NORMAL' | 'OPENING';
     search?: string;
     dueFrom?: string;
     dueTo?: string;
@@ -149,6 +174,11 @@ export async function listChecks(
   if (filters.status) {
     conditions.push(`status = $${p}`);
     params.push(filters.status);
+    p++;
+  }
+  if (filters.kind) {
+    conditions.push(`check_kind = $${p}`);
+    params.push(filters.kind);
     p++;
   }
   if (filters.search) {
@@ -197,6 +227,88 @@ async function checkLedgerCurrency(client: PoolClient, companyId: string, checkI
   return r.rows[0]?.usd_converted === false ? String(currency).trim().toUpperCase() : undefined;
 }
 
+/**
+ * شيك افتتاحي — تحصيل (إيداع): المبلغ يدخل الحساب البنكي فقط؛ لا خزينة شيكات (لم يُسجَّل بها عند التسجيل، فلا تُنقص).
+ * أثر العميل حسب خيار الخصم المسبق (انظر postOpeningCheckDepositToGl). يُنفَّذ مرة واحدة: حارس الحالة + قيد فريد.
+ */
+async function depositOpeningCheck(
+  client: PoolClient,
+  check: CheckRow,
+  input: { companyId: string; bankCashboxId: string; depositDate?: string; userId: string | null },
+): Promise<CheckRow> {
+  const bankBox = await client.query<{ id: string; current_balance: string; currency_code: string }>(
+    `SELECT id, current_balance, currency_code FROM cashboxes WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+    [input.bankCashboxId, input.companyId],
+  );
+  if (!bankBox.rows.length) fail('الحساب البنكي المحدَّد غير موجود', 'NOT_FOUND');
+  if (String(bankBox.rows[0].currency_code).trim().toUpperCase() !== String(check.currency_code).trim().toUpperCase()) {
+    fail('عملة الشيك يجب أن تطابق عملة الحساب البنكي المودَع به', 'VALIDATION');
+  }
+  const amount = Number(check.amount);
+  const bankNext = round2(Number(bankBox.rows[0].current_balance) + amount);
+  const depositDate = input.depositDate ?? todayYmd();
+  await client.query(`UPDATE cashboxes SET current_balance=$3, updated_at=now() WHERE id=$1 AND company_id=$2`, [input.bankCashboxId, input.companyId, bankNext]);
+  await client.query(
+    `INSERT INTO cashbox_movements (
+       company_id, cashbox_id, movement_no, movement_type, direction, amount, currency_code,
+       balance_after, source_type, source_id, source_no, description, created_by_user_id
+     ) VALUES ($1,$2,$3,'TRANSFER_IN','IN',$4,$5,$6,'OPENING_CHECK_DEPOSIT',$7,$8,$9,$10)`,
+    [input.companyId, input.bankCashboxId, generateDocumentNo('MOV'), amount, check.currency_code, bankNext, check.id, check.check_no, `تحصيل شيك افتتاحي ${check.check_no}`, input.userId],
+  );
+  await postOpeningCheckDepositToGl(client, {
+    companyId: input.companyId, checkId: check.id, checkNo: check.check_no, depositDate, amount, currencyCode: check.currency_code,
+    preDeducted: check.opening_pre_deducted === true, customerId: check.party_id as string, bankCashboxId: input.bankCashboxId, userId: input.userId,
+  });
+  const updated = await client.query<CheckRow>(
+    `UPDATE checks SET status='DEPOSITED', deposited_to_cashbox_id=$3, updated_at=now() WHERE id=$1 AND company_id=$2
+     RETURNING id, check_no, bank_name, account_holder_name, party_type, party_id, party_name,
+               amount, currency_code, received_date, due_date, image_data, status, needs_review, check_kind, opening_pre_deducted, created_at, updated_at`,
+    [check.id, input.companyId, input.bankCashboxId],
+  );
+  await insertStatusHistory(client, { checkId: check.id, fromStatus: 'RECEIVED', toStatus: 'DEPOSITED', note: `تحصيل شيك افتتاحي بتاريخ ${depositDate}`, userId: input.userId });
+  return updated.rows[0];
+}
+
+/** شيك افتتاحي — ارتجاع: لا خزينة شيكات؛ يخرج المبلغ من البنك فقط إن كان قد أُودع. أثر العميل مرة واحدة (انظر postOpeningCheckReturnToGl). */
+async function returnOpeningCheck(
+  client: PoolClient,
+  check: CheckRow,
+  input: { companyId: string; note?: string | null; returnDate?: string; userId: string | null },
+): Promise<CheckRow> {
+  if (check.status !== 'RECEIVED' && check.status !== 'DEPOSITED') fail('لا يمكن ارتجاع شيك بهذه الحالة', 'INVALID_STATE');
+  const amount = Number(check.amount);
+  const returnDate = input.returnDate ?? todayYmd();
+  const wasDeposited = check.status === 'DEPOSITED';
+  let bankBoxId: string | null = null;
+  if (wasDeposited) {
+    const dep = await client.query<{ deposited_to_cashbox_id: string | null }>(`SELECT deposited_to_cashbox_id FROM checks WHERE id=$1 AND company_id=$2`, [check.id, input.companyId]);
+    bankBoxId = dep.rows[0]?.deposited_to_cashbox_id ?? null;
+    if (!bankBoxId) fail('تعذّر تحديد الحساب الذي أُودع به الشيك', 'VALIDATION');
+    const box = await client.query<{ current_balance: string }>(`SELECT current_balance FROM cashboxes WHERE id=$1 AND company_id=$2 FOR UPDATE`, [bankBoxId, input.companyId]);
+    const next = round2(Number(box.rows[0].current_balance) - amount);
+    await client.query(`UPDATE cashboxes SET current_balance=$3, updated_at=now() WHERE id=$1 AND company_id=$2`, [bankBoxId, input.companyId, next]);
+    await client.query(
+      `INSERT INTO cashbox_movements (
+         company_id, cashbox_id, movement_no, movement_type, direction, amount, currency_code,
+         balance_after, source_type, source_id, source_no, description, created_by_user_id
+       ) VALUES ($1,$2,$3,'ADJUSTMENT','OUT',$4,$5,$6,'OPENING_CHECK_RETURN',$7,$8,$9,$10)`,
+      [input.companyId, bankBoxId, generateDocumentNo('MOV'), amount, check.currency_code, next, check.id, check.check_no, `ارتجاع شيك افتتاحي ${check.check_no}`, input.userId],
+    );
+  }
+  await postOpeningCheckReturnToGl(client, {
+    companyId: input.companyId, checkId: check.id, checkNo: check.check_no, returnDate, amount, currencyCode: check.currency_code,
+    preDeducted: check.opening_pre_deducted === true, wasDeposited, customerId: check.party_id as string, bankCashboxId: bankBoxId, userId: input.userId,
+  });
+  const updated = await client.query<CheckRow>(
+    `UPDATE checks SET status='RETURNED', updated_at=now() WHERE id=$1 AND company_id=$2
+     RETURNING id, check_no, bank_name, account_holder_name, party_type, party_id, party_name,
+               amount, currency_code, received_date, due_date, image_data, status, needs_review, check_kind, opening_pre_deducted, created_at, updated_at`,
+    [check.id, input.companyId],
+  );
+  await insertStatusHistory(client, { checkId: check.id, fromStatus: check.status, toStatus: 'RETURNED', note: input.note ?? 'ارتجاع شيك افتتاحي', userId: input.userId });
+  return updated.rows[0];
+}
+
 /** إيداع شيك بالبنك — نقل رصيد من خزينة الشيكات لحساب البنك المودَع به +
  * ترحيل محاسبي مطابق (ليس قبضاً جديداً). */
 export async function depositCheck(
@@ -205,6 +317,7 @@ export async function depositCheck(
 ): Promise<CheckRow> {
   const check = await lockCheck(client, input.companyId, input.checkId);
   if (check.status !== 'RECEIVED') fail('لا يمكن إيداع شيك إلا بحالة «مستلم»', 'INVALID_STATE');
+  if (check.check_kind === 'OPENING') return depositOpeningCheck(client, check, input);
 
   const checksBox = await client.query<{ id: string; account_kind: string; current_balance: string; currency_code: string }>(
     `SELECT id, account_kind, current_balance, currency_code FROM cashboxes WHERE company_id=$1 AND account_kind='CHECKS' ORDER BY (currency_code = $2) DESC, created_at ASC LIMIT 1 FOR UPDATE`,
@@ -261,7 +374,7 @@ export async function depositCheck(
   const updated = await client.query<CheckRow>(
     `UPDATE checks SET status='DEPOSITED', deposited_to_cashbox_id=$3, updated_at=now() WHERE id=$1 AND company_id=$2
      RETURNING id, check_no, bank_name, account_holder_name, party_type, party_id, party_name,
-               amount, currency_code, received_date, due_date, image_data, status, needs_review, created_at, updated_at`,
+               amount, currency_code, received_date, due_date, image_data, status, needs_review, check_kind, opening_pre_deducted, created_at, updated_at`,
     [check.id, input.companyId, bankBoxId],
   );
   await insertStatusHistory(client, { checkId: check.id, fromStatus: 'RECEIVED', toStatus: 'DEPOSITED', userId: input.userId });
@@ -281,7 +394,7 @@ export async function markCheckCleared(
   const updated = await client.query<CheckRow>(
     `UPDATE checks SET status='CLEARED', updated_at=now() WHERE id=$1 AND company_id=$2
      RETURNING id, check_no, bank_name, account_holder_name, party_type, party_id, party_name,
-               amount, currency_code, received_date, due_date, image_data, status, needs_review, created_at, updated_at`,
+               amount, currency_code, received_date, due_date, image_data, status, needs_review, check_kind, opening_pre_deducted, created_at, updated_at`,
     [check.id, input.companyId],
   );
   await insertStatusHistory(client, {
@@ -298,12 +411,13 @@ export async function returnCheck(
   input: { companyId: string; checkId: string; note?: string | null; returnDate?: string; userId: string | null },
 ): Promise<CheckRow> {
   const check = await lockCheck(client, input.companyId, input.checkId);
+  if (check.check_kind === 'OPENING') return returnOpeningCheck(client, check, input);
   if (check.status === 'PAID_OUT') {
     // شيك مُعطى لمورد وارتدّ: يُقفل كمرتجع ويُعلَّم للمراجعة. لا قيد آلي هنا؛ المحاسب يسوّي ذمة المورد/العميل يدوياً.
     const closed = await client.query<CheckRow>(
       `UPDATE checks SET status='RETURNED', needs_review=true, updated_at=now() WHERE id=$1 AND company_id=$2
        RETURNING id, check_no, bank_name, account_holder_name, party_type, party_id, party_name,
-                 amount, currency_code, received_date, due_date, image_data, status, needs_review, created_at, updated_at`,
+                 amount, currency_code, received_date, due_date, image_data, status, needs_review, check_kind, opening_pre_deducted, created_at, updated_at`,
       [check.id, input.companyId],
     );
     await insertStatusHistory(client, { checkId: check.id, fromStatus: 'PAID_OUT', toStatus: 'RETURNED', note: input.note ?? 'إقفال: ارتدّ الشيك المُعطى للمستفيد', userId: input.userId });
@@ -365,7 +479,7 @@ export async function returnCheck(
   const updated = await client.query<CheckRow>(
     `UPDATE checks SET status='RETURNED', updated_at=now() WHERE id=$1 AND company_id=$2
      RETURNING id, check_no, bank_name, account_holder_name, party_type, party_id, party_name,
-               amount, currency_code, received_date, due_date, image_data, status, needs_review, created_at, updated_at`,
+               amount, currency_code, received_date, due_date, image_data, status, needs_review, check_kind, opening_pre_deducted, created_at, updated_at`,
     [check.id, input.companyId],
   );
   await insertStatusHistory(client, { checkId: check.id, fromStatus: check.status, toStatus: 'RETURNED', note: input.note ?? null, userId: input.userId });

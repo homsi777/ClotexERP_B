@@ -28,6 +28,9 @@ const createBody = z.object({
   dueDate: z.string().min(1, 'تاريخ الاستحقاق مطلوب'),
   imageData: z.string().optional().nullable(),
   needsReview: z.boolean().optional().default(false),
+  checkKind: z.enum(['NORMAL', 'OPENING']).optional().default('NORMAL'),
+  /** إلزامي للشيك الافتتاحي: هل قيمته مخصومة مسبقاً من رصيد العميل المستورد؟ */
+  openingPreDeducted: z.boolean().optional().nullable(),
 });
 
 const depositBody = z.object({
@@ -65,6 +68,7 @@ export const checksRoutes: FastifyPluginAsync = async (app) => {
     const sortBy = q.sortBy as 'dueDate' | 'amountDesc' | 'amountAsc' | 'receivedDesc' | 'receivedAsc' | undefined;
     const result = await listChecks(companyId, {
       status: statusParam,
+      kind: q.kind === 'NORMAL' || q.kind === 'OPENING' ? q.kind : undefined,
       search: q.search?.trim() || undefined,
       dueFrom: q.dueFrom?.trim() || undefined,
       dueTo: q.dueTo?.trim() || undefined,
@@ -80,6 +84,8 @@ export const checksRoutes: FastifyPluginAsync = async (app) => {
     const parsed = createBody.safeParse(req.body);
     if (!parsed.success) return sendError(reply, 400, parsed.error.issues[0]?.message || ArabicErrors.validation, 'VALIDATION');
     const d = parsed.data;
+    // الشيك الافتتاحي (يمسّ ترتيب الأرصدة الافتتاحية): للمحاسب أو المدير فقط
+    if (d.checkKind === 'OPENING' && !isAccountant(req.user!.role)) return sendError(reply, 403, 'تسجيل الشيكات الافتتاحية من صلاحية المحاسب أو المدير', 'FORBIDDEN');
 
     const pool = getPool();
     const client = await pool.connect();
@@ -100,6 +106,8 @@ export const checksRoutes: FastifyPluginAsync = async (app) => {
         dueDate: d.dueDate,
         imageData: d.imageData,
         needsReview: d.needsReview,
+        checkKind: d.checkKind,
+        openingPreDeducted: d.checkKind === 'OPENING' ? d.openingPreDeducted : null,
       });
       await client.query('COMMIT');
       return reply.status(201).send({ ok: true, data: check });
