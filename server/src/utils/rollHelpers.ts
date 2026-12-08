@@ -53,10 +53,7 @@ export async function claimBarcodeIfFree(db: DbQuery, companyId: string, barcode
     if (res.rows.length && !(userId && res.rows[0].reserved_by === userId)) return false;
     return true;
   }
-  if (rows.length === 1 && isReusableInactiveRoll(rows[0].status, rows[0].length_m)) {
-    await archiveFabricRollBarcode(db, companyId, rows[0].id, barcode);
-    return true;
-  }
+  // سياسة (2026-12-08): باركود التوب الملغى يبقى محجوزاً لتاريخه ولا يُعاد منحه لتوب آخر أبداً.
   return false;
 }
 
@@ -67,7 +64,7 @@ export async function claimBarcodeIfFree(db: DbQuery, companyId: string, barcode
 export async function reserveNextBarcode(db: DbQuery, companyId: string, userId: string | null): Promise<string> {
   const maxSequential = await db.query<{ max_barcode: string | null }>(
     `SELECT MAX(barcode)::text AS max_barcode FROM fabric_rolls
-      WHERE company_id=$1 AND barcode ~ '^0[0-9]{6}$' AND NOT (status = 'INACTIVE' AND COALESCE(length_m, 0) <= 0)`,
+      WHERE company_id=$1 AND barcode ~ '^0[0-9]{6}$'`,
     [companyId],
   );
   const current = Number(maxSequential.rows[0]?.max_barcode ?? 0);
@@ -93,8 +90,7 @@ export async function generateBarcode(db: DbQuery, companyId: string): Promise<s
     `SELECT MAX(barcode)::text AS max_barcode
        FROM fabric_rolls
       WHERE company_id=$1
-        AND barcode ~ '^0[0-9]{6}$'
-        AND NOT (status = 'INACTIVE' AND COALESCE(length_m, 0) <= 0)`,
+        AND barcode ~ '^0[0-9]{6}$'`,
     [companyId],
   );
   const current = Number(maxSequential.rows[0]?.max_barcode ?? 0);
@@ -126,6 +122,7 @@ export function isReusableInactiveRoll(
   status: string,
   lengthM: number | string | null | undefined,
 ): boolean {
+  if (process.env.CLOTEX_ALLOW_BARCODE_REUSE !== '1') return false; // لا إعادة استخدام لباركود توب ملغى (سياسة 2026-12-08)
   if (status !== 'INACTIVE') return false;
   const len = typeof lengthM === 'string' ? parseFloat(lengthM) : Number(lengthM ?? 0);
   return !Number.isFinite(len) || len <= 1e-6;
@@ -139,6 +136,8 @@ export async function archiveFabricRollBarcode(
   currentBarcode: string,
 ): Promise<string> {
   const trimmed = currentBarcode.trim();
+  // سياسة (2026-12-08): لا يُغيَّر باركود التوب الملغى ولا يُحرَّر؛ يبقى محجوزاً لتاريخه فلا يُعاد منحه.
+  if (process.env.CLOTEX_ALLOW_BARCODE_REUSE !== '1') return trimmed;
   if (!trimmed || trimmed.includes(VOID_BARCODE_MARKER)) return trimmed;
 
   const suffix = rollId.replace(/-/g, '').slice(0, 8);
