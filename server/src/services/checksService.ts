@@ -309,8 +309,8 @@ async function returnOpeningCheck(
   return updated.rows[0];
 }
 
-/** إيداع شيك بالبنك — نقل رصيد من خزينة الشيكات لحساب البنك المودَع به +
- * ترحيل محاسبي مطابق (ليس قبضاً جديداً). */
+/** إيداع شيك بالبنك — تسجيل الإيداع فقط (الحساب البنكي + الحالة «مودَع»). لا قيد ولا حركة صندوق ولا أثر على العميل:
+ * الشيك يبقى «تحت التحصيل». الأثر المحاسبي يتم عند «تأكيد التحصيل» (markCheckCleared). */
 export async function depositCheck(
   client: PoolClient,
   input: { companyId: string; checkId: string; bankCashboxId: string; depositDate?: string; userId: string | null },
@@ -318,83 +318,75 @@ export async function depositCheck(
   const check = await lockCheck(client, input.companyId, input.checkId);
   if (check.status !== 'RECEIVED') fail('لا يمكن إيداع شيك إلا بحالة «مستلم»', 'INVALID_STATE');
   if (check.check_kind === 'OPENING') return depositOpeningCheck(client, check, input);
-  // شيك سُجِّل مباشرة (بلا سند قبض) لم تُخصم قيمته من العميل ولم يدخل خزينة الشيكات: الإيداع هو التحصيل؛ يُخفَّض الرصيد عندها لا قبلها.
-  const deducted = !!check.voucher_id;
-
-  const checksBox = await client.query<{ id: string; account_kind: string; current_balance: string; currency_code: string }>(
-    `SELECT id, account_kind, current_balance, currency_code FROM cashboxes WHERE company_id=$1 AND account_kind='CHECKS' ORDER BY (currency_code = $2) DESC, created_at ASC LIMIT 1 FOR UPDATE`,
-    [input.companyId, check.currency_code],
-  );
-  if (deducted && !checksBox.rows.length) fail('لا توجد خزينة شيكات مُعرَّفة بعد — أنشئيها أولاً من شاشة الصناديق', 'VALIDATION');
-  const bankBox = await client.query<{ id: string; account_kind: string; current_balance: string; currency_code: string }>(
-    `SELECT id, account_kind, current_balance, currency_code FROM cashboxes WHERE id=$1 AND company_id=$2 FOR UPDATE`,
-    [input.bankCashboxId, input.companyId],
-  );
+  const bankBox = await client.query<{ id: string; currency_code: string }>(
+    `SELECT id, currency_code FROM cashboxes WHERE id=$1 AND company_id=$2`, [input.bankCashboxId, input.companyId]);
   if (!bankBox.rows.length) fail('الحساب البنكي المحدَّد غير موجود', 'NOT_FOUND');
   if (String(bankBox.rows[0].currency_code).trim().toUpperCase() !== String(check.currency_code).trim().toUpperCase()) {
     fail('عملة الشيك يجب أن تطابق عملة الحساب البنكي المودَع به', 'VALIDATION');
   }
+  const updated = await client.query<CheckRow>(
+    `UPDATE checks SET status='DEPOSITED', deposited_to_cashbox_id=$3, updated_at=now() WHERE id=$1 AND company_id=$2
+     RETURNING id, check_no, bank_name, account_holder_name, party_type, party_id, party_name,
+               amount, currency_code, received_date, due_date, image_data, status, needs_review, check_kind, opening_pre_deducted, created_at, updated_at`,
+    [check.id, input.companyId, input.bankCashboxId],
+  );
+  await insertStatusHistory(client, { checkId: check.id, fromStatus: 'RECEIVED', toStatus: 'DEPOSITED', note: `إيداع بنكي بتاريخ ${input.depositDate ?? todayYmd()} — تحت التحصيل (لا أثر محاسبي حتى تأكيد التحصيل)`, userId: input.userId });
+  return updated.rows[0];
+}
 
+/** هل سُوِّي هذا الشيك محاسبياً سابقاً (حركة CHECK_DEPOSIT)؟ يشمل شيكات أُودعت بالمنطق القديم حيث كان الإيداع هو التحصيل. */
+async function isCollectionSettled(client: PoolClient, companyId: string, checkId: string): Promise<boolean> {
+  const r = await client.query(`SELECT 1 FROM cashbox_movements WHERE company_id=$1 AND source_type='CHECK_DEPOSIT' AND source_id=$2 LIMIT 1`, [companyId, checkId]);
+  return r.rows.length > 0;
+}
+
+/** التحصيل الفعلي: نقل من خزينة الشيكات (إن خُصمت عند القبض) إلى الحساب البنكي + القيد المحاسبي. */
+async function settleCollection(client: PoolClient, check: CheckRow, bankBoxIdIn: string, collectDate: string, companyId: string, userId: string | null) {
+  const deducted = !!check.voucher_id;
+  const checksBox = await client.query<{ id: string; current_balance: string }>(
+    `SELECT id, current_balance FROM cashboxes WHERE company_id=$1 AND account_kind='CHECKS' ORDER BY (currency_code = $2) DESC, created_at ASC LIMIT 1 FOR UPDATE`,
+    [companyId, check.currency_code],
+  );
+  if (deducted && !checksBox.rows.length) fail('لا توجد خزينة شيكات مُعرَّفة بعد — أنشئيها أولاً من شاشة الصناديق', 'VALIDATION');
+  const bankBox = await client.query<{ id: string; current_balance: string }>(
+    `SELECT id, current_balance FROM cashboxes WHERE id=$1 AND company_id=$2 FOR UPDATE`, [bankBoxIdIn, companyId]);
+  if (!bankBox.rows.length) fail('الحساب البنكي المودَع به غير موجود', 'NOT_FOUND');
   const amount = Number(check.amount);
   const checksBoxId = deducted ? checksBox.rows[0].id : null;
   const bankBoxId = bankBox.rows[0].id;
   const checksNext = deducted ? round2(Number(checksBox.rows[0].current_balance) - amount) : 0;
   const bankNext = round2(Number(bankBox.rows[0].current_balance) + amount);
-  const depositDate = input.depositDate ?? todayYmd();
-
-  if (deducted) await client.query(`UPDATE cashboxes SET current_balance=$3, updated_at=now() WHERE id=$1 AND company_id=$2`, [checksBoxId, input.companyId, checksNext]);
-  await client.query(`UPDATE cashboxes SET current_balance=$3, updated_at=now() WHERE id=$1 AND company_id=$2`, [bankBoxId, input.companyId, bankNext]);
-
-  const movNo = generateDocumentNo('MOV');
+  if (deducted) await client.query(`UPDATE cashboxes SET current_balance=$3, updated_at=now() WHERE id=$1 AND company_id=$2`, [checksBoxId, companyId, checksNext]);
+  await client.query(`UPDATE cashboxes SET current_balance=$3, updated_at=now() WHERE id=$1 AND company_id=$2`, [bankBoxId, companyId, bankNext]);
   if (deducted) await client.query(
-    `INSERT INTO cashbox_movements (
-       company_id, cashbox_id, movement_no, movement_type, direction, amount, currency_code,
-       balance_after, source_type, source_id, source_no, description, created_by_user_id
-     ) VALUES ($1,$2,$3,'TRANSFER_OUT','OUT',$4,$5,$6,'CHECK_DEPOSIT',$7,$8,$9,$10)`,
-    [input.companyId, checksBoxId, movNo, amount, check.currency_code, checksNext, check.id, check.check_no, `إيداع شيك ${check.check_no}`, input.userId],
-  );
-  const movNo2 = generateDocumentNo('MOV');
+    `INSERT INTO cashbox_movements (company_id, cashbox_id, movement_no, movement_type, direction, amount, currency_code, balance_after, source_type, source_id, source_no, description, created_by_user_id)
+     VALUES ($1,$2,$3,'TRANSFER_OUT','OUT',$4,$5,$6,'CHECK_DEPOSIT',$7,$8,$9,$10)`,
+    [companyId, checksBoxId, generateDocumentNo('MOV'), amount, check.currency_code, checksNext, check.id, check.check_no, `تحصيل شيك ${check.check_no}`, userId]);
   await client.query(
-    `INSERT INTO cashbox_movements (
-       company_id, cashbox_id, movement_no, movement_type, direction, amount, currency_code,
-       balance_after, source_type, source_id, source_no, description, created_by_user_id
-     ) VALUES ($1,$2,$3,'TRANSFER_IN','IN',$4,$5,$6,'CHECK_DEPOSIT',$7,$8,$9,$10)`,
-    [input.companyId, bankBoxId, movNo2, amount, check.currency_code, bankNext, check.id, check.check_no, `إيداع شيك ${check.check_no}`, input.userId],
-  );
-
+    `INSERT INTO cashbox_movements (company_id, cashbox_id, movement_no, movement_type, direction, amount, currency_code, balance_after, source_type, source_id, source_no, description, created_by_user_id)
+     VALUES ($1,$2,$3,'TRANSFER_IN','IN',$4,$5,$6,'CHECK_DEPOSIT',$7,$8,$9,$10)`,
+    [companyId, bankBoxId, generateDocumentNo('MOV'), amount, check.currency_code, bankNext, check.id, check.check_no, `تحصيل شيك ${check.check_no}`, userId]);
   await postCheckDepositToGl(client, {
-    companyId: input.companyId,
-    checkId: check.id,
-    checkNo: check.check_no,
-    depositDate,
-    amountUsd: amount,
-    ledgerCurrency: await checkLedgerCurrency(client, input.companyId, check.id, check.currency_code),
-    bankCashboxId: bankBoxId,
-    deductedAtReceipt: deducted,
-    partyType: check.party_type,
-    partyId: check.party_id,
-    userId: input.userId,
+    companyId, checkId: check.id, checkNo: check.check_no, depositDate: collectDate, amountUsd: amount,
+    ledgerCurrency: await checkLedgerCurrency(client, companyId, check.id, check.currency_code),
+    bankCashboxId: bankBoxId, deductedAtReceipt: deducted, partyType: check.party_type, partyId: check.party_id, userId,
   });
-
-  const updated = await client.query<CheckRow>(
-    `UPDATE checks SET status='DEPOSITED', deposited_to_cashbox_id=$3, updated_at=now() WHERE id=$1 AND company_id=$2
-     RETURNING id, check_no, bank_name, account_holder_name, party_type, party_id, party_name,
-               amount, currency_code, received_date, due_date, image_data, status, needs_review, check_kind, opening_pre_deducted, created_at, updated_at`,
-    [check.id, input.companyId, bankBoxId],
-  );
-  await insertStatusHistory(client, { checkId: check.id, fromStatus: 'RECEIVED', toStatus: 'DEPOSITED', userId: input.userId });
-  return updated.rows[0];
 }
 
-/** تحصيل نهائي بعد الإيداع — إقرار حالة فقط، لا قيد جديد (التحصيل الفعلي
- * بالحساب البنكي الحقيقي تم تسجيله أصلاً عند الإيداع). */
+/** تأكيد التحصيل الفعلي بعد الإيداع — هنا فقط يتحرك الرصيد: خزينة الشيكات → البنك، والقيد (بنك/عميل أو 1104). */
 export async function markCheckCleared(
   client: PoolClient,
-  input: { companyId: string; checkId: string; userId: string | null },
+  input: { companyId: string; checkId: string; collectDate?: string; userId: string | null },
 ): Promise<CheckRow> {
   const check = await lockCheck(client, input.companyId, input.checkId);
   // شيك مودَع بالبنك، أو شيك مُعطى لمورد (PAID_OUT) يقرر المحاسب إقفاله بعد أن اندفع.
   if (check.status !== 'DEPOSITED' && check.status !== 'PAID_OUT') fail('لا يمكن تأكيد التحصيل إلا لشيك مودَع أو مدفوع به', 'INVALID_STATE');
+  if (check.status === 'DEPOSITED' && check.check_kind !== 'OPENING' && !(await isCollectionSettled(client, input.companyId, check.id))) {
+    const dep = await client.query<{ deposited_to_cashbox_id: string | null }>(`SELECT deposited_to_cashbox_id FROM checks WHERE id=$1 AND company_id=$2`, [check.id, input.companyId]);
+    const bankId = dep.rows[0]?.deposited_to_cashbox_id;
+    if (!bankId) fail('تعذّر تحديد الحساب الذي أُودع به الشيك', 'VALIDATION');
+    await settleCollection(client, check, bankId, input.collectDate ?? todayYmd(), input.companyId, input.userId);
+  }
 
   const updated = await client.query<CheckRow>(
     `UPDATE checks SET status='CLEARED', updated_at=now() WHERE id=$1 AND company_id=$2
@@ -434,23 +426,26 @@ export async function returnCheck(
   const amount = Number(check.amount);
   const returnDate = input.returnDate ?? todayYmd();
   const deductedAtReceipt = !!check.voucher_id;
+  // مودَع ولم يُحصَّل بعد (الإيداع لا أثر محاسبياً له) ⇒ يُعامَل كالمستلم؛ المودَع بالمنطق القديم (سُوّي عند الإيداع) يُعامَل كالسابق.
+  const settled = check.status === 'DEPOSITED' && (await isCollectionSettled(client, input.companyId, check.id));
+  const inBank = check.status === 'DEPOSITED' && settled;
 
   // شيك مسجَّل مباشرة (لم تُخصم قيمته ولم يدخل خزينة الشيكات) وارتدّ قبل الإيداع: لا قيد ولا حركة صندوق ولا أثر على العميل.
-  if (!deductedAtReceipt && check.status === 'RECEIVED') {
+  if (!deductedAtReceipt && !inBank) {
     const closed = await client.query<CheckRow>(
       `UPDATE checks SET status='RETURNED', updated_at=now() WHERE id=$1 AND company_id=$2
        RETURNING id, check_no, bank_name, account_holder_name, party_type, party_id, party_name,
                  amount, currency_code, received_date, due_date, image_data, status, needs_review, check_kind, opening_pre_deducted, created_at, updated_at`,
       [check.id, input.companyId],
     );
-    await insertStatusHistory(client, { checkId: check.id, fromStatus: 'RECEIVED', toStatus: 'RETURNED', note: input.note ?? 'ارتجاع قبل الإيداع — لم تُخصم قيمته سابقاً فلا أثر محاسبي', userId: input.userId });
+    await insertStatusHistory(client, { checkId: check.id, fromStatus: check.status, toStatus: 'RETURNED', note: input.note ?? 'ارتجاع قبل التحصيل — لم تُخصم قيمته سابقاً فلا أثر محاسبي', userId: input.userId });
     return closed.rows[0];
   }
 
   // إخراج المبلغ من الحساب الذي يحمله حالياً (خزينة الشيكات إن لم يُودَع بعد،
   // أو الحساب البنكي المودَع به إن كان قد أُودع فعلاً).
   let fromCashboxId: string;
-  if (check.status === 'DEPOSITED') {
+  if (inBank) {
     const depositedRow = await client.query<{ deposited_to_cashbox_id: string | null }>(
       `SELECT deposited_to_cashbox_id FROM checks WHERE id=$1 AND company_id=$2`,
       [check.id, input.companyId],
@@ -491,7 +486,7 @@ export async function returnCheck(
     ledgerCurrency: await checkLedgerCurrency(client, input.companyId, check.id, check.currency_code),
     partyType: check.party_type,
     partyId: check.party_id,
-    depositedCashboxId: check.status === 'DEPOSITED' ? fromCashboxId : null,
+    depositedCashboxId: inBank ? fromCashboxId : null,
     deductedAtReceipt,
     userId: input.userId,
   });
