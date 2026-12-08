@@ -187,7 +187,7 @@ const legacySchema = z.object({
   billingStatus: z.enum(['UNBILLED', 'PARTIAL', 'FULL', 'UNKNOWN']).default('UNKNOWN'), billingNote: z.string().trim().max(500).nullable().optional(),
   destinationWarehouseId: uuid, destinationLocationId: uuid.nullable().optional(),
   lines: z.array(z.object({
-    itemId: uuid, variantId: uuid.nullable().optional(), lengthM: amountS, weightKg: amountS.nullable().optional(), barcode: z.string().trim().min(1).max(200).optional(), lotNo: z.string().trim().max(120).nullable().optional(),
+    itemId: uuid, variantId: uuid.nullable().optional(), lengthM: amountS, weightKg: amountS.nullable().optional(), barcode: z.string().trim().min(1).max(200).optional(), lotNo: z.string().trim().max(120).nullable().optional(), entryBasis: z.enum(['LENGTH', 'WEIGHT']).default('LENGTH'),
     colorId: uuid.nullable().optional(), colorName: z.string().trim().max(200).optional(), colorCode: z.string().trim().max(100).optional(),
     widthCm: amountS.nullable().optional(), gsm: amountS.nullable().optional(), defective: z.boolean().default(false), defectReason: z.enum(['DYE_HOUSE', 'INTERNAL_KNITTING', 'OTHER']).optional(),
     responsibleParty: z.string().trim().max(2000).optional(), notes: z.string().trim().max(2000).optional(), serviceIds: z.array(uuid).max(30).optional(),
@@ -227,12 +227,16 @@ export async function createLegacyReceipt(db: PoolClient, companyId: string, use
   if (input.destinationLocationId && !(await db.query('SELECT 1 FROM warehouse_locations WHERE id=$1 AND warehouse_id=$2 AND company_id=$3 AND is_active=true', [input.destinationLocationId, input.destinationWarehouseId, companyId])).rows.length) fail('موقع التخزين غير صالح');
 
   const jobNo = await generateSequentialDocumentNo(db, companyId, 'LEGACY_EXTERNAL_RECEIPT');
+  // استلام بالكيلو: كل الأتواب بالوزن أو كلها بالأمتار (لا خلط). lengthM بالأتواب الوزنية = الكغ نفسها.
+  const kgCount = input.lines.filter((l) => l.entryBasis === 'WEIGHT').length;
+  if (kgCount && kgCount !== input.lines.length) fail('لا يمكن خلط أتواب بالأمتار وأتواب بالوزن (كيلو) في استلام واحد');
+  const qtyUnit = kgCount ? 'KG' : 'M';
   const totalM = round3(input.lines.reduce((n, l) => n + l.lengthM, 0));
   const job = (await db.query(
-    `INSERT INTO external_jobs (company_id, job_no, supplier_id, sent_date, notes, document_status, job_kind, preparation_type_id, created_by_user_id, legacy_dispatch_no, legacy_billing_status, legacy_billing_note, inventory_completed_at, inventory_completed_by)
-     VALUES ($1,$2,$3,current_date,$4,'CONFIRMED','LEGACY_RECEIPT',$5,$6,$7,$8,$9,now(),$6) RETURNING id`,
-    [companyId, jobNo, input.supplierId, input.notes || null, input.serviceIds[0], userId, input.legacyDispatchNo || null, input.billingStatus, input.billingNote || null])).rows[0];
-  const svcRows = await normalizeJobServices(db, companyId, input.supplierId, input.serviceIds.map((serviceId) => ({ serviceId, quantity: totalM, basis: 'METER' as const, scopeType: 'JOB' as const })));
+    `INSERT INTO external_jobs (company_id, job_no, supplier_id, sent_date, notes, document_status, job_kind, preparation_type_id, created_by_user_id, legacy_dispatch_no, legacy_billing_status, legacy_billing_note, inventory_completed_at, inventory_completed_by, qty_unit)
+     VALUES ($1,$2,$3,current_date,$4,'CONFIRMED','LEGACY_RECEIPT',$5,$6,$7,$8,$9,now(),$6,$10) RETURNING id`,
+    [companyId, jobNo, input.supplierId, input.notes || null, input.serviceIds[0], userId, input.legacyDispatchNo || null, input.billingStatus, input.billingNote || null, qtyUnit])).rows[0];
+  const svcRows = await normalizeJobServices(db, companyId, input.supplierId, input.serviceIds.map((serviceId) => ({ serviceId, quantity: totalM, basis: (qtyUnit === 'KG' ? 'KG' : 'METER') as 'KG' | 'METER', scopeType: 'JOB' as const })));
   const jobServiceIds = await insertJobServices(db, companyId, job.id, svcRows);
   const byCatalog = new Map(input.serviceIds.map((id, i) => [id, jobServiceIds[i]]));
   const batch = (await db.query(
@@ -244,7 +248,7 @@ export async function createLegacyReceipt(db: PoolClient, companyId: string, use
     for (const sid of lineSvc) if (!byCatalog.has(sid)) fail('خدمة التوب ليست ضمن خدمات الاستلام');
     // نفس منطق الاستلام التفصيلي الحالي تماماً (باركود/جودة/لون/خامة/مستودع/حركة)، لكن بلا سطر إرسال أصل ولا خصم.
     const made = await createReturnedRoll(db, { companyId, userId, jobId: job.id, jobNo, supplierId: input.supplierId, batchId: batch.id, warehouseId: input.destinationWarehouseId, locationId: input.destinationLocationId || null,
-      itemId: l.itemId, variantId: l.variantId ?? null, colorId: l.colorId ?? null, colorName: l.colorName, colorCode: l.colorCode, barcode: l.barcode, lotNo: l.lotNo ?? null, lengthM: l.lengthM, weightKg: l.weightKg ?? null,
+      itemId: l.itemId, variantId: l.variantId ?? null, colorId: l.colorId ?? null, colorName: l.colorName, colorCode: l.colorCode, barcode: l.barcode, lotNo: l.lotNo ?? null, entryBasis: l.entryBasis, lengthM: l.lengthM, weightKg: l.weightKg ?? null,
       widthCm: l.widthCm ?? null, gsm: l.gsm ?? null, unitCost: null, currency: null, defective: l.defective, defectReason: l.defectReason, responsibleParty: l.responsibleParty, notes: l.notes, source: null });
     newRollIds.push(made.rollId);
     for (const sid of new Set(lineSvc)) await db.query('INSERT INTO external_job_return_line_services (return_line_id, service_id) VALUES ($1,$2)', [made.returnLineId, byCatalog.get(sid)]);
@@ -259,8 +263,8 @@ export async function createLegacyReceipt(db: PoolClient, companyId: string, use
 }
 
 // ───────────── بنود التسعير والفوترة (للمحاسب) ─────────────
-interface Grp { jobId: string; supplierId: string; legacyStatus: string | null; svcId: string; svcCatalog: string | null; svcBasis: PricingUnit; itemId: string | null; batchId: string | null; rolls: number; recvM: number; recvKg: number; accM: number; accKg: number; accRolls: number; sentM: number | null; kgMissing: number }
-const qtyOf = (unit: PricingUnit, g: Grp) => unit === 'METER' ? { sent: g.sentM, received: g.recvM, accepted: g.accM } : unit === 'KG' ? { sent: null, received: g.recvKg, accepted: g.accKg } : unit === 'ROLL' ? { sent: g.rolls, received: g.rolls, accepted: g.accRolls } : { sent: 1, received: 1, accepted: 1 };
+interface Grp { kgJob: boolean; jobId: string; supplierId: string; legacyStatus: string | null; svcId: string; svcCatalog: string | null; svcBasis: PricingUnit; itemId: string | null; batchId: string | null; rolls: number; recvM: number; recvKg: number; accM: number; accKg: number; accRolls: number; sentM: number | null; kgMissing: number }
+const qtyOf = (unit: PricingUnit, g: Grp) => unit === 'METER' ? { sent: g.sentM, received: g.recvM, accepted: g.accM } : unit === 'KG' ? (g.kgJob ? { sent: g.sentM, received: g.recvM, accepted: g.accM } : { sent: null, received: g.recvKg, accepted: g.accKg }) : unit === 'ROLL' ? { sent: g.rolls, received: g.rolls, accepted: g.accRolls } : { sent: 1, received: 1, accepted: 1 };
 
 /** يزامن بنود الفوترة من الاستلامات التفصيلية: بند لكل (خدمة، خامة، دفعة استلام). البنود المسعّرة/المفوترة لا تُمسّ. */
 export async function syncBillingLines(db: Db, companyId: string, scope: { jobId?: string; supplierId?: string } = {}) {
@@ -275,7 +279,7 @@ export async function syncBillingLines(db: Db, companyId: string, scope: { jobId
           AND (EXISTS (SELECT 1 FROM external_job_return_line_services x WHERE x.return_line_id=q.id AND x.service_id=s.id)
                OR (NOT EXISTS (SELECT 1 FROM external_job_return_line_services x2 WHERE x2.return_line_id=q.id)
                    AND EXISTS (SELECT 1 FROM external_job_return_services bs WHERE bs.batch_id=q.batch_id AND bs.service_id=s.id))))
-     SELECT e.job_id, j.supplier_id, j.legacy_billing_status, e.svc_id, e.svc_catalog, e.svc_basis,
+     SELECT j.qty_unit, e.job_id, j.supplier_id, j.legacy_billing_status, e.svc_id, e.svc_catalog, e.svc_basis,
             CASE WHEN e.svc_basis='FIXED' THEN NULL ELSE e.item_id END AS item_id, CASE WHEN e.svc_basis='FIXED' THEN NULL ELSE e.batch_id END AS batch_id,
             count(*)::int AS rolls, sum(e.len) AS recv_m, COALESCE(sum(e.kg),0) AS recv_kg, COALESCE(sum(e.len) FILTER (WHERE NOT e.bad),0) AS acc_m, COALESCE(sum(e.kg) FILTER (WHERE NOT e.bad),0) AS acc_kg,
             count(*) FILTER (WHERE NOT e.bad)::int AS acc_rolls, sum(e.sent_m) AS sent_m, count(*) FILTER (WHERE e.kg IS NULL)::int AS kg_missing
@@ -283,17 +287,20 @@ export async function syncBillingLines(db: Db, companyId: string, scope: { jobId
       WHERE j.document_status='CONFIRMED' AND j.job_kind IN ('PROCESSING','LEGACY_RECEIPT') AND j.inventory_completed_at IS NOT NULL AND j.fee_posted_at IS NULL AND j.fee_amount IS NULL
         AND NOT EXISTS (SELECT 1 FROM manufacturing_external_links ml WHERE ml.company_id=j.company_id AND ml.job_id=j.id) AND NOT EXISTS (SELECT 1 FROM manufacturing_external_cost_shares ms WHERE ms.company_id=j.company_id AND ms.job_id=j.id)
         AND ($3::uuid IS NULL OR j.supplier_id=$3)
-      GROUP BY e.job_id, j.supplier_id, j.legacy_billing_status, e.svc_id, e.svc_catalog, e.svc_basis, 7, 8`, [companyId, scope.jobId ?? null, scope.supplierId ?? null])).rows;
+      GROUP BY j.qty_unit, e.job_id, j.supplier_id, j.legacy_billing_status, e.svc_id, e.svc_catalog, e.svc_basis, 8, 9`, [companyId, scope.jobId ?? null, scope.supplierId ?? null])).rows;
   const existing = new Map<string, { id: string; status: string }>();
   for (const r of (await db.query<{ id: string; status: string; job_service_id: string; fabric_item_id: string | null; batch_id: string | null }>(
     `SELECT id, status, job_service_id, fabric_item_id, batch_id FROM external_service_billing_lines WHERE company_id=$1 AND ($2::uuid IS NULL OR job_id=$2)`, [companyId, scope.jobId ?? null])).rows) {
     existing.set(`${r.job_service_id}|${r.fabric_item_id ?? ''}|${r.batch_id ?? ''}`, { id: r.id, status: r.status });
   }
   for (const x of rows) {
-    const g: Grp = { jobId: String(x.job_id), supplierId: String(x.supplier_id), legacyStatus: (x.legacy_billing_status as string | null) ?? null, svcId: String(x.svc_id), svcCatalog: (x.svc_catalog as string | null) ?? null, svcBasis: x.svc_basis as PricingUnit,
+    const g: Grp = { kgJob: x.qty_unit === 'KG', jobId: String(x.job_id), supplierId: String(x.supplier_id), legacyStatus: (x.legacy_billing_status as string | null) ?? null, svcId: String(x.svc_id), svcCatalog: (x.svc_catalog as string | null) ?? null, svcBasis: x.svc_basis as PricingUnit,
       itemId: (x.item_id as string | null) ?? null, batchId: (x.batch_id as string | null) ?? null, rolls: Number(x.rolls), recvM: Number(x.recv_m), recvKg: Number(x.recv_kg), accM: Number(x.acc_m), accKg: Number(x.acc_kg), accRolls: Number(x.acc_rolls), sentM: x.sent_m == null ? null : Number(x.sent_m), kgMissing: Number(x.kg_missing) };
     const price = g.svcCatalog ? await resolveSupplierPrice(db, companyId, g.supplierId, g.svcCatalog, g.itemId) : null;
-    const unit: PricingUnit = price?.pricingUnit ?? g.svcBasis;
+    // مهمة بوحدة الكيلو لا تحمل أمتاراً: التسعير بالمتر غير ممكن فيها (يُحوَّل للكيلو ولا يُقترح سعر متر)، والتسعير بالكيلو/التوب/المبلغ الثابت ممكن
+    let unit: PricingUnit = price?.pricingUnit ?? g.svcBasis;
+    const unitCoerced = g.kgJob && unit === 'METER';
+    if (unitCoerced) unit = 'KG';
     const basis: BillingBasis = price?.billingBasis ?? 'RECEIVED';
     const q = qtyOf(unit, g);
     const billable = basis === 'SENT' ? (q.sent ?? q.received) : basis === 'ACCEPTED' ? q.accepted : q.received;
@@ -304,12 +311,12 @@ export async function syncBillingLines(db: Db, companyId: string, scope: { jobId
       await db.query(
         `INSERT INTO external_service_billing_lines (company_id,supplier_id,job_id,job_service_id,fabric_item_id,batch_id,pricing_unit,billing_basis,rolls,sent_qty,received_qty,accepted_qty,defective_qty,billable_qty,suggested_price,suggested_currency,status,exclude_note)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
-        [companyId, g.supplierId, g.jobId, g.svcId, g.itemId, g.batchId, unit, basis, g.rolls, q.sent, q.received, q.accepted, defective, billable, price?.unitPrice ?? null, price?.currencyCode ?? null,
+        [companyId, g.supplierId, g.jobId, g.svcId, g.itemId, g.batchId, unit, basis, g.rolls, q.sent, q.received, q.accepted, defective, billable, (unitCoerced ? null : price?.unitPrice ?? null), (unitCoerced ? null : price?.currencyCode ?? null),
           g.legacyStatus === 'FULL' ? 'EXCLUDED' : 'PENDING', g.legacyStatus === 'FULL' ? 'مفوترة بالكامل بالبرنامج القديم (حسب بيانات الاستلام المرحّل)' : null]);
     } else if (have.status === 'PENDING') {
       await db.query(
         `UPDATE external_service_billing_lines SET pricing_unit=$2,billing_basis=$3,rolls=$4,sent_qty=$5,received_qty=$6,accepted_qty=$7,defective_qty=$8,billable_qty=CASE WHEN override_reason IS NULL THEN $9 ELSE billable_qty END,suggested_price=$10,suggested_currency=$11 WHERE id=$1`,
-        [have.id, unit, basis, g.rolls, q.sent, q.received, q.accepted, defective, billable, price?.unitPrice ?? null, price?.currencyCode ?? null]);
+        [have.id, unit, basis, g.rolls, q.sent, q.received, q.accepted, defective, billable, (unitCoerced ? null : price?.unitPrice ?? null), (unitCoerced ? null : price?.currencyCode ?? null)]);
     }
   }
 }

@@ -129,6 +129,10 @@ export const ExternalJobProcessingNew = () => {
       showToast({ type: 'error', message: t('processingNew.rollNotAvailable', { barcode: roll.barcode, status: roll.status }) });
       return;
     }
+    if (selectedRolls.length && (roll.entry_basis === 'WEIGHT') !== (selectedRolls[0].entry_basis === 'WEIGHT')) {
+      showToast({ type: 'error', message: 'لا يُخلط توب بالكيلو مع توب بالمتر في إرسالية واحدة — أرسل كل نوع بإرسالية مستقلة' });
+      return;
+    }
     if (Number.parseFloat(roll.length_m || '0') <= 0) {
       showToast({ type: 'error', message: t('processingNew.rollZeroLength', { barcode: roll.barcode }) });
       return;
@@ -142,7 +146,7 @@ export const ExternalJobProcessingNew = () => {
   const bulkRules: BulkRules = {
     reject: (roll) => {
       if (roll.warehouse_id !== sourceWarehouseId) return `من مستودع مختلف (${roll.warehouse_name ?? ''}) عن مستودع الإرسال`;
-      if (roll.entry_basis === 'WEIGHT') return 'توب مُدخل بالكيلو — المصنعية الخارجية تعمل بالأمتار';
+      if (selectedRolls.length && (roll.entry_basis === 'WEIGHT') !== (selectedRolls[0].entry_basis === 'WEIGHT')) return 'لا يُخلط توب بالكيلو مع توب بالمتر في إرسالية واحدة';
       if (roll.status !== 'AVAILABLE' && !(previousJobId && roll.status === 'DAMAGED')) return ROLL_STATUS_REASON[String(roll.status)] ?? `غير متاح (${roll.status})`;
       if (Number.parseFloat(roll.length_m || '0') <= 0) return 'طول التوب صفر';
       return null;

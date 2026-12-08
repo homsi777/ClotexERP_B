@@ -431,7 +431,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     ? Math.max(0, receipt.data.lines.reduce((n, l) => n + Number(l.sent_length_m) - Number(l.returned_m) - Number(l.shortage_m) + Number(l.excess_m), 0))
     : 0;
   const toMeters = (d: DraftRoll) => (d.lengthType === 'meter' ? d.length : d.length * 0.9144);
-  const draftMeters = draftRolls.reduce((n, d) => n + toMeters(d), 0);
+  const draftMeters = draftRolls.reduce((n, d) => n + (d.byWeight ? Number(d.weight) || 0 : toMeters(d)), 0);
 
   useEffect(() => {
     if (!getApiBaseUrl() || !getStoredToken()) return;
@@ -1092,7 +1092,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
           destinationWarehouseId: warehouseId, destinationLocationId: locationId || null,
           lines: draftRolls.map((d, i) => ({
             itemId: resolvedFor[i].itemId, variantId: resolvedFor[i].variantId ?? null, colorId: resolvedFor[i].colorId ?? null,
-            lengthM: Number(toMeters(d).toFixed(3)), weightKg: d.weight > 0 ? d.weight : null, barcode: d.barcode.trim() || undefined, lotNo: d.lotNumber.trim() || null,
+            lengthM: d.byWeight ? Number(d.weight) : Number(toMeters(d).toFixed(3)), entryBasis: d.byWeight ? 'WEIGHT' as const : 'LENGTH' as const, weightKg: d.weight > 0 ? d.weight : null, barcode: d.barcode.trim() || undefined, lotNo: d.lotNumber.trim() || null,
             widthCm: d.rollWidth > 0 ? Number((d.widthUnit === 'cm' ? d.rollWidth : d.rollWidth * 2.54).toFixed(2)) : null,
             gsm: d.weightMultiplier > 0 ? d.weightMultiplier : null,
             defective: Boolean(d.receipt?.defective), defectReason: d.receipt?.defective ? d.receipt.defectReason : undefined,
@@ -1121,7 +1121,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
         notes: receiptNotes.trim() || undefined, attachments: [] as string[], completedServiceIds: completedServices,
         lines: draftRolls.map((d, i) => ({
           itemId: d.receipt?.itemId || undefined,
-          resultItemId: resolvedFor[i].itemId, colorId: resolvedFor[i].colorId, resultVariantId: resolvedFor[i].variantId, lengthM: Number(toMeters(d).toFixed(3)),
+          resultItemId: resolvedFor[i].itemId, colorId: resolvedFor[i].colorId, resultVariantId: resolvedFor[i].variantId, lengthM: d.byWeight ? Number(d.weight) : Number(toMeters(d).toFixed(3)), entryBasis: d.byWeight ? 'WEIGHT' as const : 'LENGTH' as const,
           weightKg: d.weight > 0 ? d.weight : null, barcode: d.barcode.trim() || undefined, lotNo: d.lotNumber.trim() || null,
           widthCm: d.rollWidth > 0 ? Number((d.widthUnit === 'cm' ? d.rollWidth : d.rollWidth * 2.54).toFixed(2)) : null,
           gsm: d.weightMultiplier > 0 ? d.weightMultiplier : null,

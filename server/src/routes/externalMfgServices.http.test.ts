@@ -219,6 +219,16 @@ test('external manufacturing: supplier services, prices, per-roll services, bill
     const ov = await call('GET', `${SE}/suppliers-overview`, undefined, T.adm);
     assert.equal(ov.statusCode, 200, ov.body);
     assert.ok(ov.json().data.some((x: { id: string; services: Array<{ name: string }> }) => x.id === s2 && x.services.some((v) => v.name === 'خدمة يدوية اختبار')), 'تظهر بالنظرة الشاملة');
+    // استلام مرحّل بالكيلو: أتواب وزن (كمية = كغ)، ومهمة بوحدة KG؛ خلط الوحدتين مرفوض؛ وبند الفوترة بالكيلو
+    const mixed = await call('POST', `${SE}/legacy-receipt`, legacyBody({ supplierReceiptNo: 'OLD-MIX', lines: [{ itemId: itA, lengthM: 20, entryBasis: 'WEIGHT', weightKg: 20 }, { itemId: itA, lengthM: 30 }] }), T.keeper);
+    assert.equal(mixed.statusCode, 400, 'خلط متر وكيلو مرفوض');
+    const kgr = await call('POST', `${SE}/legacy-receipt`, legacyBody({ supplierReceiptNo: 'OLD-KG', lines: [{ itemId: itA, lengthM: 25, entryBasis: 'WEIGHT', weightKg: 25 }, { itemId: itA, lengthM: 35, entryBasis: 'WEIGHT', weightKg: 35 }] }), T.keeper);
+    assert.equal(kgr.statusCode, 201, kgr.body);
+    const KJ = data<{ jobId: string }>(kgr).jobId;
+    assert.equal((await q('SELECT qty_unit FROM external_jobs WHERE id=$1', [KJ]))[0].qty_unit, 'KG');
+    assert.deepEqual((await q("SELECT r.entry_basis, r.length_m::float AS qty FROM external_job_return_lines l JOIN fabric_rolls r ON r.id=l.result_roll_id WHERE l.job_id=$1 ORDER BY r.length_m", [KJ])).map((r) => [r.entry_basis, r.qty]), [['WEIGHT', 25], ['WEIGHT', 35]]);
+    const kgLines = data<Array<{ job_id: string; pricing_unit: string; billable_qty: number; received_qty: number }>>(await call('GET', `${BL}/lines?supplierId=${s2}&jobId=${KJ}`));
+    assert.ok(kgLines.length >= 1 && kgLines.every((x) => x.pricing_unit === 'KG' && Number(x.billable_qty) === 60), 'بند الفوترة بالكيلو بمجموع 60 كغ');
     const full = await call('POST', `${SE}/legacy-receipt`, legacyBody({ billingStatus: 'FULL', supplierReceiptNo: 'OLD-56', lines: [{ itemId: itA, lengthM: 10 }] }), T.keeper);
     const fullId = data<{ jobId: string }>(full).jobId;
     assert.deepEqual((await q('SELECT status FROM external_service_billing_lines WHERE job_id=$1', [fullId])).length, 0, 'لا بنود قبل المزامنة');

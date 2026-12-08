@@ -9,7 +9,7 @@ export interface ReturnedRollInput {
   warehouseId: string; locationId?: string | null;
   itemId: string; variantId?: string | null;
   colorId?: string | null; colorName?: string; colorCode?: string; fallbackColorId?: string | null;
-  barcode?: string; lotNo?: string | null; lengthM: number; weightKg?: number | null; widthCm?: number | string | null; gsm?: number | string | null;
+  barcode?: string; lotNo?: string | null; /** WEIGHT: lengthM هو الكيلوغرامات نفسها (مهمة بوحدة الكيلو). */ entryBasis?: 'LENGTH' | 'WEIGHT'; lengthM: number; weightKg?: number | null; widthCm?: number | string | null; gsm?: number | string | null;
   unitCost?: number | string | null; currency?: string | null;
   defective: boolean; defectReason?: 'DYE_HOUSE' | 'INTERNAL_KNITTING' | 'OTHER'; responsibleParty?: string; notes?: string;
   /** سطر الإرسال الأصل؛ null للاستلام المرحّل من البرنامج القديم (لا إرسالية سابقة). */
@@ -31,19 +31,22 @@ export async function createReturnedRoll(db: Pick<PoolClient, 'query'>, i: Retur
   const status = i.defective ? 'RESERVED' : 'AVAILABLE';
   const colorId = i.colorName || i.colorCode ? await findOrCreateColor(db as PoolClient, companyId, i.colorName || '', i.colorCode || '') : i.colorId ?? i.fallbackColorId ?? null;
   const width = i.widthCm == null ? null : Number(i.widthCm), gsm = i.gsm == null ? null : Number(i.gsm);
-  const calculatedWeight = calcWeight(i.lengthM, width, gsm);
+  const byKg = i.entryBasis === 'WEIGHT';
+  if (byKg && !(i.lengthM > 0)) fail('الوزن مطلوب للتوب المُدخل بالكيلو');
+  const calculatedWeight = byKg ? null : calcWeight(i.lengthM, width, gsm);
+  const weightKg = byKg ? i.lengthM : (i.weightKg ?? null);
   const roll = (await db.query(
     `INSERT INTO fabric_rolls(company_id,item_id,color_id,supplier_id,warehouse_id,location_id,barcode,
-      length_m,actual_weight_kg,width_cm,gsm,unit_cost,currency_code,status,notes,created_by_user_id,calculated_weight_kg,variant_id,lot_no)
-     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING id`,
-    [companyId, i.itemId, colorId, i.supplierId, i.warehouseId, i.locationId || null, barcode, i.lengthM, i.weightKg ?? null, width, gsm, i.unitCost ?? null, i.currency ?? null, status, i.notes || null, i.userId, calculatedWeight, i.variantId ?? null, i.lotNo?.trim() || null])).rows[0];
+      length_m,actual_weight_kg,width_cm,gsm,unit_cost,currency_code,status,notes,created_by_user_id,calculated_weight_kg,variant_id,lot_no,entry_basis)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING id`,
+    [companyId, i.itemId, colorId, i.supplierId, i.warehouseId, i.locationId || null, barcode, i.lengthM, weightKg, width, gsm, i.unitCost ?? null, i.currency ?? null, status, i.notes || null, i.userId, calculatedWeight, i.variantId ?? null, i.lotNo?.trim() || null, byKg ? 'WEIGHT' : 'LENGTH'])).rows[0];
   await db.query(
     `INSERT INTO inventory_movements(company_id,roll_id,movement_type,to_warehouse_id,to_location_id,new_status,length_delta_m,weight_delta_kg,reference_type,reference_id,reference_no,created_by_user_id)
      VALUES($1,$2,'EXTERNAL_JOB_RETURNED',$3,$4,$5,$6,$7,'EXTERNAL_JOB_RETURN',$8,$9,$10)`,
-    [companyId, roll.id, i.warehouseId, i.locationId || null, status, i.lengthM, i.weightKg ?? null, i.batchId, i.jobNo, i.userId]);
+    [companyId, roll.id, i.warehouseId, i.locationId || null, status, i.lengthM, weightKg, i.batchId, i.jobNo, i.userId]);
   const rl = (await db.query(
     `INSERT INTO external_job_return_lines(company_id,job_id,batch_id,source_line_id,source_roll_id,original_barcode,result_roll_id,length_m,weight_kg,defective,defect_reason,responsible_party,notes)
      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
-    [companyId, i.jobId, i.batchId, i.source?.lineId ?? null, i.source?.rollId ?? null, i.source?.barcode ?? null, roll.id, i.lengthM, i.weightKg ?? null, i.defective, i.defectReason || null, i.responsibleParty || null, i.notes || null])).rows[0];
+    [companyId, i.jobId, i.batchId, i.source?.lineId ?? null, i.source?.rollId ?? null, i.source?.barcode ?? null, roll.id, i.lengthM, weightKg, i.defective, i.defectReason || null, i.responsibleParty || null, i.notes || null])).rows[0];
   return { rollId: roll.id as string, returnLineId: rl.id as string, barcode };
 }

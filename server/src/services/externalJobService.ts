@@ -112,7 +112,7 @@ export async function createExternalJob(
     }
     // المصنعية الخارجية تعمل بالأمتار (إرسال/استلام/هدر)؛ توب الوزن كميته كيلوغرامات فلا يدخلها كي لا تُنتج أرقام أمتار مضللة
     if (r.rows[0].entry_basis === 'WEIGHT') {
-      throw Object.assign(new Error('هذا التوب مُدخل بالوزن (كيلو) والمصنعية الخارجية تعمل بالأمتار ولا تدعمه — لا يمكن إرساله لمصنعية'), { code: 'VALIDATION' });
+      throw Object.assign(new Error('هذا التوب مُدخل بالوزن (كيلو) وهذا المسار العام للإرسالية بالأمتار فقط — استخدم «إرسال للمصنعية» لأتواب الوزن'), { code: 'VALIDATION' });
     }
     if (r.rows[0].status !== 'AVAILABLE') {
       throw Object.assign(new Error('أحد الأتواب المختارة غير متاح حالياً'), { code: 'INVALID_STOCK' });
@@ -851,8 +851,9 @@ export async function createProcessingExternalJob(
     if (!roll) {
       throw Object.assign(new Error('أحد الأتواب المختارة غير موجود بهذه الشركة'), { code: 'NOT_FOUND' });
     }
-    if (roll.entry_basis === 'WEIGHT') {
-      throw Object.assign(new Error(`الثوب ${roll.barcode} مُدخل بالوزن (كيلو) والمصنعية تعمل بالأمتار ولا تدعمه`), { code: 'VALIDATION' });
+    // مهمة واحدة = وحدة واحدة: إما كل الأتواب بالأمتار أو كلها بالوزن (كغ) — لا يُجمع متر مع كيلو
+    if ((roll.entry_basis === 'WEIGHT') !== (rollsRes.rows[0].entry_basis === 'WEIGHT')) {
+      throw Object.assign(new Error(`لا يمكن خلط أتواب بالأمتار وأتواب بالوزن (كيلو) في إرسالية واحدة — أرسل كل نوع بإرسالية مستقلة (الثوب ${roll.barcode})`), { code: 'VALIDATION' });
     }
     if (roll.warehouse_id !== input.sourceWarehouseId) {
       throw Object.assign(new Error(`الثوب ${roll.barcode} ليس بالمستودع المصدر المحدَّد`), { code: 'INVALID_STOCK' });
@@ -893,8 +894,8 @@ export async function createProcessingExternalJob(
        company_id, job_no, supplier_id, sent_date, notes, document_status,
        job_kind, fabric_stage, preparation_type_id, source_warehouse_id,
        supplier_order_no, process_description, created_by_user_id,
-       raw_width_cm, finished_width_cm, raw_gsm, finished_gsm, due_date
-     ) VALUES ($1,$2,$3,current_date,$4,'CONFIRMED','PROCESSING',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+       raw_width_cm, finished_width_cm, raw_gsm, finished_gsm, due_date, qty_unit
+     ) VALUES ($1,$2,$3,current_date,$4,'CONFIRMED','PROCESSING',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
      RETURNING id`,
     [
       companyId,
@@ -912,6 +913,7 @@ export async function createProcessingExternalJob(
       input.rawGsm ?? null,
       input.finishedGsm ?? null,
       input.dueDate ?? null,
+      rollsRes.rows[0]?.entry_basis === 'WEIGHT' ? 'KG' : 'M',
     ],
   );
   const jobId = ins.rows[0].id;
