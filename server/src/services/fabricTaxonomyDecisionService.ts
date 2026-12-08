@@ -16,7 +16,28 @@ export interface ConflictGroup {
   options: ConflictOption[]; totalRolls: number; totalMeters: number;
 }
 
-export async function listConflictGroups(companyId: string, db: Db, stage: 'RAW' | 'FINISHED' | null = null): Promise<ConflictGroup[]> {
+export interface ConflictFilters { q?: string; kind?: ConflictGroup['kind'] | null; warehouseId?: string | null; sort?: 'rolls' | 'quantity' | null }
+
+export async function listConflictGroups(companyId: string, db: Db, stage: 'RAW' | 'FINISHED' | null = null, filters: ConflictFilters = {}): Promise<ConflictGroup[]> {
+  let out = await listConflictGroupsRaw(companyId, db, stage);
+  if (filters.kind) out = out.filter((g) => g.kind === filters.kind);
+  const q = (filters.q ?? '').trim();
+  if (q) {
+    const nq = normText(q);
+    const hit = new Set((await db.query(
+      `SELECT DISTINCT item_id FROM fabric_rolls WHERE company_id=$1 AND upper(btrim(barcode)) LIKE '%'||upper(btrim($2))||'%' LIMIT 500`, [companyId, q])).rows.map((x) => x.item_id as string));
+    out = out.filter((g) => hit.has(g.itemId) || normText(g.itemName).includes(nq) || normText(g.itemCode).includes(nq)
+      || g.options.some((o) => normText(o.name).includes(nq) || normCode(o.code).includes(normCode(q))));
+  }
+  if (filters.warehouseId) {
+    const inWh = new Set((await db.query(`SELECT DISTINCT item_id FROM fabric_rolls WHERE company_id=$1 AND warehouse_id=$2 AND status<>'INACTIVE'`, [companyId, filters.warehouseId])).rows.map((x) => x.item_id as string));
+    out = out.filter((g) => inWh.has(g.itemId));
+  }
+  if (filters.sort === 'quantity') out = [...out].sort((a, b) => b.totalMeters - a.totalMeters);
+  return out;
+}
+
+async function listConflictGroupsRaw(companyId: string, db: Db, stage: 'RAW' | 'FINISHED' | null): Promise<ConflictGroup[]> {
   const r = await db.query(
     `SELECT i.id AS item_id, i.name AS item_name, COALESCE(NULLIF(i.supplier_code,''), CASE WHEN i.internal_code ~* '^(IMP|AUTO)-' THEN '' ELSE i.internal_code END) AS item_code,
             c.id AS color_id, COALESCE(NULLIF(c.name_ar,''), c.name_tr, '') AS cname, COALESCE(NULLIF(c.color_code,''), c.supplier_color_code, '') AS ccode,

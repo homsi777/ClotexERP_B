@@ -111,6 +111,8 @@ export const itemStageFilter = (alias: string, p: number) => `($${p}::text IS NU
 export async function loadTaxonomyTree(companyId: string, db: Db = getPool() as unknown as Db, stage: 'RAW' | 'FINISHED' | null = null) {
   const r = await db.query(
     `SELECT fi.id AS item_id, fi.name AS item_name, fi.internal_code, fi.supplier_code, fi.is_active AS item_active, fi.fabric_stage,
+            (SELECT o.summary->>'targetId' FROM taxonomy_operations o WHERE o.company_id=fi.company_id AND o.status='APPLIED' AND o.op_type='MERGE_ITEM' AND o.summary->>'sourceId'=fi.id::text ORDER BY o.created_at DESC LIMIT 1) AS merged_into,
+            count(r.id) FILTER (WHERE r.status='RESERVED')::int AS reserved,
             fc.id AS color_id, fc.name_ar, fc.name_tr, fc.color_code, fc.supplier_color_code,
             count(r.id)::int AS rolls, COALESCE(sum(CASE WHEN r.entry_basis='WEIGHT' THEN 0 ELSE r.length_m END),0)::float AS meters, COALESCE(sum(CASE WHEN r.entry_basis='WEIGHT' THEN r.length_m ELSE 0 END),0)::float AS kg
        FROM fabric_items fi

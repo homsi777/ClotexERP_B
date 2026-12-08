@@ -93,9 +93,15 @@ test('color table: swap codes in one op, split by rolls, suggestions not applied
       assert.equal(await codeOf('B1'), 'V2', 'suggestion not applied');
     }
 
-    // فلاتر التعارض + معلومات
-    assert.equal((await listConflictGroups(co, db, null, { q: 'MASSIMO' })).length, (await listConflictGroups(co, db)).length);
+    // فلاتر التعارض (بوجود تعارض فعلي: لون «اسود» بكود V3 لتوب جديد)
+    const dupC = await col('اسود', 'V3'); await mk('Z9', dupC);
+    assert.equal((await listConflictGroups(co, db)).length, 1);
+    assert.equal((await listConflictGroups(co, db, null, { q: 'MASSIMO' })).length, 1);
+    assert.equal((await listConflictGroups(co, db, null, { q: 'Z9' })).length, 1, 'barcode search');
     assert.equal((await listConflictGroups(co, db, null, { q: 'zzzz-none' })).length, 0);
+    assert.equal((await listConflictGroups(co, db, null, { kind: 'CODE_MULTI_COLORS' })).length, 0);
+    assert.equal((await listConflictGroups(co, db, null, { warehouseId: randomUUID() })).length, 0);
+    await q('DELETE FROM fabric_rolls WHERE barcode=$1', ['Z9']);
     const ii = await T.itemInfo(db, co, item);
     assert.equal(ii.rolls, 4); assert.equal(ii.reservedRolls, 1); assert.equal(ii.state, 'ACTIVE');
     const ci = await T.colorInfo(db, co, item, white);
