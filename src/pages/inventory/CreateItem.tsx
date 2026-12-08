@@ -868,6 +868,8 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
         costPrice: 0, sellingPrice: 0, imageUrl: '', warehouseId, forSale: false,
         receipt: { itemId: rItemId, colorName: '', colorCode: '', defective: rDefective, defectReason: rDefectReason, responsibleParty: rResponsible.trim(), notes: rLineNotes.trim() },
       };
+      // تحديث المرجع فوراً (قبل إعادة الرسم) وإلا يرى generateBarcode المسودة القديمة ويعيد نفس الباركود
+      draftRollsRef.current = isEdit ? draftRollsRef.current.map((d) => (d.localId === editingDraftId ? draftR : d)) : [...draftRollsRef.current, draftR];
       setDraftRolls((prev) => (isEdit ? prev.map((d) => (d.localId === editingDraftId ? draftR : d)) : [...prev, draftR]));
       setEditingDraftId(null);
       setSuccessMessage(isEdit ? t('toast.updatedDraft') : t('toast.addedToDraft', { count: draftRolls.length + 1 }));
@@ -1024,10 +1026,12 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     };
 
     if (editingDraftId) {
+      draftRollsRef.current = draftRollsRef.current.map((d) => (d.localId === editingDraftId ? draft : d));
       setDraftRolls((prev) => prev.map((d) => (d.localId === editingDraftId ? draft : d)));
       setEditingDraftId(null);
       setSuccessMessage(t('toast.updatedDraft'));
     } else {
+      draftRollsRef.current = [...draftRollsRef.current, draft];
       setDraftRolls((prev) => [...prev, draft]);
       setSuccessMessage(t('toast.addedToDraft', { count: draftRolls.length + 1 }));
     }
