@@ -22,6 +22,7 @@ import {
   VALID_STATUSES,
   calcWeight,
   generateBarcode,
+  reserveNextBarcode,
   claimBarcodeIfFree,
   validateStatusTransition,
   type RollStatus,
@@ -637,7 +638,7 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
   // الحقيقية المستخدَمة عند إنشاء التوب فعلاً (POST /)، بلا أي حجز/كتابة.
   app.get('/next-barcode', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
-    const barcode = await generateBarcode(getPool(), companyId);
+    const barcode = await reserveNextBarcode(getPool(), companyId, req.user!.sub);
     return reply.send({ ok: true, data: { barcode } });
   });
 
@@ -1435,7 +1436,7 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
     if (!barcode) {
       barcode = await generateBarcode(pool, companyId);
     } else {
-      if (!(await claimBarcodeIfFree(pool, companyId, barcode))) {
+      if (!(await claimBarcodeIfFree(pool, companyId, barcode, userId))) {
         return sendError(reply, 409, `باركود الثوب ${barcode} موجود مسبقاً على توب فعّال`, 'DUPLICATE');
       }
     }

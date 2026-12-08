@@ -2206,7 +2206,7 @@ export async function receiveFabricRoll(client: PoolClient, companyId: string, u
   const colorId = await findOrCreateColor(client, companyId, colorName, colorCode);
   await ensureFabricCategoryChain(client, companyId, materialName, designCode, colorName, colorCode);
   let barcode = cleanText(p.barcode);
-  if (barcode && !(await claimBarcodeIfFree(client, companyId, barcode))) {
+  if (barcode && !(await claimBarcodeIfFree(client, companyId, barcode, userId))) {
     throw Object.assign(new Error(`الباركود ${barcode} مستخدم مسبقاً`), { code: 'VALIDATION' });
   }
   if (!barcode) barcode = await generateBarcode(client, companyId);

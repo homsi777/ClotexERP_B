@@ -35,21 +35,57 @@ export function calcWeight(
  * هل الباركود حرّ؟ باركود توب ملغى/محذوف (INACTIVE وطوله 0) يُعاد استعماله: يُؤرشَف باركوده القديم (~VOID~) ويصير الرقم حراً.
  * أي توب فعّال (أو غير صفري) يبقى محجوزاً لباركوده.
  */
-export async function claimBarcodeIfFree(db: DbQuery, companyId: string, barcode: string): Promise<boolean> {
+export async function claimBarcodeIfFree(db: DbQuery, companyId: string, barcode: string, userId?: string | null): Promise<boolean> {
   // تزامن بين أجهزة/معاملات: قفل استشاري على هذا الباركود تحديداً يدوم حتى نهاية المعاملة (لا يحجب غيره من الباركودات).
   // من يطلب الباركود نفسه أثناء بقاء الأولى مفتوحة يفشل القفل فينتقل للرقم التالي بدل أن يصطدم بقيد التفرّد عند الحفظ.
   const lock = await db.query<{ ok: boolean }>(`SELECT pg_try_advisory_xact_lock(hashtextextended($1::text, 0)) AS ok`, [`roll-barcode:${companyId}:${barcode}`]);
   if (lock.rows[0] && lock.rows[0].ok === false) return false;
   const { rows } = await db.query<{ id: string; status: string; length_m: string | null }>(
-    'SELECT id, status, length_m FROM fabric_rolls WHERE company_id=$1 AND barcode=$2',
+    'SELECT id, status, length_m FROM fabric_rolls WHERE company_id=$1 AND upper(btrim(barcode))=upper(btrim($2))',
     [companyId, barcode],
   );
-  if (rows.length === 0) return true;
+  if (rows.length === 0) {
+    // محجوز لمستخدم آخر عبر «الباركود التالي» (خلال 30 دقيقة)؟ صاحب الحجز وحده يستعمله.
+    const res = await db.query<{ reserved_by: string | null }>(
+      `SELECT reserved_by FROM roll_barcode_reservations WHERE company_id=$1 AND barcode=$2 AND reserved_at > now() - interval '30 minutes'`,
+      [companyId, barcode],
+    );
+    if (res.rows.length && !(userId && res.rows[0].reserved_by === userId)) return false;
+    return true;
+  }
   if (rows.length === 1 && isReusableInactiveRoll(rows[0].status, rows[0].length_m)) {
     await archiveFabricRollBarcode(db, companyId, rows[0].id, barcode);
     return true;
   }
   return false;
+}
+
+/**
+ * الباركود المقترح للشاشات (قبل الحفظ): يُحجز للمستخدم 30 دقيقة فلا يُعرض على جهاز آخر.
+ * طلبان من الجهاز نفسه يعطيان رقمين مختلفين. الحجز لا يغيّر أي باركود موجود.
+ */
+export async function reserveNextBarcode(db: DbQuery, companyId: string, userId: string | null): Promise<string> {
+  const maxSequential = await db.query<{ max_barcode: string | null }>(
+    `SELECT MAX(barcode)::text AS max_barcode FROM fabric_rolls
+      WHERE company_id=$1 AND barcode ~ '^0[0-9]{6}$' AND NOT (status = 'INACTIVE' AND COALESCE(length_m, 0) <= 0)`,
+    [companyId],
+  );
+  const current = Number(maxSequential.rows[0]?.max_barcode ?? 0);
+  for (let offset = 1; offset <= 500; offset++) {
+    const next = current + offset;
+    if (next > 999999) break;
+    const barcode = String(next).padStart(7, '0');
+    if (!(await claimBarcodeIfFree(db, companyId, barcode))) continue;
+    const got = await db.query(
+      `INSERT INTO roll_barcode_reservations (company_id, barcode, reserved_by) VALUES ($1,$2,$3)
+       ON CONFLICT (company_id, barcode) DO UPDATE SET reserved_by=EXCLUDED.reserved_by, reserved_at=now()
+       WHERE roll_barcode_reservations.reserved_at < now() - interval '30 minutes'
+       RETURNING 1`,
+      [companyId, barcode, userId],
+    );
+    if (got.rows.length) return barcode;
+  }
+  return generateBarcode(db, companyId);
 }
 
 export async function generateBarcode(db: DbQuery, companyId: string): Promise<string> {
