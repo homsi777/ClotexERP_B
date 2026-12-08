@@ -30,7 +30,7 @@ export function RollUnitChange() {
   useEffect(() => { void loadOps(); }, []);
   useEffect(() => {
     if (mode !== 'class' || search.trim().length < 2) return;
-    const h = setTimeout(() => { void listFabricItems({ search: search.trim(), pageSize: 20 }).then((r) => setItems(r.data)).catch(() => setItems([])); }, 300);
+    const h = setTimeout(() => { void listFabricItems({ search: search.trim(), pageSize: 20, inStock: true }).then((r) => setItems(r.data)).catch(() => setItems([])); }, 300);
     return () => clearTimeout(h);
   }, [search, mode]);
   useEffect(() => { setColorId(''); setColors([]); if (itemId) void getFabricItemColors(itemId).then(setColors).catch(() => setColors([])); }, [itemId]);

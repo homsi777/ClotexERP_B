@@ -90,6 +90,8 @@ export const fabricItemRoutes: FastifyPluginAsync = async (app) => {
     if (patternId === 'none') conditions.push('fi.pattern_id IS NULL');
     else if (patternId) { conditions.push(`fi.pattern_id=$${p}::uuid`); params.push(patternId); p++; }
 
+    // inStock=1: الخامات التي لها أتواب متوفرة فعلاً بالمخزون فقط (تجنّب عرض أسماء فارغة في الاختيار)
+    if (q.inStock === '1') conditions.push(`EXISTS (SELECT 1 FROM fabric_rolls fr WHERE fr.item_id=fi.id AND fr.company_id=fi.company_id AND fr.status IN ('AVAILABLE','RESERVED'))`);
     const where = conditions.join(' AND ');
     const pool = getPool();
     const [rows, countRow] = await Promise.all([

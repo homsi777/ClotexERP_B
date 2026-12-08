@@ -326,7 +326,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
     }
     setItemSearching(true);
     const timer = window.setTimeout(() => {
-      listFabricItems({ search: q, status: 'active', pageSize: 20 })
+      listFabricItems({ search: q, status: 'active', pageSize: 20, inStock: true })
         .then((res) => setItemResults(res.data))
         .catch(() => setItemResults([]))
         .finally(() => setItemSearching(false));

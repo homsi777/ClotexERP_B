@@ -113,7 +113,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
     try {
       const [rollsRes, itemsRes, cartelaRes] = await Promise.allSettled([
         listFabricRolls({ search: value, onlyAvailable: true, pageSize: 500, season: classFilter.season || undefined, patternId: classFilter.patternId || undefined }),
-        listFabricItems({ search: value, pageSize: 100, season: classFilter.season || undefined, patternId: classFilter.patternId || undefined }),
+        listFabricItems({ search: value, pageSize: 100, inStock: true, season: classFilter.season || undefined, patternId: classFilter.patternId || undefined }),
         lookupCartelaScan(value),
       ]);
       if (requestId !== requestIdRef.current) return;
