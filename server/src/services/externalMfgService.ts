@@ -15,6 +15,9 @@ const ZERO = '00000000-0000-0000-0000-000000000000';
 export const PRICING_UNITS = ['METER', 'KG', 'ROLL', 'FIXED'] as const;
 export const BILLING_BASES = ['SENT', 'RECEIVED', 'ACCEPTED', 'AGREED'] as const;
 export type PricingUnit = (typeof PRICING_UNITS)[number];
+/** وحدات سعر المورد: السن = سعر السن × عدد السن (للإرسالية والخامة) = مصنعية المتر؛ لا تُستعمل كوحدة بند فوترة. */
+export const PRICE_UNITS = [...PRICING_UNITS, 'TOOTH'] as const;
+export type PriceUnit = (typeof PRICE_UNITS)[number];
 export type BillingBasis = (typeof BILLING_BASES)[number];
 
 /**
@@ -39,7 +42,7 @@ export async function saveSupplierCategory(db: Db, companyId: string, raw: unkno
   return (await db.query('INSERT INTO supplier_categories (company_id, name, sort_order, domain) VALUES ($1,$2,$3,$4) RETURNING id, name, is_active, sort_order, domain', [companyId, i.name, i.sortOrder ?? 100, i.domain ?? 'FABRIC'])).rows[0];
 }
 
-async function assertSupplier(db: Db, companyId: string, supplierId: string) {
+export async function assertSupplier(db: Db, companyId: string, supplierId: string) {
   const s = (await db.query('SELECT id, name, is_active, is_processing_party FROM suppliers WHERE id=$1 AND company_id=$2', [supplierId, companyId])).rows[0];
   if (!s) fail('المورد غير موجود', 'NOT_FOUND');
   return s as { id: string; name: string; is_active: boolean; is_processing_party: boolean };
@@ -81,7 +84,7 @@ export async function setSupplierServices(db: Db, companyId: string, userId: str
 // ───────────── أسعار خدمات المورد ─────────────
 const priceInput = z.object({
   serviceId: uuid, fabricItemId: uuid.nullable().optional(), unitPrice: z.coerce.number().min(0).max(1e9), currencyCode: z.string().trim().min(2).max(8),
-  pricingUnit: z.enum(PRICING_UNITS), billingBasis: z.enum(BILLING_BASES).default('RECEIVED'), effectiveFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), notes: z.string().max(500).nullable().optional(),
+  pricingUnit: z.enum(PRICE_UNITS), billingBasis: z.enum(BILLING_BASES).default('RECEIVED'), effectiveFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), notes: z.string().max(500).nullable().optional(),
 }).strict();
 /** سعر جديد (سجل append-only: لا تعديل لسعر سابق). لا يمسّ فواتير أو بنود معتمدة سابقاً. */
 export async function addSupplierPrice(db: Db, companyId: string, userId: string, supplierId: string, raw: unknown) {
@@ -112,7 +115,7 @@ export async function resolveSupplierPrice(db: Db, companyId: string, supplierId
     `SELECT unit_price::float AS unit_price, currency_code, pricing_unit, billing_basis, fabric_item_id FROM supplier_service_prices
       WHERE company_id=$1 AND supplier_id=$2 AND service_id=$3 AND effective_from <= COALESCE($5::date, current_date) AND (fabric_item_id IS NULL OR fabric_item_id=$4::uuid)
       ORDER BY (fabric_item_id IS NOT NULL) DESC, effective_from DESC, created_at DESC LIMIT 1`, [companyId, supplierId, serviceId, itemId, onDate ?? null])).rows[0];
-  return r ? { unitPrice: Number(r.unit_price), currencyCode: String(r.currency_code), pricingUnit: r.pricing_unit as PricingUnit, billingBasis: r.billing_basis as BillingBasis, itemSpecific: r.fabric_item_id != null } : null;
+  return r ? { unitPrice: Number(r.unit_price), currencyCode: String(r.currency_code), pricingUnit: r.pricing_unit as PriceUnit, billingBasis: r.billing_basis as BillingBasis, itemSpecific: r.fabric_item_id != null } : null;
 }
 
 // ───────────── خدمات الإرسالية (من خدمات المورد فقط) ─────────────
@@ -284,7 +287,7 @@ export async function syncBillingLines(db: Db, companyId: string, scope: { jobId
             count(*)::int AS rolls, sum(e.len) AS recv_m, COALESCE(sum(e.kg),0) AS recv_kg, COALESCE(sum(e.len) FILTER (WHERE NOT e.bad),0) AS acc_m, COALESCE(sum(e.kg) FILTER (WHERE NOT e.bad),0) AS acc_kg,
             count(*) FILTER (WHERE NOT e.bad)::int AS acc_rolls, sum(e.sent_m) AS sent_m, count(*) FILTER (WHERE e.kg IS NULL)::int AS kg_missing
        FROM exec e JOIN external_jobs j ON j.id=e.job_id AND j.company_id=$1
-      WHERE j.document_status='CONFIRMED' AND j.job_kind IN ('PROCESSING','LEGACY_RECEIPT') AND j.inventory_completed_at IS NOT NULL AND j.fee_posted_at IS NULL AND j.fee_amount IS NULL
+      WHERE j.document_status='CONFIRMED' AND j.job_kind IN ('PROCESSING','LEGACY_RECEIPT','YARN_JOB') AND j.inventory_completed_at IS NOT NULL AND j.fee_posted_at IS NULL AND j.fee_amount IS NULL
         AND NOT EXISTS (SELECT 1 FROM manufacturing_external_links ml WHERE ml.company_id=j.company_id AND ml.job_id=j.id) AND NOT EXISTS (SELECT 1 FROM manufacturing_external_cost_shares ms WHERE ms.company_id=j.company_id AND ms.job_id=j.id)
         AND ($3::uuid IS NULL OR j.supplier_id=$3)
       GROUP BY j.qty_unit, e.job_id, j.supplier_id, j.legacy_billing_status, e.svc_id, e.svc_catalog, e.svc_basis, 8, 9`, [companyId, scope.jobId ?? null, scope.supplierId ?? null])).rows;
@@ -298,7 +301,18 @@ export async function syncBillingLines(db: Db, companyId: string, scope: { jobId
       itemId: (x.item_id as string | null) ?? null, batchId: (x.batch_id as string | null) ?? null, rolls: Number(x.rolls), recvM: Number(x.recv_m), recvKg: Number(x.recv_kg), accM: Number(x.acc_m), accKg: Number(x.acc_kg), accRolls: Number(x.acc_rolls), sentM: x.sent_m == null ? null : Number(x.sent_m), kgMissing: Number(x.kg_missing) };
     const price = g.svcCatalog ? await resolveSupplierPrice(db, companyId, g.supplierId, g.svcCatalog, g.itemId) : null;
     // مهمة بوحدة الكيلو لا تحمل أمتاراً: التسعير بالمتر غير ممكن فيها (يُحوَّل للكيلو ولا يُقترح سعر متر)، والتسعير بالكيلو/التوب/المبلغ الثابت ممكن
-    let unit: PricingUnit = price?.pricingUnit ?? g.svcBasis;
+    // سعر السن: مصنعية المتر = عدد السن (للإرسالية والخامة) × سعر السن؛ تُسعَّر الأمتار المستلمة. لا ينطبق على مهمة بالكيلو.
+    let toothCount: number | null = null; let toothPrice: number | null = null;
+    let effPrice = price;
+    if (price?.pricingUnit === 'TOOTH') {
+      toothPrice = price.unitPrice;
+      if (g.itemId && !g.kgJob) {
+        const tc = (await db.query('SELECT tooth_count::float AS n FROM external_job_tooth_counts WHERE job_id=$1 AND fabric_item_id=$2', [g.jobId, g.itemId])).rows[0];
+        toothCount = tc ? Number(tc.n) : null;
+      }
+      effPrice = (toothCount && !g.kgJob) ? { ...price, unitPrice: Math.round(toothCount * price.unitPrice * 10000) / 10000, pricingUnit: 'METER' as PricingUnit } as never : null;
+    }
+    let unit: PricingUnit = (effPrice?.pricingUnit as PricingUnit | undefined) ?? (price?.pricingUnit === 'TOOTH' ? 'METER' : price?.pricingUnit as PricingUnit | undefined) ?? g.svcBasis;
     const unitCoerced = g.kgJob && unit === 'METER';
     if (unitCoerced) unit = 'KG';
     const basis: BillingBasis = price?.billingBasis ?? 'RECEIVED';
@@ -309,14 +323,14 @@ export async function syncBillingLines(db: Db, companyId: string, scope: { jobId
     const defective = unit === 'METER' ? round3(g.recvM - g.accM) : unit === 'KG' ? round3(g.recvKg - g.accKg) : g.rolls - g.accRolls;
     if (!have) {
       await db.query(
-        `INSERT INTO external_service_billing_lines (company_id,supplier_id,job_id,job_service_id,fabric_item_id,batch_id,pricing_unit,billing_basis,rolls,sent_qty,received_qty,accepted_qty,defective_qty,billable_qty,suggested_price,suggested_currency,status,exclude_note)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
-        [companyId, g.supplierId, g.jobId, g.svcId, g.itemId, g.batchId, unit, basis, g.rolls, q.sent, q.received, q.accepted, defective, billable, (unitCoerced ? null : price?.unitPrice ?? null), (unitCoerced ? null : price?.currencyCode ?? null),
-          g.legacyStatus === 'FULL' ? 'EXCLUDED' : 'PENDING', g.legacyStatus === 'FULL' ? 'مفوترة بالكامل بالبرنامج القديم (حسب بيانات الاستلام المرحّل)' : null]);
+        `INSERT INTO external_service_billing_lines (company_id,supplier_id,job_id,job_service_id,fabric_item_id,batch_id,pricing_unit,billing_basis,rolls,sent_qty,received_qty,accepted_qty,defective_qty,billable_qty,suggested_price,suggested_currency,status,exclude_note,tooth_count,tooth_unit_price)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+        [companyId, g.supplierId, g.jobId, g.svcId, g.itemId, g.batchId, unit, basis, g.rolls, q.sent, q.received, q.accepted, defective, billable, (unitCoerced ? null : effPrice?.unitPrice ?? null), (unitCoerced ? null : effPrice?.currencyCode ?? null),
+          g.legacyStatus === 'FULL' ? 'EXCLUDED' : 'PENDING', g.legacyStatus === 'FULL' ? 'مفوترة بالكامل بالبرنامج القديم (حسب بيانات الاستلام المرحّل)' : null, toothCount, toothPrice]);
     } else if (have.status === 'PENDING') {
       await db.query(
-        `UPDATE external_service_billing_lines SET pricing_unit=$2,billing_basis=$3,rolls=$4,sent_qty=$5,received_qty=$6,accepted_qty=$7,defective_qty=$8,billable_qty=CASE WHEN override_reason IS NULL THEN $9 ELSE billable_qty END,suggested_price=$10,suggested_currency=$11 WHERE id=$1`,
-        [have.id, unit, basis, g.rolls, q.sent, q.received, q.accepted, defective, billable, (unitCoerced ? null : price?.unitPrice ?? null), (unitCoerced ? null : price?.currencyCode ?? null)]);
+        `UPDATE external_service_billing_lines SET pricing_unit=$2,billing_basis=$3,rolls=$4,sent_qty=$5,received_qty=$6,accepted_qty=$7,defective_qty=$8,billable_qty=CASE WHEN override_reason IS NULL THEN $9 ELSE billable_qty END,suggested_price=$10,suggested_currency=$11,tooth_count=$12,tooth_unit_price=$13 WHERE id=$1`,
+        [have.id, unit, basis, g.rolls, q.sent, q.received, q.accepted, defective, billable, (unitCoerced ? null : effPrice?.unitPrice ?? null), (unitCoerced ? null : effPrice?.currencyCode ?? null), toothCount, toothPrice]);
     }
   }
 }
@@ -337,7 +351,7 @@ export async function listBillingLines(db: Db, companyId: string, f: BillingFilt
   }
   return (await db.query(
     `SELECT b.id, b.status, b.supplier_id, s.name AS supplier_name, b.job_id, j.job_no, j.job_kind, j.legacy_dispatch_no, j.legacy_billing_status, j.legacy_billing_note, bt.id AS batch_id, bt.dye_paper_no AS supplier_paper_no, bt.received_at::text AS received_at,
-            b.job_service_id, js.name AS service_name, js.service_id AS service_catalog_id, b.fabric_item_id, i.name AS item_name, i.internal_code AS item_code, b.pricing_unit, b.billing_basis, b.rolls,
+            b.job_service_id, js.name AS service_name, js.service_id AS service_catalog_id, b.fabric_item_id, i.name AS item_name, i.internal_code AS item_code, b.tooth_count::float AS tooth_count, b.tooth_unit_price::float AS tooth_unit_price, b.pricing_unit, b.billing_basis, b.rolls,
             b.sent_qty::float AS sent_qty, b.received_qty::float AS received_qty, b.accepted_qty::float AS accepted_qty, b.defective_qty::float AS defective_qty, b.billable_qty::float AS billable_qty, b.override_reason,
             b.suggested_price::float AS suggested_price, b.suggested_currency, b.unit_price::float AS unit_price, b.currency_code, b.total::float AS total, b.exclude_note, b.invoice_id, inv.invoice_no AS invoice_no, inv.supplier_invoice_no
        FROM external_service_billing_lines b JOIN external_jobs j ON j.id=b.job_id AND j.company_id=b.company_id JOIN suppliers s ON s.id=b.supplier_id
@@ -626,9 +640,9 @@ export async function supplierExternalSummary(db: Db, companyId: string, supplie
             (SELECT count(*)::int FROM external_job_return_batches b WHERE b.job_id=j.id AND b.company_id=j.company_id) AS batches,
             (SELECT string_agg(DISTINCT js.name, '، ') FROM external_job_services js WHERE js.job_id=j.id) AS services,
             (SELECT COALESCE(sum(l.sent_length_m * COALESCE(p.default_waste_pct,0) / 100.0)::float,0) FROM external_job_lines l LEFT JOIN external_job_preparation_types p ON p.id=j.preparation_type_id WHERE l.job_id=j.id AND l.company_id=j.company_id AND l.line_status<>'CANCELLED') AS expected_waste_m
-       FROM external_jobs j WHERE j.company_id=$1 AND j.supplier_id=$2 AND j.document_status='CONFIRMED' AND j.job_kind IN ('PROCESSING','LEGACY_RECEIPT') AND j.sent_date BETWEEN $3::date AND $4::date ORDER BY j.sent_date DESC, j.job_no DESC LIMIT 500`, [companyId, supplierId, from, to])).rows
-    .map((j) => ({ ...j, remaining_m: j.job_kind === 'LEGACY_RECEIPT' ? null : Math.max(0, Number(j.sent_m) - Number(j.returned_m) - Number(j.shortage_m)),
-      late: !j.closed && j.job_kind !== 'LEGACY_RECEIPT' && j.due_date != null && j.due_date < new Date().toISOString().slice(0, 10) }));
+       FROM external_jobs j WHERE j.company_id=$1 AND j.supplier_id=$2 AND j.document_status='CONFIRMED' AND j.job_kind IN ('PROCESSING','LEGACY_RECEIPT','YARN_JOB') AND j.sent_date BETWEEN $3::date AND $4::date ORDER BY j.sent_date DESC, j.job_no DESC LIMIT 500`, [companyId, supplierId, from, to])).rows
+    .map((j) => ({ ...j, remaining_m: j.job_kind === 'LEGACY_RECEIPT' || j.job_kind === 'YARN_JOB' ? null : Math.max(0, Number(j.sent_m) - Number(j.returned_m) - Number(j.shortage_m)),
+      late: !j.closed && j.job_kind !== 'LEGACY_RECEIPT' && j.job_kind !== 'YARN_JOB' && j.due_date != null && j.due_date < new Date().toISOString().slice(0, 10) }));
   const open = jobs.filter((j) => j.job_kind === 'PROCESSING' && !j.closed);
   const defects = (await db.query(
     `SELECT count(*) FILTER (WHERE q.defective)::int AS defective, count(*) FILTER (WHERE q.defective AND q.resolution='REWORK')::int AS rework, count(*) FILTER (WHERE q.defective AND q.resolution IS NULL)::int AS unresolved, count(*)::int AS total
@@ -687,7 +701,7 @@ export async function externalMfgIndicators(db: Db, companyId: string, financial
             (SELECT COALESCE(sum(l.sent_length_m),0)::float FROM external_job_lines l JOIN external_jobs j3 ON j3.id=l.job_id WHERE j3.supplier_id=s.id AND j3.company_id=$1 AND l.line_status<>'CANCELLED') AS sent_m,
             count(DISTINCT j.id) FILTER (WHERE j.due_date IS NOT NULL AND j.lifecycle_closed_at IS NOT NULL AND j.lifecycle_closed_at::date <= j.due_date)::int AS on_time,
             count(DISTINCT j.id) FILTER (WHERE j.due_date IS NOT NULL AND j.lifecycle_closed_at IS NOT NULL)::int AS closed_with_due
-       FROM suppliers s JOIN external_jobs j ON j.supplier_id=s.id AND j.company_id=$1 AND j.document_status='CONFIRMED' AND j.job_kind IN ('PROCESSING','LEGACY_RECEIPT')
+       FROM suppliers s JOIN external_jobs j ON j.supplier_id=s.id AND j.company_id=$1 AND j.document_status='CONFIRMED' AND j.job_kind IN ('PROCESSING','LEGACY_RECEIPT','YARN_JOB')
        LEFT JOIN external_job_return_lines q ON q.job_id=j.id AND q.company_id=$1 WHERE s.company_id=$1 GROUP BY s.id, s.name ORDER BY s.name LIMIT 50`, [companyId])).rows
     .map((r) => ({ supplierId: r.supplier_id, supplier: r.supplier, jobs: r.jobs, defectPct: r.received_m > 0 ? round2((r.defective_m / r.received_m) * 100) : null, shortagePct: r.sent_m > 0 ? round2((r.shortage_m / r.sent_m) * 100) : null, onTimePct: r.closed_with_due > 0 ? round2((r.on_time / r.closed_with_due) * 100) : null }));
   const out: Record<string, unknown> = { goodsBySupplier: goods, counts, late, rating, financial };
@@ -702,4 +716,22 @@ export async function externalMfgIndicators(db: Db, companyId: string, financial
          JOIN external_job_preparation_types p ON p.id=x.service_id JOIN suppliers s ON s.id=x.supplier_id ORDER BY p.name, x.unit_price LIMIT 300`, [companyId])).rows;
   }
   return out;
+}
+
+/** عدد السن لكل إرسالية وخامة (قابل للتعديل)؛ يُحدِّث السعر المقترح لبنود الفوترة المعلّقة فقط. */
+export async function setJobToothCount(db: PoolClient, companyId: string, userId: string, jobId: string, raw: unknown) {
+  const input = z.object({ items: z.array(z.object({ fabricItemId: uuid, toothCount: z.coerce.number().finite().positive().max(100000).nullable() }).strict()).min(1).max(100) }).strict().parse(raw);
+  const job = (await db.query('SELECT id, job_kind, fee_posted_at FROM external_jobs WHERE id=$1 AND company_id=$2 FOR UPDATE', [jobId, companyId])).rows[0];
+  if (!job) fail('المهمة غير موجودة', 'NOT_FOUND');
+  for (const it of input.items) {
+    if (!(await db.query('SELECT 1 FROM fabric_items WHERE id=$1 AND company_id=$2', [it.fabricItemId, companyId])).rows.length) fail('الخامة غير موجودة', 'NOT_FOUND');
+    if (it.toothCount == null) await db.query('DELETE FROM external_job_tooth_counts WHERE job_id=$1 AND fabric_item_id=$2 AND company_id=$3', [jobId, it.fabricItemId, companyId]);
+    else await db.query(`INSERT INTO external_job_tooth_counts(company_id, job_id, fabric_item_id, tooth_count, updated_by) VALUES ($1,$2,$3,$4,$5)
+      ON CONFLICT (job_id, fabric_item_id) DO UPDATE SET tooth_count=EXCLUDED.tooth_count, updated_by=EXCLUDED.updated_by, updated_at=now()`, [companyId, jobId, it.fabricItemId, it.toothCount, userId]);
+  }
+  await syncBillingLines(db, companyId, { jobId });
+  return (await db.query('SELECT t.fabric_item_id, i.name AS item_name, t.tooth_count::float AS tooth_count FROM external_job_tooth_counts t JOIN fabric_items i ON i.id=t.fabric_item_id WHERE t.job_id=$1 AND t.company_id=$2 ORDER BY i.name', [jobId, companyId])).rows;
+}
+export async function listJobToothCounts(db: Db, companyId: string, jobId: string) {
+  return (await db.query('SELECT t.fabric_item_id, i.name AS item_name, t.tooth_count::float AS tooth_count FROM external_job_tooth_counts t JOIN fabric_items i ON i.id=t.fabric_item_id WHERE t.job_id=$1 AND t.company_id=$2 ORDER BY i.name', [jobId, companyId])).rows;
 }

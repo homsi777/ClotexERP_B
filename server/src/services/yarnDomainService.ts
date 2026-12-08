@@ -145,7 +145,11 @@ const returnSchema = z.object({ requestKey: z.string().uuid(), returnedKg: yarnK
   .refine(d => d.returnedKg + d.shortageKg > 0 && (!d.shortageKg || d.approvedShortage), 'اعتمد الفاقد وأدخل كمية صحيحة');
 export async function dispatchYarn(pool: Pool, company: string, user: string, body: unknown) {
   const d = dispatchSchema.parse(body);
-  return yarnTransaction(pool, async db => {
+  return yarnTransaction(pool, db => dispatchYarnTx(db, company, user, d));
+}
+/** نفس منطق إرسال الخيط داخل معاملة قائمة (تستعملها المصنعية الخارجية للنسيج دون مسار موازٍ). */
+export async function dispatchYarnTx(db: PoolClient, company: string, user: string, d: z.infer<typeof dispatchSchema>, externalJobId: string | null = null) {
+  {
     const lot = (await db.query('SELECT * FROM yarn_lots WHERE company_id=$1 AND id=$2 FOR UPDATE',[company,d.lotId])).rows[0];
     if (!lot) yarnFail('لوط الخيط غير موجود',404);
     if ((lot.owner_type === 'COMPANY' ? lot.status !== 'AVAILABLE' : lot.status !== 'RESERVED') || Number(lot.weight_kg) < d.weightKg) yarnFail('رصيد اللوط غير متاح للإرسال',409);
@@ -156,19 +160,22 @@ export async function dispatchYarn(pool: Pool, company: string, user: string, bo
       if(['draft','cancelled','completed'].includes(order.status))yarnFail('يجب ربط الإرسال بطلب عميل مؤكد ومفتوح',409);
       if(lot.owner_type==='CUSTOMER' && lot.owner_customer_id!==order.customer_id)yarnFail('مالك الخيط لا يطابق عميل الطلب',409);
     }
-    const dispatch = (await db.query(`INSERT INTO yarn_external_dispatches(company_id,source_lot_id,supplier_id,owner_type,owner_customer_id,dispatched_kg,request_key,notes,created_by_user_id,customer_order_id)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,[company,lot.id,d.supplierId,lot.owner_type,lot.owner_customer_id,d.weightKg,d.requestKey,d.notes,user,d.customerOrderId??null])).rows[0];
+    const dispatch = (await db.query(`INSERT INTO yarn_external_dispatches(company_id,source_lot_id,supplier_id,owner_type,owner_customer_id,dispatched_kg,request_key,notes,created_by_user_id,customer_order_id,external_job_id)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,[company,lot.id,d.supplierId,lot.owner_type,lot.owner_customer_id,d.weightKg,d.requestKey,d.notes,user,d.customerOrderId??null,externalJobId])).rows[0];
     await db.query('UPDATE yarn_lots SET weight_kg=weight_kg-$3,updated_at=now() WHERE company_id=$1 AND id=$2',[company,lot.id,d.weightKg]);
     await yarnMovement(db,company,user,lot,'EXTERNAL_DISPATCH',-d.weightKg,'YARN_EXTERNAL',dispatch.id,d.notes,lot.warehouse_id,null);
     return dispatch;
-  });
+  }
 }
 export async function returnExternalYarn(pool: Pool, company: string, user: string, dispatchId: string, body: unknown) {
   const d = returnSchema.parse(body);
-  return yarnTransaction(pool, async db => {
+  return yarnTransaction(pool, db => returnExternalYarnTx(db, company, user, dispatchId, d));
+}
+export async function returnExternalYarnTx(db: PoolClient, company: string, user: string, dispatchId: string, d: z.infer<typeof returnSchema>) {
+  {
     const dispatch = (await db.query('SELECT * FROM yarn_external_dispatches WHERE company_id=$1 AND id=$2 FOR UPDATE',[company,dispatchId])).rows[0];
     if (!dispatch) yarnFail('إرسالية الخيط غير موجودة',404);
-    const remaining = Math.round(Number(dispatch.dispatched_kg)*1000) - Math.round(Number(dispatch.returned_kg)*1000) - Math.round(Number(dispatch.shortage_kg)*1000);
+    const remaining = Math.round(Number(dispatch.dispatched_kg)*1000) - Math.round(Number(dispatch.returned_kg)*1000) - Math.round(Number(dispatch.shortage_kg)*1000) - Math.round(Number(dispatch.consumed_kg ?? 0)*1000);
     if (Math.round(d.returnedKg*1000) + Math.round(d.shortageKg*1000) > remaining) yarnFail('المستلم والفاقد يتجاوزان الرصيد الخارجي',409);
     await yarnDestination(db,company,d.warehouseId,d.locationId);
     await yarnReference(db,company,'fabric_colors',d.colorId);
@@ -188,7 +195,7 @@ export async function returnExternalYarn(pool: Pool, company: string, user: stri
     if (d.shortageKg) await yarnMovement(db,company,user,source,'EXTERNAL_SHORTAGE',0,'YARN_EXTERNAL',dispatchId,JSON.stringify({ shortageKg:d.shortageKg,approved:true,notes:d.notes }),null,null);
     await db.query('UPDATE yarn_external_dispatches SET returned_kg=returned_kg+$3,shortage_kg=shortage_kg+$4 WHERE company_id=$1 AND id=$2',[company,dispatchId,d.returnedKg,d.shortageKg]);
     return { id:returnId, resultLotId:lot?.id ?? null, remainingKg:(remaining-Math.round((d.returnedKg+d.shortageKg)*1000))/1000 };
-  });
+  }
 }
 
 // Strict, bounded RFC4180-style CSV parser. Codes are matched exactly, never auto-created.

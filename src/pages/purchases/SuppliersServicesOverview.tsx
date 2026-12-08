@@ -2,16 +2,16 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { listFabricItems, type ApiFabricItem } from '../../lib/api/fabricItemsApi';
 import {
-  addSupplierPriceApi, BASIS_LABEL, listCatalogServices, listSuppliersOverview, putSupplierServices, saveCatalogService, UNIT_LABEL,
-  type BillingBasis, type CatalogService, type PricingUnit, type SupplierOverview,
+  addSupplierPriceApi, BASIS_LABEL, listCatalogServices, listSuppliersOverview, putSupplierServices, saveCatalogService, PRICE_UNIT_LABEL, UNIT_LABEL,
+  type BillingBasis, type CatalogService, type PriceUnit, type SupplierOverview,
 } from '../../lib/api/externalMfgApi';
 
-type Draft = { price: string; currency: string; unit: PricingUnit; basis: BillingBasis };
+type Draft = { price: string; currency: string; unit: PriceUnit; basis: BillingBasis };
 const EMPTY: Draft = { price: '', currency: 'USD', unit: 'METER', basis: 'RECEIVED' };
 
 /** سعر خاص بخامة معينة لخدمة عند مصبغة: يتقدّم على سعر الخدمة العام عند اقتراح سعر الإرسالية. */
 const ItemPriceRow = ({ onSave, existing }: {
-  existing: Array<{ fabric_item_id: string; item_name: string; unit_price: number; currency_code: string; pricing_unit: PricingUnit; billing_basis: BillingBasis; effective_from: string }>;
+  existing: Array<{ fabric_item_id: string; item_name: string; unit_price: number; currency_code: string; pricing_unit: PriceUnit; billing_basis: BillingBasis; effective_from: string }>;
   onSave: (item: { id: string; name: string }, d: Draft) => Promise<void>;
 }) => {
   const [q, setQ] = useState(''); const [hits, setHits] = useState<ApiFabricItem[]>([]); const [item, setItem] = useState<{ id: string; name: string } | null>(null);
@@ -25,7 +25,7 @@ const ItemPriceRow = ({ onSave, existing }: {
     <div className="mt-2 rounded border border-dashed border-indigo-300 bg-white p-2">
       <div className="mb-1 text-xs font-bold text-indigo-800">سعر خاص بخامة معينة (يتقدّم على السعر العام)</div>
       {existing.map((x) => (
-        <div key={`${x.fabric_item_id}${x.effective_from}`} className="text-xs text-slate-700">• {x.item_name}: {x.unit_price} {x.currency_code} / {UNIT_LABEL[x.pricing_unit]} — {BASIS_LABEL[x.billing_basis]}</div>
+        <div key={`${x.fabric_item_id}${x.effective_from}`} className="text-xs text-slate-700">• {x.item_name}: {x.unit_price} {x.currency_code} / {PRICE_UNIT_LABEL[x.pricing_unit]} — {BASIS_LABEL[x.billing_basis]}</div>
       ))}
       <div className="mt-1 flex flex-wrap items-start gap-2">
         <div className="relative">
@@ -38,7 +38,7 @@ const ItemPriceRow = ({ onSave, existing }: {
         </div>
         <input type="number" min="0" step="any" className="w-24 rounded border p-1 text-sm" placeholder="السعر" value={d.price} onChange={(e) => setD({ ...d, price: e.target.value })} />
         <input className="w-16 rounded border p-1 text-sm uppercase" value={d.currency} onChange={(e) => setD({ ...d, currency: e.target.value })} />
-        <select className="rounded border p-1 text-sm" value={d.unit} onChange={(e) => setD({ ...d, unit: e.target.value as PricingUnit })}>{(['METER', 'KG'] as PricingUnit[]).map((u) => <option key={u} value={u}>{UNIT_LABEL[u]}</option>)}</select>
+        <select className="rounded border p-1 text-sm" value={d.unit} onChange={(e) => setD({ ...d, unit: e.target.value as PriceUnit })}>{(['METER', 'KG', 'TOOTH'] as PriceUnit[]).map((u) => <option key={u} value={u}>{PRICE_UNIT_LABEL[u]}</option>)}</select>
         <button type="button" disabled={!item || d.price === '' || !(Number(d.price) >= 0)} className="rounded bg-indigo-700 px-3 py-1 text-xs font-bold text-white disabled:opacity-40"
           onClick={() => { if (!item) return; void onSave(item, d).then(() => { setItem(null); setQ(''); setD(EMPTY); }); }}>حفظ سعر الخامة</button>
       </div>
@@ -105,7 +105,7 @@ export const SuppliersServicesOverview = () => {
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className={v.linked_active ? 'font-bold' : 'text-slate-400 line-through'}>{v.name}</span>
                           <span className="text-xs text-slate-600">
-                            {v.price === undefined ? 'الأسعار بصلاحية المحاسب' : v.price ? `${v.price.unit_price} ${v.price.currency_code} / ${UNIT_LABEL[v.price.pricing_unit]} — ${BASIS_LABEL[v.price.billing_basis]} (من ${v.price.effective_from})` : 'بلا سعر'}
+                            {v.price === undefined ? 'الأسعار بصلاحية المحاسب' : v.price ? `${v.price.unit_price} ${v.price.currency_code} / ${PRICE_UNIT_LABEL[v.price.pricing_unit]} — ${BASIS_LABEL[v.price.billing_basis]} (من ${v.price.effective_from})` : 'بلا سعر'}
                           </span>
                           <button type="button" className="rounded border bg-white px-2 py-0.5 text-xs font-bold"
                             onClick={() => void act(() => putSupplierServices(s.id, [{ serviceId: v.service_id, isActive: !v.linked_active }]), v.linked_active ? 'أُوقفت الخدمة لهذه المصبغة' : 'فُعّلت الخدمة')}>
@@ -115,7 +115,7 @@ export const SuppliersServicesOverview = () => {
                           <div className="mt-2 flex flex-wrap items-center gap-2">
                             <input type="number" min="0" step="any" className="w-24 rounded border p-1" placeholder="السعر" value={d.price} onChange={(e) => setDraft(k, { price: e.target.value })} />
                             <input className="w-16 rounded border p-1 uppercase" value={d.currency} onChange={(e) => setDraft(k, { currency: e.target.value })} />
-                            <select className="rounded border p-1" value={d.unit} onChange={(e) => setDraft(k, { unit: e.target.value as PricingUnit })}>{(Object.keys(UNIT_LABEL) as PricingUnit[]).map((u) => <option key={u} value={u}>{UNIT_LABEL[u]}</option>)}</select>
+                            <select className="rounded border p-1" value={d.unit} onChange={(e) => setDraft(k, { unit: e.target.value as PriceUnit })}>{(Object.keys(PRICE_UNIT_LABEL) as PriceUnit[]).map((u) => <option key={u} value={u}>{PRICE_UNIT_LABEL[u]}</option>)}</select>
                             <select className="rounded border p-1" value={d.basis} onChange={(e) => setDraft(k, { basis: e.target.value as BillingBasis })}>{(Object.keys(BASIS_LABEL) as BillingBasis[]).map((b) => <option key={b} value={b}>{BASIS_LABEL[b]}</option>)}</select>
                             <button type="button" disabled={!(Number(d.price) >= 0) || d.price === ''} className="rounded bg-indigo-700 px-3 py-1 text-xs font-bold text-white disabled:opacity-40"
                               onClick={() => void act(async () => { await addSupplierPriceApi(s.id, { serviceId: v.service_id, unitPrice: Number(d.price), currencyCode: d.currency.trim().toUpperCase(), pricingUnit: d.unit, billingBasis: d.basis }); setDrafts((x) => ({ ...x, [k]: EMPTY })); }, 'حُفظ السعر لهذه المصبغة')}>حفظ السعر</button>

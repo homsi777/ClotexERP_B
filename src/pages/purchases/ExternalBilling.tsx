@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  BASIS_LABEL, createDirectInvoice, createInvoices, excludeBilling, getOpeningBalance, listBilling, listInvoices, listSupplierServicesApi, priceBilling, UNIT_LABEL, voidInvoice,
+  BASIS_LABEL, createDirectInvoice, createInvoices, excludeBilling, getOpeningBalance, listBilling, listInvoices, listSupplierServicesApi, priceBilling, putToothCounts, UNIT_LABEL, voidInvoice,
   type BillingLine, type PricingUnit, type ServiceInvoice, type SupplierServiceLink,
 } from '../../lib/api/externalMfgApi';
 import { SUPPORTED_CURRENCIES } from '../../lib/currency';
@@ -18,6 +18,7 @@ export const ExternalBilling = () => {
   const [edit, setEdit] = useState<Record<string, Edit>>({}), [sel, setSel] = useState<Set<string>>(new Set());
   const [inv, setInv] = useState({ no: '', date: new Date().toISOString().slice(0, 10), notes: '', attachments: '', ack: false, ackOpening: false });
   const [opening, setOpening] = useState<Array<{ currency: string; balance: number }>>([]);
+  const [tooth, setTooth] = useState<Record<string, string>>({});
   const [tab, setTab] = useState<'lines' | 'invoices' | 'direct'>('lines'), [err, setErr] = useState(''), [ok, setOk] = useState(''), [busy, setBusy] = useState(false);
   const load = useCallback(async () => {
     setErr('');
@@ -68,7 +69,18 @@ export const ExternalBilling = () => {
             <td className="p-2 text-center font-mono">{l.sent_qty != null ? nf(l.sent_qty, 1) : '—'}</td><td className="p-2 text-center font-mono">{nf(l.received_qty, 1)}</td><td className="p-2 text-center font-mono">{nf(l.accepted_qty, 1)}</td><td className="p-2 text-center font-mono text-rose-700">{nf(l.defective_qty, 1)}</td>
             <td className="p-2 text-center">{UNIT_LABEL[l.pricing_unit]}<div className="text-[10px] text-slate-500">{BASIS_LABEL[l.billing_basis]}</div></td>
             <td className="p-2">{editable ? <><input type="number" min="0" step="0.001" aria-label="الكمية المستحقة" className="w-24 rounded border p-1 font-mono" value={e.qty} onChange={(ev) => setE(l, { qty: ev.target.value })} />{Number(e.qty) !== l.billable_qty && <input placeholder="سبب الاختلاف (مطلوب)" className="mt-1 w-full rounded border border-amber-400 p-1" value={e.reason} onChange={(ev) => setE(l, { reason: ev.target.value })} />}</> : <span className="font-mono">{nf(l.billable_qty, 1)}</span>}{l.override_reason && <div className="text-[10px] text-amber-700">معدّلة: {l.override_reason}</div>}</td>
-            <td className="p-2 text-center font-mono">{l.suggested_price != null ? `${nf(l.suggested_price, 4)} ${l.suggested_currency}` : <span className="text-slate-400">لا سعر بالدليل</span>}</td>
+            <td className="p-2 text-center font-mono">{l.suggested_price != null ? `${nf(l.suggested_price, 4)} ${l.suggested_currency}` : <span className="text-slate-400">{l.tooth_unit_price != null ? 'أدخل عدد السن' : 'لا سعر بالدليل'}</span>}
+              {l.tooth_unit_price != null && l.fabric_item_id && (
+                <div className="mt-1 rounded bg-indigo-50 p-1 font-sans text-[10px] text-indigo-900">
+                  سعر السن {nf(l.tooth_unit_price, 4)} × عدد السن
+                  {editable && (
+                    <div className="mt-1 flex items-center justify-center gap-1">
+                      <input type="number" min="0" step="0.01" aria-label="عدد السن" className="w-16 rounded border p-0.5 font-mono" value={tooth[l.id] ?? (l.tooth_count != null ? String(l.tooth_count) : '')} onChange={(ev) => setTooth((t) => ({ ...t, [l.id]: ev.target.value }))} />
+                      <button type="button" className="rounded border bg-white px-1 font-bold" onClick={() => void act(async () => { await putToothCounts(l.job_id, [{ fabricItemId: l.fabric_item_id as string, toothCount: Number(tooth[l.id] ?? l.tooth_count) || null }]); setTooth((t) => { const n = { ...t }; delete n[l.id]; return n; }); }, 'حُدِّث عدد السن وسعر المتر المقترح')}>حفظ</button>
+                    </div>
+                  )}
+                </div>
+              )}</td>
             <td className="p-2">{editable ? <><input type="number" min="0" step="0.0001" aria-label="السعر الفعلي" className="w-24 rounded border p-1 font-mono" value={e.price} onChange={(ev) => setE(l, { price: ev.target.value })} /><label className="mt-1 flex items-center gap-1 text-[10px]"><input type="checkbox" checked={e.save} onChange={(ev) => setE(l, { save: ev.target.checked })} />حفظه كسعر المورد</label></> : <span className="font-mono">{nf(l.unit_price, 4)}</span>}</td>
             <td className="p-2">{editable ? <select aria-label="العملة" className="rounded border p-1" value={e.cur} onChange={(ev) => setE(l, { cur: ev.target.value })}>{SUPPORTED_CURRENCIES.map((c) => <option key={c.code}>{c.code}</option>)}</select> : l.currency_code}</td>
             <td className="p-2 text-center font-mono font-bold">{editable ? (Number.isFinite(total) ? nf(total) : '—') : nf(l.total)}</td>

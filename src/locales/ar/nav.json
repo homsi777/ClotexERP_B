@@ -28,6 +28,8 @@
   "invoices.purchases": "فواتير الشراء",
   "invoices.externalBilling": "فواتير وتسعير المصنعية الخارجية",
   "invoices.externalLegacyReceipt": "استلام مصنعية من البرنامج القديم",
+  "invoices.externalYarnJobs": "مصنعية النسيج والدائري (خيوط)",
+  "invoices.externalSellBuy": "بيع مواد لجهة التصنيع وشراء الناتج",
   "invoices.externalServices": "دليل خدمات المصنعية",
   "invoices.externalJobMatching": "تسوية إرساليات المصنعية",
   "invoices.externalJobs": "مهام خارجية",

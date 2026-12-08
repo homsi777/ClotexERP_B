@@ -213,6 +213,12 @@ async function suggestSlipPrices(pool: Pool, companyId: string, supplierId: stri
       `SELECT unit_price::text, currency_code, pricing_unit, fabric_item_id FROM supplier_service_prices
         WHERE company_id=$1 AND supplier_id=$2 AND service_id=$3 AND (fabric_item_id IS NULL OR fabric_item_id=$4) AND effective_from <= current_date
         ORDER BY (fabric_item_id IS NOT NULL) DESC, effective_from DESC, created_at DESC LIMIT 1`, [companyId, supplierId, sv.service_id, sv.item_id])).rows[0];
+    if (pr && pr.pricing_unit === 'TOOTH') {
+      // سعر السن × عدد السن (للإرسالية والخامة) = مصنعية المتر
+      const tc = (await pool.query<{ n: string }>(`SELECT t.tooth_count::text AS n FROM external_job_tooth_counts t JOIN intake_dispatch_slips s ON s.external_job_id=t.job_id WHERE s.id=$1 AND t.fabric_item_id=$2`, [slipId, sv.item_id])).rows[0];
+      if (!tc) continue;
+      pr.unit_price = String(Math.round(Number(tc.n) * Number(pr.unit_price) * 10000) / 10000); pr.pricing_unit = 'METER';
+    }
     if (!pr || (pr.pricing_unit !== 'METER' && pr.pricing_unit !== 'KG')) continue;
     const k = `${sv.item_name}|${pr.pricing_unit}|${pr.currency_code}`;
     const cur = out.get(k) ?? { itemName: sv.item_name, pricingUnit: pr.pricing_unit as 'METER' | 'KG', unitPrice: 0, currency: pr.currency_code, services: [], itemSpecific: false };

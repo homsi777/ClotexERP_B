@@ -28,6 +28,8 @@
   "invoices.purchases": "Alış Faturaları",
   "invoices.externalBilling": "Fason faturalama",
   "invoices.externalLegacyReceipt": "Eski programdan fason kabul",
+  "invoices.externalYarnJobs": "Örme/dokuma fason (iplik)",
+  "invoices.externalSellBuy": "Malzeme satışı ve ürün alımı",
   "invoices.externalServices": "Fason hizmet rehberi",
   "invoices.externalJobMatching": "Fason İrsaliye Mutabakatı",
   "invoices.externalJobs": "Harici İşler",

@@ -225,6 +225,8 @@ const Topbar = () => {
         { labelKey: 'invoices.externalJobMatching', to: '/purchases/external-job-matching' },
         { labelKey: 'invoices.externalBilling', to: '/purchases/external-billing' },
         { labelKey: 'invoices.externalLegacyReceipt', to: '/purchases/external-legacy-receipt' },
+        { labelKey: 'invoices.externalYarnJobs', to: '/purchases/external-yarn-jobs' },
+        { labelKey: 'invoices.externalSellBuy', to: '/purchases/external-sell-buy' },
         { labelKey: 'invoices.externalServices', to: '/purchases/external-services' },
         { labelKey: 'invoices.exchange', to: '/invoices/exchange' },
         { labelKey: 'invoices.returns', to: '/invoices/returns' },

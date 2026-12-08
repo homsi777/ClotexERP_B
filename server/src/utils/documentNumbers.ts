@@ -24,7 +24,9 @@ type SequentialDocumentKind =
   | 'CUT_DISPATCH'
   | 'STOCKTAKE'
   | 'EXTERNAL_SERVICE_INVOICE'
-  | 'LEGACY_EXTERNAL_RECEIPT';
+  | 'LEGACY_EXTERNAL_RECEIPT'
+  | 'YARN_EXTERNAL_JOB'
+  | 'SELL_BUY_ORDER';
 
 const SEQUENTIAL_DOCUMENTS: Record<
   SequentialDocumentKind,
@@ -46,6 +48,8 @@ const SEQUENTIAL_DOCUMENTS: Record<
   STOCKTAKE: { prefix: 'ST', width: 7, table: 'stocktake_sessions', column: 'session_no' },
   EXTERNAL_SERVICE_INVOICE: { prefix: 'XI', width: 7, table: 'external_service_invoices', column: 'invoice_no' },
   LEGACY_EXTERNAL_RECEIPT: { prefix: 'LX', width: 7, table: 'external_jobs', column: 'job_no' },
+  YARN_EXTERNAL_JOB: { prefix: 'YJ', width: 7, table: 'external_jobs', column: 'job_no' },
+  SELL_BUY_ORDER: { prefix: 'SB', width: 7, table: 'external_sell_buy_orders', column: 'order_no' },
 };
 
 /** أرقام طلبيات العملاء — أرقام فقط (1، 2، 3…) مع دعم التسلسل القديم CO0000001 */

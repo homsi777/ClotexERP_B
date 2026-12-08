@@ -141,8 +141,8 @@ export const yarnLotRoutes: FastifyPluginAsync = async (app) => {
     const params:unknown[]=[req.user!.companyId]; const filters=['d.company_id=$1'];
     if(q.ownerType) {params.push(q.ownerType);filters.push(`d.owner_type=$${params.length}`);}
     if(q.ownerCustomerId) {params.push(q.ownerCustomerId);filters.push(`d.owner_customer_id=$${params.length}`);}
-    if(q.openOnly==='true') filters.push('d.dispatched_kg>d.returned_kg+d.shortage_kg');
-    const r=await getPool().query(`SELECT d.*,o.order_no AS customer_order_no,y.barcode,y.lot_no,i.name AS item_name,s.name AS supplier_name,c.name AS owner_name,d.dispatched_kg-d.returned_kg-d.shortage_kg AS remaining_kg,count(*) OVER()::int AS total
+    if(q.openOnly==='true') filters.push('d.dispatched_kg>d.returned_kg+d.shortage_kg+d.consumed_kg');
+    const r=await getPool().query(`SELECT d.*,o.order_no AS customer_order_no,y.barcode,y.lot_no,i.name AS item_name,s.name AS supplier_name,c.name AS owner_name,d.dispatched_kg-d.returned_kg-d.shortage_kg-d.consumed_kg AS remaining_kg,count(*) OVER()::int AS total
       FROM yarn_external_dispatches d LEFT JOIN customer_orders o ON o.id=d.customer_order_id AND o.company_id=d.company_id JOIN yarn_lots y ON y.id=d.source_lot_id AND y.company_id=d.company_id JOIN fabric_items i ON i.id=y.item_id LEFT JOIN suppliers s ON s.id=d.supplier_id LEFT JOIN customers c ON c.id=d.owner_customer_id WHERE ${filters.join(' AND ')} ORDER BY d.created_at DESC LIMIT 100 OFFSET $${params.length+1}`,[...params,(q.page-1)*100]);
     return reply.send({ok:true,data:r.rows,total:r.rows[0]?.total ?? 0});
   });

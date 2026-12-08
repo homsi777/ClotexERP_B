@@ -4,9 +4,12 @@ import { getPool } from '../db/pool.js';
 import { authenticateRequest } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { canManageCatalog, canPrices, canSeeFinancial } from '../services/externalMfgAccess.js';
+import { canYarn } from '../services/yarnPermissions.js';
+import { createYarnJob, getYarnJob, listYarnJobs, receiveYarnJob } from '../services/externalYarnJobService.js';
+import { closeSellBuyOrder, createSellBuyOrder, getSellBuyOrder, linkSellBuyDoc, listSellBuyOrders, unlinkSellBuyDoc } from '../services/externalSellBuyService.js';
 import {
   addSupplierPrice, bulkLinkSupplierServices, createDirectServiceInvoice, createLegacyReceipt, listSuppliersWithoutServices, listProcessingSuppliersOverview, supplierOpeningBalance, createServiceInvoices, externalMfgIndicators, getLegacyReceiptEnabled, listBillingLines, listServiceInvoices, listSupplierCategories, listSupplierPrices,
-  listSupplierServices, priceBillingLines, saveSupplierCategory, setBillingExcluded, setLegacyReceiptEnabled, setSupplierCategories, setSupplierServices, supplierExternalSummary, voidServiceInvoice,
+  listSupplierServices, listJobToothCounts, setJobToothCount, priceBillingLines, saveSupplierCategory, setBillingExcluded, setLegacyReceiptEnabled, setSupplierCategories, setSupplierServices, supplierExternalSummary, voidServiceInvoice,
 } from '../services/externalMfgService.js';
 
 function handle(reply: FastifyReply, e: unknown) {
@@ -105,6 +108,69 @@ export const supplierExternalRoutes: FastifyPluginAsync = async (app) => {
   app.post('/legacy-receipt', auth, async (req, reply) => {
     if (!canReceive(req)) return deny(reply);
     try { return reply.status(201).send({ ok: true, data: await tx((c) => createLegacyReceipt(c, req.user!.companyId, req.user!.sub, req.body)) }); } catch (e) { return handle(reply, e); }
+  });
+
+  // ── مصنعية النسيج/الدائري: إرسال خيوط من اللوتات القائمة واستلام قماش ناتج على دفعات ──
+  const yarnCosts = (req: FastifyRequest) => isFinancial(req);
+  app.post('/yarn-jobs', auth, async (req, reply) => {
+    if (!canReceive(req) || !canYarn(req.user, 'external')) return deny(reply);
+    try { return reply.status(201).send({ ok: true, data: await tx((c) => createYarnJob(c, req.user!.companyId, req.user!.sub, req.body)) }); } catch (e) { return handle(reply, e); }
+  });
+  app.get('/yarn-jobs', auth, async (req, reply) => {
+    if (!canReceive(req)) return deny(reply);
+    try { return reply.send({ ok: true, data: await tx((c) => listYarnJobs(c, req.user!.companyId)) }); } catch (e) { return handle(reply, e); }
+  });
+  app.get('/yarn-jobs/:id', auth, async (req, reply) => {
+    if (!canReceive(req)) return deny(reply);
+    try {
+      const d = await tx((c) => getYarnJob(c, req.user!.companyId, idParam(req)));
+      if (!yarnCosts(req)) d.batches = d.batches.map((b: Record<string, unknown>) => ({ ...b, yarn_cost: null, cost_currency: null }));
+      return reply.send({ ok: true, data: d });
+    } catch (e) { return handle(reply, e); }
+  });
+  app.post('/yarn-jobs/:id/receive', auth, async (req, reply) => {
+    if (!canReceive(req)) return deny(reply);
+    const body = (req.body ?? {}) as { yarn?: Array<{ wasteKg?: number }> };
+    const waste = (body.yarn ?? []).some((y) => Number(y.wasteKg ?? 0) > 0);
+    if (!canYarn(req.user, 'external') || (waste && !canYarn(req.user, 'settlement'))) return deny(reply);
+    try {
+      const d = await tx((c) => receiveYarnJob(c, req.user!.companyId, req.user!.sub, idParam(req), req.body));
+      return reply.status(201).send({ ok: true, data: yarnCosts(req) ? d : { ...d, yarnCost: null, unitCost: null, costCurrency: null } });
+    } catch (e) { return handle(reply, e); }
+  });
+  // عدد السن لكل إرسالية وخامة (للتسعير بالسن)
+  app.get('/jobs/:id/tooth-counts', auth, async (req, reply) => {
+    if (!isFinancial(req) && !canReceive(req)) return deny(reply);
+    try { return reply.send({ ok: true, data: await tx((c) => listJobToothCounts(c, req.user!.companyId, idParam(req))) }); } catch (e) { return handle(reply, e); }
+  });
+  app.put('/jobs/:id/tooth-counts', auth, async (req, reply) => {
+    if (!isFinancial(req)) return deny(reply);
+    try { return reply.send({ ok: true, data: await tx((c) => setJobToothCount(c, req.user!.companyId, req.user!.sub, idParam(req), req.body)) }); } catch (e) { return handle(reply, e); }
+  });
+  // ── بيع المواد لجهة التصنيع ثم شراء الناتج ──
+  app.get('/sell-buy', auth, async (req, reply) => {
+    if (!isFinancial(req)) return deny(reply);
+    try { return reply.send({ ok: true, data: await tx((c) => listSellBuyOrders(c, req.user!.companyId)) }); } catch (e) { return handle(reply, e); }
+  });
+  app.post('/sell-buy', auth, async (req, reply) => {
+    if (!isFinancial(req)) return deny(reply);
+    try { return reply.status(201).send({ ok: true, data: await tx((c) => createSellBuyOrder(c, req.user!.companyId, req.user!.sub, req.body)) }); } catch (e) { return handle(reply, e); }
+  });
+  app.get('/sell-buy/:id', auth, async (req, reply) => {
+    if (!isFinancial(req)) return deny(reply);
+    try { return reply.send({ ok: true, data: await tx((c) => getSellBuyOrder(c, req.user!.companyId, idParam(req))) }); } catch (e) { return handle(reply, e); }
+  });
+  app.post('/sell-buy/:id/docs', auth, async (req, reply) => {
+    if (!isFinancial(req)) return deny(reply);
+    try { return reply.status(201).send({ ok: true, data: await tx((c) => linkSellBuyDoc(c, req.user!.companyId, req.user!.sub, idParam(req), req.body)) }); } catch (e) { return handle(reply, e); }
+  });
+  app.delete('/sell-buy/:id/docs/:docId', auth, async (req, reply) => {
+    if (!isFinancial(req)) return deny(reply);
+    try { await tx((c) => unlinkSellBuyDoc(c, req.user!.companyId, idParam(req), (req.params as { docId: string }).docId)); return reply.send({ ok: true }); } catch (e) { return handle(reply, e); }
+  });
+  app.post('/sell-buy/:id/close', auth, async (req, reply) => {
+    if (!isFinancial(req)) return deny(reply);
+    try { await tx((c) => closeSellBuyOrder(c, req.user!.companyId, idParam(req))); return reply.send({ ok: true }); } catch (e) { return handle(reply, e); }
   });
 };
 

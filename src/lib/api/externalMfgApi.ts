@@ -3,6 +3,9 @@ import { apiFetch } from './client';
 export type PricingUnit = 'METER' | 'KG' | 'ROLL' | 'FIXED';
 export type BillingBasis = 'SENT' | 'RECEIVED' | 'ACCEPTED' | 'AGREED';
 export const UNIT_LABEL: Record<PricingUnit, string> = { METER: 'متر', KG: 'كيلو', ROLL: 'توب', FIXED: 'مبلغ ثابت' };
+/** وحدات سعر المورد: «السن» = سعر السن × عدد السن (يُحدَّد لكل إرسالية وخامة) = مصنعية المتر. */
+export type PriceUnit = PricingUnit | 'TOOTH';
+export const PRICE_UNIT_LABEL: Record<PriceUnit, string> = { ...UNIT_LABEL, TOOTH: 'سن (سعر السن × عدد السن)' };
 export const BASIS_LABEL: Record<BillingBasis, string> = { SENT: 'الكمية المرسلة', RECEIVED: 'الكمية المستلمة', ACCEPTED: 'الكمية المقبولة', AGREED: 'الكمية المتفق عليها' };
 
 export type MaterialDomain = 'FABRIC' | 'YARN' | 'BOTH';
@@ -18,7 +21,7 @@ export interface CatalogService { id: string; name: string; code: string | null;
 export interface BillingLine {
   id: string; status: 'PENDING' | 'PRICED' | 'INVOICED' | 'EXCLUDED'; supplier_id: string; supplier_name: string; job_id: string; job_no: string; job_kind: string; legacy_dispatch_no: string | null; legacy_billing_status: string | null; legacy_billing_note: string | null;
   supplier_paper_no: string | null; received_at: string | null; service_name: string; item_name: string | null; item_code: string | null; pricing_unit: PricingUnit; billing_basis: BillingBasis; rolls: number;
-  sent_qty: number | null; received_qty: number; accepted_qty: number; defective_qty: number; billable_qty: number; override_reason: string | null; suggested_price: number | null; suggested_currency: string | null;
+  sent_qty: number | null; received_qty: number; accepted_qty: number; defective_qty: number; billable_qty: number; override_reason: string | null; suggested_price: number | null; suggested_currency: string | null; fabric_item_id?: string | null; tooth_count?: number | null; tooth_unit_price?: number | null;
   unit_price: number | null; currency_code: string | null; total: number | null; exclude_note: string | null; invoice_id: string | null; invoice_no: string | null; supplier_invoice_no: string | null;
 }
 export interface ServiceInvoice { id: string; invoice_no: string; source?: 'BILLING' | 'DIRECT'; unlinked_reason?: string | null; supplier_id: string; supplier_name: string; supplier_invoice_no: string; supplier_invoice_date: string; currency_code: string; total: number; status: 'POSTED' | 'VOIDED'; lines: number; created_at: string }
@@ -34,7 +37,7 @@ export const getSupplierFile = async (supplierId: string) => (await apiFetch<{ o
 export const putSupplierCategories = (supplierId: string, categoryIds: string[]) => apiFetch<{ ok: boolean }>(`${P}/suppliers/${supplierId}/categories`, send('PUT', { categoryIds }));
 export const putSupplierServices = (supplierId: string, items: Array<{ serviceId: string; isActive: boolean }>) => apiFetch<{ ok: boolean }>(`${P}/suppliers/${supplierId}/services`, send('PUT', { items }));
 export const getSupplierPrices = async (supplierId: string) => (await apiFetch<{ ok: boolean; data: { current: PriceRow[]; history: PriceRow[] } }>(`${P}/suppliers/${supplierId}/prices`)).data;
-export const addSupplierPriceApi = (supplierId: string, b: { serviceId: string; fabricItemId?: string | null; unitPrice: number; currencyCode: string; pricingUnit: PricingUnit; billingBasis: BillingBasis; effectiveFrom?: string; notes?: string }) => apiFetch<{ ok: boolean }>(`${P}/suppliers/${supplierId}/prices`, send('POST', b));
+export const addSupplierPriceApi = (supplierId: string, b: { serviceId: string; fabricItemId?: string | null; unitPrice: number; currencyCode: string; pricingUnit: PriceUnit; billingBasis: BillingBasis; effectiveFrom?: string; notes?: string }) => apiFetch<{ ok: boolean }>(`${P}/suppliers/${supplierId}/prices`, send('POST', b));
 export const getSupplierSummary = async (supplierId: string, from?: string, to?: string) =>
   apiFetch<{ ok: boolean; data: Record<string, any>; canPrice: boolean }>(`${P}/suppliers/${supplierId}/summary?${from ? `from=${from}&` : ''}${to ? `to=${to}` : ''}`);
 export const createLegacyReceiptApi = (b: unknown) => apiFetch<{ ok: boolean; data: { jobId: string; jobNo: string; batchId: string; duplicate: boolean; rollIds?: string[] } }>(`${P}/legacy-receipt`, send('POST', b));
@@ -60,6 +63,38 @@ export const createDirectInvoice = async (b: { supplierId: string; supplierInvoi
   (await apiFetch<{ ok: boolean; data: { id: string; invoiceNo: string; currency: string; total: number } }>(`${B}/direct-invoices`, send('POST', b))).data;
 
 export interface SupplierOverviewService { service_id: string; name: string; code: string | null; linked_active: boolean; price?: SupplierOverviewPrice | null; item_prices?: Array<SupplierOverviewPrice & { fabric_item_id: string; item_name: string }> }
-export interface SupplierOverviewPrice { unit_price: number; currency_code: string; pricing_unit: PricingUnit; billing_basis: BillingBasis; effective_from: string }
+export interface SupplierOverviewPrice { unit_price: number; currency_code: string; pricing_unit: PriceUnit; billing_basis: BillingBasis; effective_from: string }
 export interface SupplierOverview { id: string; name: string; code: string; is_active: boolean; services: SupplierOverviewService[] }
 export const listSuppliersOverview = async () => (await apiFetch<{ ok: boolean; data: SupplierOverview[] }>(`${P}/suppliers-overview`)).data;
+
+// ───── مصنعية النسيج/الدائري (خيوط → قماش) ─────
+export type YarnProcessKind = 'WEAVING' | 'CIRCULAR' | 'OTHER';
+export const PROCESS_LABEL: Record<YarnProcessKind, string> = { WEAVING: 'نسيج', CIRCULAR: 'دائري', OTHER: 'أخرى' };
+export interface YarnJobRow { id: string; job_no: string; supplier_name: string; process_kind: YarnProcessKind | null; qty_unit: 'M' | 'KG'; sent_date: string; remaining_kg: number }
+export interface YarnJobDispatch { id: string; barcode: string; lot_no: string | null; item_name: string; owner_type: string; dispatched_kg: number; consumed_kg: number; returned_kg: number; waste_kg: number; remaining_kg: number }
+export interface YarnJobBatch { id: string; dye_paper_no: string | null; received_at: string; rolls: number; qty: number; yarn_cost: number | null; cost_currency: string | null }
+export interface YarnJobDetail { job: { id: string; job_no: string; supplier_id: string; supplier_name: string; process_kind: YarnProcessKind | null; qty_unit: 'M' | 'KG'; sent_date: string; notes: string | null }; dispatches: YarnJobDispatch[]; batches: YarnJobBatch[] }
+export const createYarnJobApi = (b: { requestKey: string; supplierId: string; processKind: YarnProcessKind; qtyUnit: 'M' | 'KG'; serviceIds: string[]; notes?: string; issues: Array<{ lotId: string; weightKg: number }> }) =>
+  apiFetch<{ ok: boolean; data: { jobId: string; jobNo: string; duplicate: boolean } }>(`${P}/yarn-jobs`, send('POST', b)).then((r) => r.data);
+export const listYarnJobsApi = async () => (await apiFetch<{ ok: boolean; data: YarnJobRow[] }>(`${P}/yarn-jobs`)).data;
+export const getYarnJobApi = async (id: string) => (await apiFetch<{ ok: boolean; data: YarnJobDetail }>(`${P}/yarn-jobs/${id}`)).data;
+export interface YarnReceiveLine { itemId: string; lengthM: number; weightKg?: number | null; entryBasis: 'LENGTH' | 'WEIGHT'; colorName?: string; colorCode?: string; widthCm?: number | null; gsm?: number | null; barcode?: string; defective?: boolean; notes?: string }
+export const receiveYarnJobApi = (id: string, b: { requestId: string; supplierReceiptNo: string; destinationWarehouseId: string; notes?: string; yarn: Array<{ dispatchId: string; consumedKg: number; returnedKg: number; wasteKg: number }>; lines: YarnReceiveLine[] }) =>
+  apiFetch<{ ok: boolean; data: { batchId: string; duplicate: boolean; rollIds: string[]; yarnCost: number | null; unitCost: number | null; costCurrency: string | null } }>(`${P}/yarn-jobs/${id}/receive`, send('POST', b)).then((r) => r.data);
+export const getToothCounts = async (jobId: string) => (await apiFetch<{ ok: boolean; data: Array<{ fabric_item_id: string; item_name: string; tooth_count: number }> }>(`${P}/jobs/${jobId}/tooth-counts`)).data;
+export const putToothCounts = (jobId: string, items: Array<{ fabricItemId: string; toothCount: number | null }>) => apiFetch<{ ok: boolean }>(`${P}/jobs/${jobId}/tooth-counts`, send('PUT', { items }));
+
+// ───── بيع المواد لجهة التصنيع ثم شراء الناتج ─────
+export interface SellBuyRow { id: string; order_no: string; status: 'OPEN' | 'CLOSED'; process_kind: string | null; supplier_name: string; created_at: string; sales_docs: number; purchase_docs: number }
+export interface SellBuyDetail {
+  order: { id: string; order_no: string; status: 'OPEN' | 'CLOSED'; process_kind: string | null; notes: string | null; supplier_id: string; supplier_name: string };
+  docs: Array<{ id: string; doc_type: 'SALES' | 'PURCHASE'; invoice_id: string; invoice_no: string; invoice_date: string; currency_code: string; total_amount: number; document_status: string; customer_name: string | null }>;
+  sold: Array<{ name: string; is_yarn: boolean; qty: number; unit: string; amount: number }>; bought: Array<{ name: string; qty: number; unit: string; amount: number }>;
+  totals: { soldQty: number; soldAmount: number; boughtQty: number; boughtAmount: number };
+}
+export const listSellBuy = async () => (await apiFetch<{ ok: boolean; data: SellBuyRow[] }>(`${P}/sell-buy`)).data;
+export const createSellBuy = (b: { supplierId: string; processKind: string; notes?: string }) => apiFetch<{ ok: boolean; data: { id: string; orderNo: string } }>(`${P}/sell-buy`, send('POST', b)).then((r) => r.data);
+export const getSellBuy = async (id: string) => (await apiFetch<{ ok: boolean; data: SellBuyDetail }>(`${P}/sell-buy/${id}`)).data;
+export const linkSellBuyDocApi = (id: string, b: { docType: 'SALES' | 'PURCHASE'; invoiceNo: string }) => apiFetch<{ ok: boolean }>(`${P}/sell-buy/${id}/docs`, send('POST', b));
+export const unlinkSellBuyDocApi = (id: string, docId: string) => apiFetch<{ ok: boolean }>(`${P}/sell-buy/${id}/docs/${docId}`, { method: 'DELETE' });
+export const closeSellBuyApi = (id: string) => apiFetch<{ ok: boolean }>(`${P}/sell-buy/${id}/close`, { method: 'POST', body: '{}' });
