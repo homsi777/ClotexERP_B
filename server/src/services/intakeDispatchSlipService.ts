@@ -194,25 +194,30 @@ export async function getDispatchSlipWithLines(
   return { slip, lines: linesRes.rows, suggestedPrices: await suggestSlipPrices(pool, companyId, slip.supplier_id, id) };
 }
 
-/** سعر مقترح لكل متر/كيلو = مجموع أسعار الخدمات المنفَّذة على الإرسالية كما هي مسعّرة عند هذه المصبغة (للاقتراح فقط؛ يُعدَّل يدوياً). */
-async function suggestSlipPrices(pool: Pool, companyId: string, supplierId: string | null, slipId: string) {
-  if (!supplierId) return [] as Array<{ pricingUnit: 'METER' | 'KG'; unitPrice: number; currency: string; services: string[] }>;
-  const svc = await pool.query<{ service_id: string; name: string }>(
-    `SELECT DISTINCT js.service_id, js.name FROM intake_dispatch_slip_lines l
+export interface SlipPriceSuggestion { itemName: string; pricingUnit: 'METER' | 'KG'; unitPrice: number; currency: string; services: string[]; itemSpecific: boolean }
+
+/** سعر مقترح لكل خامة = مجموع أسعار الخدمات المنفَّذة على أتوابها عند هذه المصبغة: السعر الخاص بالخامة إن وُجد وإلا العام للخدمة (للاقتراح فقط؛ يُعدَّل يدوياً). */
+async function suggestSlipPrices(pool: Pool, companyId: string, supplierId: string | null, slipId: string): Promise<SlipPriceSuggestion[]> {
+  if (!supplierId) return [];
+  const svc = await pool.query<{ item_id: string; item_name: string; service_id: string; name: string }>(
+    `SELECT DISTINCT fr.item_id, fi.name AS item_name, js.service_id, js.name FROM intake_dispatch_slip_lines l
+       JOIN fabric_rolls fr ON fr.id = l.fabric_roll_id
+       JOIN fabric_items fi ON fi.id = fr.item_id
        JOIN external_job_return_lines rl ON rl.result_roll_id = l.fabric_roll_id
        JOIN external_job_return_line_services rls ON rls.return_line_id = rl.id
        JOIN external_job_services js ON js.id = rls.service_id
       WHERE l.slip_id=$1 AND js.service_id IS NOT NULL`, [slipId]);
-  const out = new Map<string, { pricingUnit: 'METER' | 'KG'; unitPrice: number; currency: string; services: string[] }>();
+  const out = new Map<string, SlipPriceSuggestion>();
   for (const sv of svc.rows) {
-    const pr = (await pool.query<{ unit_price: string; currency_code: string; pricing_unit: string }>(
-      `SELECT unit_price::text, currency_code, pricing_unit FROM supplier_service_prices
-        WHERE company_id=$1 AND supplier_id=$2 AND service_id=$3 AND fabric_item_id IS NULL AND effective_from <= current_date
-        ORDER BY effective_from DESC, created_at DESC LIMIT 1`, [companyId, supplierId, sv.service_id])).rows[0];
+    const pr = (await pool.query<{ unit_price: string; currency_code: string; pricing_unit: string; fabric_item_id: string | null }>(
+      `SELECT unit_price::text, currency_code, pricing_unit, fabric_item_id FROM supplier_service_prices
+        WHERE company_id=$1 AND supplier_id=$2 AND service_id=$3 AND (fabric_item_id IS NULL OR fabric_item_id=$4) AND effective_from <= current_date
+        ORDER BY (fabric_item_id IS NOT NULL) DESC, effective_from DESC, created_at DESC LIMIT 1`, [companyId, supplierId, sv.service_id, sv.item_id])).rows[0];
     if (!pr || (pr.pricing_unit !== 'METER' && pr.pricing_unit !== 'KG')) continue;
-    const k = `${pr.pricing_unit}|${pr.currency_code}`;
-    const cur = out.get(k) ?? { pricingUnit: pr.pricing_unit as 'METER' | 'KG', unitPrice: 0, currency: pr.currency_code, services: [] };
+    const k = `${sv.item_name}|${pr.pricing_unit}|${pr.currency_code}`;
+    const cur = out.get(k) ?? { itemName: sv.item_name, pricingUnit: pr.pricing_unit as 'METER' | 'KG', unitPrice: 0, currency: pr.currency_code, services: [], itemSpecific: false };
     cur.unitPrice = Math.round((cur.unitPrice + Number(pr.unit_price)) * 10000) / 10000; cur.services.push(sv.name);
+    if (pr.fabric_item_id) cur.itemSpecific = true;
     out.set(k, cur);
   }
   return [...out.values()];

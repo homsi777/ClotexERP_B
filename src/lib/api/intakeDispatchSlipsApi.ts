@@ -42,7 +42,7 @@ export interface ApiIntakeDispatchSlipLine {
   billable_qty?: string | null;
 }
 
-export interface SuggestedSlipPrice { pricingUnit: 'METER' | 'KG'; unitPrice: number; currency: string; services: string[] }
+export interface SuggestedSlipPrice { itemName: string; pricingUnit: 'METER' | 'KG'; unitPrice: number; currency: string; services: string[]; itemSpecific: boolean }
 
 export async function listIntakeDispatchSlips(): Promise<ApiIntakeDispatchSlip[]> {
   const res = await apiFetch<{ ok: boolean; data: ApiIntakeDispatchSlip[] }>('/api/intake-dispatch-slips');

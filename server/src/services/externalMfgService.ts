@@ -585,13 +585,15 @@ export async function listProcessingSuppliersOverview(db: Db, companyId: string,
        JOIN external_job_preparation_types p ON p.id=l.service_id AND p.company_id=l.company_id WHERE l.company_id=$1 ORDER BY p.sort_order, p.name`, [companyId])).rows;
   const prices = withPrices ? (await db.query(
     `SELECT DISTINCT ON (x.supplier_id, x.service_id, COALESCE(x.fabric_item_id, '${ZERO}'::uuid)) x.supplier_id, x.service_id, x.fabric_item_id, x.unit_price::float AS unit_price, x.currency_code, x.pricing_unit, x.billing_basis, x.effective_from::text AS effective_from
-       FROM supplier_service_prices x WHERE x.company_id=$1 AND x.effective_from <= current_date AND x.fabric_item_id IS NULL
+       FROM supplier_service_prices x WHERE x.company_id=$1 AND x.effective_from <= current_date
       ORDER BY x.supplier_id, x.service_id, COALESCE(x.fabric_item_id, '${ZERO}'::uuid), x.effective_from DESC, x.created_at DESC`, [companyId])).rows : [];
+  const itemNames = new Map<string, string>(withPrices ? (await db.query(`SELECT id, name FROM fabric_items WHERE company_id=$1 AND id IN (SELECT fabric_item_id FROM supplier_service_prices WHERE company_id=$1 AND fabric_item_id IS NOT NULL)`, [companyId])).rows.map((r: any) => [r.id as string, r.name as string] as [string, string]) : []);
   return sups.map((s) => ({
     ...s,
     services: links.filter((l) => l.supplier_id === s.id).map((l) => ({
       service_id: l.service_id, name: l.name, code: l.code, linked_active: l.linked_active,
-      price: withPrices ? (prices.find((p) => p.supplier_id === s.id && p.service_id === l.service_id) ?? null) : undefined,
+      price: withPrices ? (prices.find((p) => p.supplier_id === s.id && p.service_id === l.service_id && !p.fabric_item_id) ?? null) : undefined,
+      item_prices: withPrices ? prices.filter((p) => p.supplier_id === s.id && p.service_id === l.service_id && p.fabric_item_id).map((p) => ({ ...p, item_name: itemNames.get(p.fabric_item_id) ?? '' })) : undefined,
     })),
   }));
 }

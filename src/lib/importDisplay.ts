@@ -37,10 +37,13 @@ export function displayInventoryMaterialCode(roll: {
   const internal = stripMaterialNamePrefix(stripImportLevelPrefix(roll.internal_code));
   const supplier = stripImportLevelPrefix(roll.supplier_code_item);
   // Shared source codes can carry a generated suffix to keep items distinct.
-  if (supplier && internal.startsWith(`${supplier}-`) &&
-      /^[0-9a-f]{12}$/i.test(internal.slice(supplier.length + 1))) {
+  // لاحقة المرحلة (-RAW/-FIN/-RAW2) تُضاف داخلياً لفكّ تصادم الكود بين الخام والجاهز ولا تُعرض للمستخدم.
+  const noStage = internal.replace(/-(RAW|FIN)\d*$/i, '');
+  if (supplier && noStage.startsWith(`${supplier}-`) &&
+      /^[0-9a-f]{12}$/i.test(noStage.slice(supplier.length + 1))) {
     return supplier;
   }
+  if (supplier && noStage === supplier && noStage !== internal) return supplier;
   if (internal && !isGeneratedImportInternalCode(internal)) return internal;
   return supplier;
 }

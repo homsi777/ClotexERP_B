@@ -32,6 +32,11 @@ assert.equal(displayInventoryMaterialCode({
   supplier_code_item: 'PLAIN',
 }), 'PLAIN');
 assert.equal(displayInventoryMaterialCode({
+  internal_code: 'PLAIN-567bad9ea41e-RAW',
+  supplier_code_item: 'PLAIN',
+}), 'PLAIN');
+assert.equal(displayInventoryMaterialCode({ internal_code: 'PLAIN-RAW2', supplier_code_item: 'PLAIN' }), 'PLAIN');
+assert.equal(displayInventoryMaterialCode({
   internal_code: 'PLAIN-MOSCOW',
   supplier_code_item: 'PLAIN',
 }), 'PLAIN-MOSCOW');

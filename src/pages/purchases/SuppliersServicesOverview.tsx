@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { listFabricItems, type ApiFabricItem } from '../../lib/api/fabricItemsApi';
 import {
   addSupplierPriceApi, BASIS_LABEL, listCatalogServices, listSuppliersOverview, putSupplierServices, saveCatalogService, UNIT_LABEL,
   type BillingBasis, type CatalogService, type PricingUnit, type SupplierOverview,
@@ -7,6 +8,43 @@ import {
 
 type Draft = { price: string; currency: string; unit: PricingUnit; basis: BillingBasis };
 const EMPTY: Draft = { price: '', currency: 'USD', unit: 'METER', basis: 'RECEIVED' };
+
+/** سعر خاص بخامة معينة لخدمة عند مصبغة: يتقدّم على سعر الخدمة العام عند اقتراح سعر الإرسالية. */
+const ItemPriceRow = ({ onSave, existing }: {
+  existing: Array<{ fabric_item_id: string; item_name: string; unit_price: number; currency_code: string; pricing_unit: PricingUnit; billing_basis: BillingBasis; effective_from: string }>;
+  onSave: (item: { id: string; name: string }, d: Draft) => Promise<void>;
+}) => {
+  const [q, setQ] = useState(''); const [hits, setHits] = useState<ApiFabricItem[]>([]); const [item, setItem] = useState<{ id: string; name: string } | null>(null);
+  const [d, setD] = useState<Draft>(EMPTY);
+  useEffect(() => {
+    if (item || q.trim().length < 2) { setHits([]); return; }
+    const h = setTimeout(() => { void listFabricItems({ search: q.trim(), status: 'active', pageSize: 12 }).then((r) => setHits(r.data)).catch(() => setHits([])); }, 250);
+    return () => clearTimeout(h);
+  }, [q, item]);
+  return (
+    <div className="mt-2 rounded border border-dashed border-indigo-300 bg-white p-2">
+      <div className="mb-1 text-xs font-bold text-indigo-800">سعر خاص بخامة معينة (يتقدّم على السعر العام)</div>
+      {existing.map((x) => (
+        <div key={`${x.fabric_item_id}${x.effective_from}`} className="text-xs text-slate-700">• {x.item_name}: {x.unit_price} {x.currency_code} / {UNIT_LABEL[x.pricing_unit]} — {BASIS_LABEL[x.billing_basis]}</div>
+      ))}
+      <div className="mt-1 flex flex-wrap items-start gap-2">
+        <div className="relative">
+          <input className="w-52 rounded border p-1 text-sm" placeholder="ابحث عن الخامة بالاسم أو الكود" value={item ? item.name : q} onChange={(e) => { setItem(null); setQ(e.target.value); }} />
+          {hits.length > 0 && (
+            <ul className="absolute z-30 mt-1 max-h-48 w-64 overflow-auto rounded border bg-white text-sm shadow">
+              {hits.map((h) => <li key={h.id} className="cursor-pointer px-2 py-1 hover:bg-blue-50" onMouseDown={() => { setItem({ id: h.id, name: h.name }); setHits([]); }}>{h.name} <span className="text-xs text-slate-400">{h.supplier_code || h.internal_code}</span></li>)}
+            </ul>
+          )}
+        </div>
+        <input type="number" min="0" step="any" className="w-24 rounded border p-1 text-sm" placeholder="السعر" value={d.price} onChange={(e) => setD({ ...d, price: e.target.value })} />
+        <input className="w-16 rounded border p-1 text-sm uppercase" value={d.currency} onChange={(e) => setD({ ...d, currency: e.target.value })} />
+        <select className="rounded border p-1 text-sm" value={d.unit} onChange={(e) => setD({ ...d, unit: e.target.value as PricingUnit })}>{(['METER', 'KG'] as PricingUnit[]).map((u) => <option key={u} value={u}>{UNIT_LABEL[u]}</option>)}</select>
+        <button type="button" disabled={!item || d.price === '' || !(Number(d.price) >= 0)} className="rounded bg-indigo-700 px-3 py-1 text-xs font-bold text-white disabled:opacity-40"
+          onClick={() => { if (!item) return; void onSave(item, d).then(() => { setItem(null); setQ(''); setD(EMPTY); }); }}>حفظ سعر الخامة</button>
+      </div>
+    </div>
+  );
+};
 
 /**
  * كل المصابغ (جهات التجهيز) بخدماتها المرتبطة وسعر كل خدمة عند كل مصبغة على حدة:
@@ -82,6 +120,10 @@ export const SuppliersServicesOverview = () => {
                             <button type="button" disabled={!(Number(d.price) >= 0) || d.price === ''} className="rounded bg-indigo-700 px-3 py-1 text-xs font-bold text-white disabled:opacity-40"
                               onClick={() => void act(async () => { await addSupplierPriceApi(s.id, { serviceId: v.service_id, unitPrice: Number(d.price), currencyCode: d.currency.trim().toUpperCase(), pricingUnit: d.unit, billingBasis: d.basis }); setDrafts((x) => ({ ...x, [k]: EMPTY })); }, 'حُفظ السعر لهذه المصبغة')}>حفظ السعر</button>
                           </div>
+                        )}
+                        {v.linked_active && v.price !== undefined && (
+                          <ItemPriceRow existing={v.item_prices ?? []}
+                            onSave={async (it, dd) => { await act(async () => { await addSupplierPriceApi(s.id, { serviceId: v.service_id, fabricItemId: it.id, unitPrice: Number(dd.price), currencyCode: dd.currency.trim().toUpperCase(), pricingUnit: dd.unit, billingBasis: dd.basis }); }, `حُفظ سعر «${it.name}» لهذه الخدمة`); }} />
                         )}
                       </div>
                     );

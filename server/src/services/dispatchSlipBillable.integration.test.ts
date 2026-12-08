@@ -60,7 +60,17 @@ test('dispatch slip: item code, manual billable qty (meter/kg), supplier-price s
       {
         await q("INSERT INTO external_job_return_line_services(return_line_id,service_id) VALUES ($1,$2)", [rl.id, js]);
         const g2 = await getDispatchSlipWithLines(db as never, co, slip);
-        assert.deepEqual(g2!.suggestedPrices!.map((x) => [x.pricingUnit, x.unitPrice, x.currency]), [['METER', 0.35, 'USD']]);
+        assert.deepEqual(g2!.suggestedPrices!.map((x) => [x.itemName, x.pricingUnit, x.unitPrice, x.currency, x.itemSpecific]), [['POPLIN STRIPE', 'METER', 0.35, 'USD', false]], 'general service price when no item price');
+        // سعر خاص بالخامة يتقدّم على العام؛ وسعر خامة أخرى لا يؤثر
+        const other = (await q("INSERT INTO fabric_items(company_id,internal_code,name) VALUES ($1,'OTH','MASSIMO') RETURNING id", [co]))[0].id;
+        await q("INSERT INTO supplier_service_prices(company_id,supplier_id,service_id,fabric_item_id,unit_price,currency_code,pricing_unit) VALUES ($1,$2,$3,$4,0.9,'USD','METER')", [co, sup, svc, other]);
+        assert.equal((await getDispatchSlipWithLines(db as never, co, slip))!.suggestedPrices![0].unitPrice, 0.35, 'other item price ignored');
+        await q("INSERT INTO supplier_service_prices(company_id,supplier_id,service_id,fabric_item_id,unit_price,currency_code,pricing_unit) VALUES ($1,$2,$3,$4,0.5,'USD','METER')", [co, sup, svc, item]);
+        const g3 = await getDispatchSlipWithLines(db as never, co, slip);
+        assert.deepEqual(g3!.suggestedPrices!.map((x) => [x.unitPrice, x.itemSpecific]), [[0.5, true]], 'item-specific price wins');
+        const { listProcessingSuppliersOverview } = await import('./externalMfgService.js');
+        const ov = (await listProcessingSuppliersOverview(db as never, co, true)).find((x) => x.id === sup)!.services[0] as any;
+        assert.equal(ov.price.unit_price, 0.35); assert.deepEqual(ov.item_prices.map((x: any) => [x.item_name, x.unit_price]).sort(), [['MASSIMO', 0.9], ['POPLIN STRIPE', 0.5]]);
       }
     }
     await db.query('ROLLBACK');

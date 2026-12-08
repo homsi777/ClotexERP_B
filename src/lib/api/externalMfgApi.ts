@@ -59,6 +59,7 @@ export const getOpeningBalance = async (supplierId: string) => (await apiFetch<{
 export const createDirectInvoice = async (b: { supplierId: string; supplierInvoiceNo: string; supplierInvoiceDate: string; currencyCode: string; unlinkedReason: string; notes?: string; attachments?: string[]; lines: Array<{ serviceId: string; description?: string; quantity: number; pricingUnit: PricingUnit; unitPrice: number }> }) =>
   (await apiFetch<{ ok: boolean; data: { id: string; invoiceNo: string; currency: string; total: number } }>(`${B}/direct-invoices`, send('POST', b))).data;
 
-export interface SupplierOverviewService { service_id: string; name: string; code: string | null; linked_active: boolean; price?: { unit_price: number; currency_code: string; pricing_unit: PricingUnit; billing_basis: BillingBasis; effective_from: string } | null }
+export interface SupplierOverviewService { service_id: string; name: string; code: string | null; linked_active: boolean; price?: SupplierOverviewPrice | null; item_prices?: Array<SupplierOverviewPrice & { fabric_item_id: string; item_name: string }> }
+export interface SupplierOverviewPrice { unit_price: number; currency_code: string; pricing_unit: PricingUnit; billing_basis: BillingBasis; effective_from: string }
 export interface SupplierOverview { id: string; name: string; code: string; is_active: boolean; services: SupplierOverviewService[] }
 export const listSuppliersOverview = async () => (await apiFetch<{ ok: boolean; data: SupplierOverview[] }>(`${P}/suppliers-overview`)).data;

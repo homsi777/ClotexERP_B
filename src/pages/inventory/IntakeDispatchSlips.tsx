@@ -349,14 +349,16 @@ export const IntakeDispatchSlips: React.FC = () => {
                   {suggested.length > 0 && (
                     <div className="rounded-lg border border-indigo-200 bg-indigo-50 p-2 text-xs text-indigo-900">
                       {suggested.map((sg) => (
-                        <div key={`${sg.pricingUnit}${sg.currency}`} className="flex flex-wrap items-center gap-2">
-                          <span>سعر المصبغة المقترح ({sg.services.join(' + ')}): <b>{sg.unitPrice} {sg.currency} / {sg.pricingUnit === 'KG' ? 'كغ' : 'متر'}</b></span>
+                        <div key={`${sg.itemName}${sg.pricingUnit}${sg.currency}`} className="flex flex-wrap items-center gap-2 py-0.5">
+                          <span><b>{sg.itemName}</b> — سعر المصبغة المقترح ({sg.services.join(' + ')}، {sg.itemSpecific ? 'سعر خاص بالخامة' : 'سعر الخدمة العام'}): <b>{sg.unitPrice} {sg.currency} / {sg.pricingUnit === 'KG' ? 'كغ' : 'متر'}</b></span>
                           <button type="button" className="rounded border border-indigo-300 bg-white px-2 py-0.5 font-bold"
-                            onClick={() => { const names = [...new Set(lines.map((l) => l.item_name))];
-                              setBasis((p) => ({ ...p, ...Object.fromEntries(names.map((n) => [n, sg.pricingUnit])) }));
-                              setItemPrice((p) => ({ ...p, ...Object.fromEntries(names.map((n) => [n, String(sg.unitPrice)])) })); }}>تطبيق على كل الخامات</button>
+                            onClick={() => { setBasis((p) => ({ ...p, [sg.itemName]: sg.pricingUnit }));
+                              setItemPrice((p) => ({ ...p, [sg.itemName]: String(sg.unitPrice) })); }}>تطبيق</button>
                         </div>
                       ))}
+                      <button type="button" className="mt-1 rounded border border-indigo-300 bg-white px-2 py-0.5 font-bold"
+                        onClick={() => { setBasis((p) => ({ ...p, ...Object.fromEntries(suggested.map((sg) => [sg.itemName, sg.pricingUnit])) }));
+                          setItemPrice((p) => ({ ...p, ...Object.fromEntries(suggested.map((sg) => [sg.itemName, String(sg.unitPrice)])) })); }}>تطبيق كل المقترحات</button>
                     </div>
                   )}
                   {[...new Set(lines.map((l) => l.item_name))].map((g) => {
