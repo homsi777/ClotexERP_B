@@ -187,6 +187,10 @@ export async function postCheckDepositToGl(
     /** عملة القيد (شيك سند بلا سعر صرف): amountUsd يحمل مبلغ الشيك بعملته. */
     ledgerCurrency?: string;
     bankCashboxId: string;
+    /** false = شيك سُجِّل بلا سند (لم تُخصم قيمته): الإيداع هو التحصيل ويُخفِّض ذمة العميل بدل نقل 1104. */
+    deductedAtReceipt?: boolean;
+    partyType?: string | null;
+    partyId?: string | null;
     userId: string | null;
   },
 ): Promise<void> {
@@ -212,6 +216,17 @@ export async function postCheckDepositToGl(
     bankKindRow.rows[0]?.account_kind ?? 'BANK',
   );
   const desc = `إيداع شيك ${input.checkNo}`;
+  const ccyL = input.ledgerCurrency || 'USD';
+
+  let creditLine: { glAccountId: string; debit: number; credit: number; currencyCode: string; description: string; partyType?: string | null; partyId?: string | null };
+  if (input.deductedAtReceipt === false) {
+    // لم تُخصم قيمته عند الاستلام ⇒ يُخفَّض الذمة الآن (تحصيل)، ولا يُمسّ حساب الشيكات تحت التحصيل
+    creditLine = input.partyType === 'CUSTOMER' && input.partyId
+      ? { glAccountId: await getGlAccountIdByKey(client, input.companyId, GL_KEYS.AR), debit: 0, credit: amt, currencyCode: ccyL, description: desc, partyType: 'CUSTOMER', partyId: input.partyId }
+      : { glAccountId: await getGlAccountIdByKey(client, input.companyId, GL_KEYS.SUSPENSE_RECEIPT), debit: 0, credit: amt, currencyCode: ccyL, description: desc };
+  } else {
+    creditLine = { glAccountId: checksId, debit: 0, credit: amt, currencyCode: ccyL, description: desc };
+  }
 
   await insertBalancedJournal(client, {
     companyId: input.companyId,
@@ -221,8 +236,8 @@ export async function postCheckDepositToGl(
     sourceId: input.checkId,
     userId: input.userId,
     lines: [
-      { glAccountId: bankGlId, debit: amt, credit: 0, currencyCode: input.ledgerCurrency || 'USD', description: desc, cashboxId: input.bankCashboxId },
-      { glAccountId: checksId, debit: 0, credit: amt, currencyCode: input.ledgerCurrency || 'USD', description: desc },
+      { glAccountId: bankGlId, debit: amt, credit: 0, currencyCode: ccyL, description: desc, cashboxId: input.bankCashboxId },
+      creditLine,
     ],
   });
 }
@@ -242,6 +257,8 @@ export async function postCheckReturnToGl(
     partyId: string | null;
     /** الحساب البنكي الذي أُودع فيه الشيك إن كان قد أُودع قبل الارتجاع (فيُخرَج المبلغ منه لا من 1104). */
     depositedCashboxId?: string | null;
+    /** false = لم تُخصم قيمته سابقاً؛ ارتجاعه قبل الإيداع لا يُنشأ له قيد أصلاً (يُعالَج في الخدمة). */
+    deductedAtReceipt?: boolean;
     userId: string | null;
   },
 ): Promise<void> {

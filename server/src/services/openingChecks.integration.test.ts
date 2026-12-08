@@ -103,24 +103,68 @@ test('opening cheques: no effect on registration, once-only collection/return, p
     const n = await mk('NORM-1');
     assert.deepEqual([n.check_kind, n.opening_pre_deducted, n.status], ['NORMAL', null, 'RECEIVED']);
 
-    // ── دورة الشيك العادي (ترحيل 234): إيداع ثم ارتجاع بعد الإيداع، وارتجاع قبل الإيداع، بلا تكرار ──
-    await q("UPDATE cashboxes SET current_balance=500 WHERE company_id=$1 AND account_kind='CHECKS'", [co]);
-    const chkBox = async () => Number((await q("SELECT current_balance FROM cashboxes WHERE company_id=$1 AND account_kind='CHECKS'", [co]))[0].current_balance);
+    // ── دورة الشيك العادي (ترحيل 234): الأثر على كشف العميل والبنك وحساب 1104 قبل/بعد كل مرحلة ──
+    const { postVoucherToGl } = await import('./glPostingService.js');
+    const chkBoxId = (await q("SELECT id FROM cashboxes WHERE company_id=$1 AND account_kind='CHECKS'", [co]))[0].id as string;
+    const chkBox = async () => Number((await q('SELECT current_balance FROM cashboxes WHERE id=$1', [chkBoxId]))[0].current_balance);
     const gl1104 = async () => Number((await q(`SELECT COALESCE(sum(l.debit-l.credit),0) AS b FROM journal_lines l JOIN gl_accounts g ON g.id=l.gl_account_id WHERE l.company_id=$1 AND g.code='1104'`, [co]))[0].b);
     const glBank = async () => Number((await q(`SELECT COALESCE(sum(l.debit-l.credit),0) AS b FROM journal_lines l WHERE l.company_id=$1 AND l.cashbox_id=$2`, [co, bank]))[0].b);
-    const n0 = { ar: await arBalance(), g: await gl1104(), gb: await glBank(), bb: await boxBal(bank), cb: await chkBox() };
-    await depositCheck(client, { companyId: co, checkId: n.id, bankCashboxId: bank, depositDate: '2026-12-02', userId: user });
-    assert.deepEqual([await boxBal(bank), await chkBox(), await arBalance(), await gl1104(), await glBank()], [n0.bb + 100, n0.cb - 100, n0.ar, n0.g - 100, n0.gb + 100], 'إيداع عادي: نقل من 1104 إلى البنك ولا أثر على العميل');
-    await assert.rejects(() => depositCheck(client, { companyId: co, checkId: n.id, bankCashboxId: bank, userId: user }), /مستلم/, 'لا إيداع مكرر');
-    await returnCheck(client, { companyId: co, checkId: n.id, userId: user });
-    assert.deepEqual([await boxBal(bank), await arBalance(), await gl1104(), await glBank()], [n0.bb, n0.ar + 100, n0.g - 100, n0.gb], 'ارتجاع بعد الإيداع: يخرج من البنك وتعود الذمة، و1104 لا يتأثر مرتين');
-    await assert.rejects(() => returnCheck(client, { companyId: co, checkId: n.id, userId: user }), /بهذه الحالة/, 'لا ارتجاع مكرر');
-    assert.equal((await q("SELECT count(*)::int n FROM journal_entries WHERE source_type IN ('CHECK_DEPOSIT','CHECK_RETURN') AND source_id=$1", [n.id]))[0].n, 2);
+    const snap = async () => ({ ar: await arBalance(), g: await gl1104(), gb: await glBank(), bb: await boxBal(bank), cb: await chkBox(), je: await jeCount() });
+    // شيك مستلم بسند قبض (تُخصم قيمته من العميل عند الاستلام: مدين 1104 / دائن ذمم)
+    let vseq = 0;
+    const voucherCheck = async (no: string) => {
+      const vid = randomUUID(), vl = randomUUID();
+      await q("INSERT INTO vouchers(id,company_id,voucher_no,voucher_type,party_type,party_id,party_name,amount,currency_code,payment_method,status) VALUES ($1,$2,$3,'RECEIPT','CUSTOMER',$4,'عميل',100,'USD','OTHER','CONFIRMED')", [vid, co, `V-${no}-${++vseq}`, cust]);
+      await q("INSERT INTO voucher_lines(id,company_id,voucher_id,cashbox_id,payment_method,amount,currency_code) VALUES ($1,$2,$3,$4,'CHECK',100,'USD')", [vl, co, vid, chkBoxId]);
+      await postVoucherToGl(client, { companyId: co, voucherId: vid, voucherNo: `V-${no}`, voucherDate: '2026-12-01', voucherType: 'RECEIPT', cashboxLines: [{ cashboxId: chkBoxId, amountUsd: 100 }], currencyCode: 'USD', partyType: 'CUSTOMER', partyId: cust, description: null, userId: user });
+      await q('UPDATE cashboxes SET current_balance=current_balance+100 WHERE id=$1', [chkBoxId]);
+      return mk(no, { sourceVoucherLineId: vl });
+    };
 
-    const n2 = await mk('NORM-2');
-    const m0 = { ar: await arBalance(), g: await gl1104(), cb: await chkBox(), bb: await boxBal(bank) };
-    await returnCheck(client, { companyId: co, checkId: n2.id, userId: user });
-    assert.deepEqual([await arBalance(), await gl1104(), await chkBox(), await boxBal(bank)], [m0.ar + 100, m0.g - 100, m0.cb - 100, m0.bb], 'ارتجاع قبل الإيداع: من 1104 وخزينة الشيكات، لا بنك');
+    // (أ) شيك بسند: الاستلام خفّض الذمة؛ الإيداع نقل 1104→البنك دون لمس العميل؛ الارتجاع بعد الإيداع يعيد الذمة من البنك
+    const base = await snap();
+    const va = await voucherCheck('NV-A');
+    const rcv = await snap();
+    assert.deepEqual([rcv.ar, rcv.g, rcv.cb], [base.ar - 100, base.g + 100, base.cb + 100], 'الاستلام بسند: الذمة -100 و1104 +100');
+    await depositCheck(client, { companyId: co, checkId: va.id, bankCashboxId: bank, depositDate: '2026-12-02', userId: user });
+    const dep = await snap();
+    assert.deepEqual([dep.ar, dep.g, dep.cb, dep.bb, dep.gb], [rcv.ar, base.g, base.cb, rcv.bb + 100, rcv.gb + 100], 'إيداع شيك بسند: نقل فقط، الذمة لا تتغير');
+    await assert.rejects(() => depositCheck(client, { companyId: co, checkId: va.id, bankCashboxId: bank, userId: user }), /مستلم/, 'لا إيداع مكرر');
+    await markCheckCleared(client, { companyId: co, checkId: va.id, userId: user });
+    assert.deepEqual(await snap(), dep, 'التحصيل النهائي: لا قيد جديد ولا أثر');
+
+    const va2 = await voucherCheck('NV-A2');
+    await depositCheck(client, { companyId: co, checkId: va2.id, bankCashboxId: bank, userId: user });
+    const d2 = await snap();
+    await returnCheck(client, { companyId: co, checkId: va2.id, userId: user });
+    const r2 = await snap();
+    assert.deepEqual([r2.ar, r2.bb, r2.gb, r2.g, r2.cb], [d2.ar + 100, d2.bb - 100, d2.gb - 100, d2.g, d2.cb], 'ارتجاع شيك بسند بعد الإيداع: الذمة +100 من البنك، و1104 لا يتأثر');
+    await assert.rejects(() => returnCheck(client, { companyId: co, checkId: va2.id, userId: user }), /بهذه الحالة/, 'لا ارتجاع مكرر');
+
+    // (ب) شيك بسند ارتدّ قبل الإيداع: تعود الذمة ويخرج من 1104 وخزينة الشيكات
+    const bq0 = await snap();
+    const vb = await voucherCheck('NV-B');
+    await returnCheck(client, { companyId: co, checkId: vb.id, userId: user });
+    const b1 = await snap();
+    assert.deepEqual([b1.ar, b1.g, b1.cb, b1.bb], [bq0.ar, bq0.g, bq0.cb, bq0.bb], 'ارتجاع بسند قبل الإيداع: كل شيء يعود لما كان');
+
+    // (ج) شيك مسجَّل مباشرة (لم تُخصم قيمته): التسجيل بلا أثر؛ الإيداع هو التحصيل وهو من يخفّض الذمة؛ الارتجاع بعده يعيدها
+    const c0 = await snap();
+    const nc = await mk('NORM-C');
+    assert.deepEqual(await snap(), c0, 'تسجيل شيك بلا سند: لا أثر');
+    await depositCheck(client, { companyId: co, checkId: nc.id, bankCashboxId: bank, depositDate: '2026-12-03', userId: user });
+    const c1 = await snap();
+    assert.deepEqual([c1.ar, c1.g, c1.cb, c1.bb, c1.gb], [c0.ar - 100, c0.g, c0.cb, c0.bb + 100, c0.gb + 100], 'إيداع شيك بلا سند: الذمة -100 والبنك +100، و1104 وخزينة الشيكات بلا مساس');
+    await returnCheck(client, { companyId: co, checkId: nc.id, userId: user });
+    const c2 = await snap();
+    assert.deepEqual([c2.ar, c2.g, c2.cb, c2.bb, c2.gb], [c0.ar, c0.g, c0.cb, c0.bb, c0.gb], 'ارتجاع شيك بلا سند بعد الإيداع: كل شيء يعود');
+
+    // (د) شيك بلا سند ارتدّ قبل الإيداع: لا قيد ولا حركة ولا زيادة مديونية
+    const d0 = await snap();
+    const nd = await mk('NORM-D');
+    await returnCheck(client, { companyId: co, checkId: nd.id, userId: user });
+    assert.deepEqual(await snap(), d0, 'ارتجاع قبل التحصيل لشيك لم تُخصم قيمته: لا يزيد مديونية العميل ولا أي أثر');
+    assert.equal((await q("SELECT count(*)::int n FROM journal_entries WHERE source_type IN ('CHECK_DEPOSIT','CHECK_RETURN') AND source_id=$1", [nc.id]))[0].n, 2);
     await db.query('ROLLBACK');
   } finally {
     await db.query('ROLLBACK').catch(() => undefined);

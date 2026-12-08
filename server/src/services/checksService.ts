@@ -318,12 +318,14 @@ export async function depositCheck(
   const check = await lockCheck(client, input.companyId, input.checkId);
   if (check.status !== 'RECEIVED') fail('لا يمكن إيداع شيك إلا بحالة «مستلم»', 'INVALID_STATE');
   if (check.check_kind === 'OPENING') return depositOpeningCheck(client, check, input);
+  // شيك سُجِّل مباشرة (بلا سند قبض) لم تُخصم قيمته من العميل ولم يدخل خزينة الشيكات: الإيداع هو التحصيل؛ يُخفَّض الرصيد عندها لا قبلها.
+  const deducted = !!check.voucher_id;
 
   const checksBox = await client.query<{ id: string; account_kind: string; current_balance: string; currency_code: string }>(
     `SELECT id, account_kind, current_balance, currency_code FROM cashboxes WHERE company_id=$1 AND account_kind='CHECKS' ORDER BY (currency_code = $2) DESC, created_at ASC LIMIT 1 FOR UPDATE`,
     [input.companyId, check.currency_code],
   );
-  if (!checksBox.rows.length) fail('لا توجد خزينة شيكات مُعرَّفة بعد — أنشئيها أولاً من شاشة الصناديق', 'VALIDATION');
+  if (deducted && !checksBox.rows.length) fail('لا توجد خزينة شيكات مُعرَّفة بعد — أنشئيها أولاً من شاشة الصناديق', 'VALIDATION');
   const bankBox = await client.query<{ id: string; account_kind: string; current_balance: string; currency_code: string }>(
     `SELECT id, account_kind, current_balance, currency_code FROM cashboxes WHERE id=$1 AND company_id=$2 FOR UPDATE`,
     [input.bankCashboxId, input.companyId],
@@ -334,17 +336,17 @@ export async function depositCheck(
   }
 
   const amount = Number(check.amount);
-  const checksBoxId = checksBox.rows[0].id;
+  const checksBoxId = deducted ? checksBox.rows[0].id : null;
   const bankBoxId = bankBox.rows[0].id;
-  const checksNext = round2(Number(checksBox.rows[0].current_balance) - amount);
+  const checksNext = deducted ? round2(Number(checksBox.rows[0].current_balance) - amount) : 0;
   const bankNext = round2(Number(bankBox.rows[0].current_balance) + amount);
   const depositDate = input.depositDate ?? todayYmd();
 
-  await client.query(`UPDATE cashboxes SET current_balance=$3, updated_at=now() WHERE id=$1 AND company_id=$2`, [checksBoxId, input.companyId, checksNext]);
+  if (deducted) await client.query(`UPDATE cashboxes SET current_balance=$3, updated_at=now() WHERE id=$1 AND company_id=$2`, [checksBoxId, input.companyId, checksNext]);
   await client.query(`UPDATE cashboxes SET current_balance=$3, updated_at=now() WHERE id=$1 AND company_id=$2`, [bankBoxId, input.companyId, bankNext]);
 
   const movNo = generateDocumentNo('MOV');
-  await client.query(
+  if (deducted) await client.query(
     `INSERT INTO cashbox_movements (
        company_id, cashbox_id, movement_no, movement_type, direction, amount, currency_code,
        balance_after, source_type, source_id, source_no, description, created_by_user_id
@@ -368,6 +370,9 @@ export async function depositCheck(
     amountUsd: amount,
     ledgerCurrency: await checkLedgerCurrency(client, input.companyId, check.id, check.currency_code),
     bankCashboxId: bankBoxId,
+    deductedAtReceipt: deducted,
+    partyType: check.party_type,
+    partyId: check.party_id,
     userId: input.userId,
   });
 
@@ -428,6 +433,19 @@ export async function returnCheck(
   }
   const amount = Number(check.amount);
   const returnDate = input.returnDate ?? todayYmd();
+  const deductedAtReceipt = !!check.voucher_id;
+
+  // شيك مسجَّل مباشرة (لم تُخصم قيمته ولم يدخل خزينة الشيكات) وارتدّ قبل الإيداع: لا قيد ولا حركة صندوق ولا أثر على العميل.
+  if (!deductedAtReceipt && check.status === 'RECEIVED') {
+    const closed = await client.query<CheckRow>(
+      `UPDATE checks SET status='RETURNED', updated_at=now() WHERE id=$1 AND company_id=$2
+       RETURNING id, check_no, bank_name, account_holder_name, party_type, party_id, party_name,
+                 amount, currency_code, received_date, due_date, image_data, status, needs_review, check_kind, opening_pre_deducted, created_at, updated_at`,
+      [check.id, input.companyId],
+    );
+    await insertStatusHistory(client, { checkId: check.id, fromStatus: 'RECEIVED', toStatus: 'RETURNED', note: input.note ?? 'ارتجاع قبل الإيداع — لم تُخصم قيمته سابقاً فلا أثر محاسبي', userId: input.userId });
+    return closed.rows[0];
+  }
 
   // إخراج المبلغ من الحساب الذي يحمله حالياً (خزينة الشيكات إن لم يُودَع بعد،
   // أو الحساب البنكي المودَع به إن كان قد أُودع فعلاً).
@@ -474,6 +492,7 @@ export async function returnCheck(
     partyType: check.party_type,
     partyId: check.party_id,
     depositedCashboxId: check.status === 'DEPOSITED' ? fromCashboxId : null,
+    deductedAtReceipt,
     userId: input.userId,
   });
 

@@ -1428,11 +1428,18 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
           </div>}
           {receiptStep === 1 ? (
             <>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
                 <label className="text-sm font-bold text-slate-700">{tj('lifecycle.warehouse')}
                   <select className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-3" value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)}>
                     <option value="">{tj('lifecycle.chooseWarehouse')}</option>
                     {activeWarehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+                  </select>
+                </label>
+                <label className="text-sm font-bold text-slate-700">نوع القماش
+                  <select className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-3" value={entryStage} onChange={(e) => setEntryStage(e.target.value as '' | 'RAW' | 'FINISHED')}>
+                    <option value="">تلقائي حسب نوع المستودع</option>
+                    <option value="RAW">خام</option>
+                    <option value="FINISHED">جاهز</option>
                   </select>
                 </label>
                 <label className="text-sm font-bold text-slate-700">{tj('lifecycle.location')}
