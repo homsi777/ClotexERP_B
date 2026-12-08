@@ -2215,6 +2215,14 @@ const DraftRollsPanel = ({
                 </tr>
               ))}
             </tbody>
+            <tfoot data-testid="draft-totals">
+              <tr className="bg-slate-100 font-bold text-slate-800">
+                <td className="px-3 py-2" colSpan={5}>الإجمالي — {displayedDraftRolls.length} توب</td>
+                <td className="px-3 py-2">{displayedDraftRolls.filter((d) => !d.byWeight).reduce((n, d) => n + (d.lengthType === 'meter' ? d.length : d.length * 0.9144), 0).toFixed(2)} م</td>
+                <td className="px-3 py-2">{displayedDraftRolls.reduce((n, d) => n + (Number(d.weight) || 0), 0).toFixed(2)} كغ</td>
+                <td className="px-3 py-2" colSpan={showForSale ? 3 : 2} />
+              </tr>
+            </tfoot>
           </table>
         </div>
       )}

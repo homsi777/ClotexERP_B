@@ -33,6 +33,11 @@ export interface ApiIntakeDispatchSlipLine {
   length_m: string;
   item_name: string;
   color_name_ar: string | null;
+  color_code?: string | null;
+  lot_no?: string | null;
+  width_cm?: string | null;
+  gsm?: string | null;
+  services?: string | null;
 }
 
 export async function listIntakeDispatchSlips(): Promise<ApiIntakeDispatchSlip[]> {

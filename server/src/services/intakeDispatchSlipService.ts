@@ -38,6 +38,12 @@ export type IntakeDispatchSlipLineRow = {
   length_m: string;
   item_name: string;
   color_name_ar: string | null;
+  color_code?: string | null;
+  lot_no?: string | null;
+  width_cm?: string | null;
+  gsm?: string | null;
+  /** الخدمات المنفَّذة على هذا التوب (استلام مصنعية). */
+  services?: string | null;
 };
 
 /**
@@ -165,7 +171,13 @@ export async function getDispatchSlipWithLines(
   const linesRes = await pool.query<IntakeDispatchSlipLineRow>(
     `SELECT l.id, l.slip_id, l.fabric_roll_id, l.unit_price, l.line_total, l.price_basis,
             COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg) AS weight_kg, fr.entry_basis,
-            fr.barcode, fr.length_m, fi.name AS item_name, fc.name_ar AS color_name_ar
+            fr.barcode, fr.length_m, fi.name AS item_name, fc.name_ar AS color_name_ar, fc.color_code AS color_code,
+            NULLIF(COALESCE(fr.lot_no, CASE WHEN fr.import_batch_id IS NULL THEN fr.batch_no END), '') AS lot_no,
+            fr.width_cm, fr.gsm,
+            (SELECT string_agg(DISTINCT js.name, '، ') FROM external_job_return_lines rl
+               JOIN external_job_return_line_services rls ON rls.return_line_id = rl.id
+               JOIN external_job_services js ON js.id = rls.service_id
+              WHERE rl.result_roll_id = fr.id) AS services
      FROM intake_dispatch_slip_lines l
      JOIN fabric_rolls fr ON fr.id = l.fabric_roll_id
      JOIN fabric_items fi ON fi.id = fr.item_id

@@ -41,6 +41,8 @@ export function renderIntakeDispatchSlipA4Html(opts: {
   const totalValue = lines.reduce((sum, l) => sum + (Number(l.line_total) || 0), 0);
   const anyPriced = lines.some((l) => l.unit_price != null);
 
+  const servicesAll = [...new Set(lines.flatMap((l) => (l.services ? l.services.split('، ') : [])))].join('، ');
+
   const rowsHtml = lines
     .map(
       (line, index) => `
@@ -48,6 +50,8 @@ export function renderIntakeDispatchSlipA4Html(opts: {
       <td class="cell center">${index + 1}</td>
       <td class="cell">${escapeHtml(line.item_name)}</td>
       <td class="cell center">${escapeHtml(line.color_name_ar || '—')}</td>
+      <td class="cell center mono">${escapeHtml(line.color_code || '—')}</td>
+      <td class="cell center mono">${escapeHtml(line.lot_no || '—')}</td>
       <td class="cell center mono">${escapeHtml(line.barcode)}</td>
       <td class="cell center num">${byW(line) ? `${formatNum(kgOf(line))} كغ` : formatNum(line.length_m)}</td>
       <td class="cell center num">${line.unit_price != null ? `${formatNum(line.unit_price, 4)}${line.price_basis === 'KG' ? ' /كغ' : ''}` : '—'}</td>
@@ -109,6 +113,7 @@ export function renderIntakeDispatchSlipA4Html(opts: {
       <div class="row"><span class="lbl">${t('print.date')}:</span><span class="val">${escapeHtml(slip.created_at?.slice(0, 10))}</span></div>
       <div class="row"><span class="lbl">${t('print.supplier')}:</span><span class="val">${escapeHtml(slip.supplier_name)}</span></div>
       <div class="row"><span class="lbl">${t('print.warehouse')}:</span><span class="val">${escapeHtml(slip.warehouse_name)}</span></div>
+      ${servicesAll ? `<div class="row"><span class="lbl">الخدمات المنفَّذة:</span><span class="val">${escapeHtml(servicesAll)}</span></div>` : ''}
     </div>
 
     <table>
@@ -117,6 +122,8 @@ export function renderIntakeDispatchSlipA4Html(opts: {
           <th>#</th>
           <th>${t('colItem')}</th>
           <th>${t('colColor')}</th>
+          <th>كود اللون</th>
+          <th>اللوط</th>
           <th>${t('colBarcode')}</th>
           <th>${anyWeight && !anyLength ? 'الوزن (كغ)' : anyWeight ? `${t('print.colLength')} / الوزن` : t('print.colLength')}</th>
           <th>${t('colUnitPrice')}</th>
@@ -126,7 +133,7 @@ export function renderIntakeDispatchSlipA4Html(opts: {
       <tbody>${rowsHtml}</tbody>
       <tfoot>
         <tr>
-          <td colspan="4">${t('print.totalsLabel', { count: totalRolls })}</td>
+          <td colspan="6">${t('print.totalsLabel', { count: totalRolls })}</td>
           <td class="num">${[anyLength ? formatNum(totalM) : '', anyWeight ? `${formatNum(totalKg)} كغ` : ''].filter(Boolean).join(' + ')}</td>
           <td colspan="2" class="num">${anyPriced ? formatNum(totalValue) : '—'}</td>
         </tr>
