@@ -21,7 +21,9 @@ import {
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
 import { canSeePath } from '../../lib/permissionNav';
 
-type Card = { to: string; icon: React.ElementType; labelKey: string };
+type Card = { to: string; icon: React.ElementType; labelKey: string; /** شرط ظهور إضافي (صلاحية صريحة) فوق canSeePath */ show?: (u: AuthUser | null) => boolean };
+const isAdmin = (u: AuthUser | null) => u?.role === 'admin';
+const hasPerm = (u: AuthUser | null, pred: (p: string) => boolean) => isAdmin(u) || (u?.permissions ?? []).some(pred);
 type Section = { id: string; icon: React.ElementType; titleKey: string; descKey: string; cards: Card[] };
 
 /** كل قسم = شريط أيقونات رئيسي أفقي، وتحته بطاقات الأقسام الفرعية. الصلاحيات والمسارات كما هي. */
@@ -63,6 +65,9 @@ const SECTIONS: Section[] = [
       { to: '/inventory/categories', icon: FolderTree, labelKey: 'inventory.categories' },
       { to: '/inventory/settings', icon: Settings2, labelKey: 'inventory.settings' },
       { to: '/inventory/bulk-pricing', icon: BadgePercent, labelKey: 'inventory.bulkPricing' },
+      { to: '/inventory/taxonomy', icon: FolderTree, labelKey: 'taxonomy', show: (u) => hasPerm(u, (p) => p.startsWith('taxonomy.')) },
+      { to: '/inventory/roll-unit', icon: Settings2, labelKey: 'rollUnit', show: (u) => hasPerm(u, (p) => p === 'inventory.change_roll_unit') },
+      { to: '/inventory/import-audit', icon: ClipboardCheck, labelKey: 'importAudit', show: isAdmin },
     ],
   },
 ];
@@ -75,7 +80,7 @@ export const InventoryHub: React.FC = () => {
     void fetchMe().then(setUser).catch(() => setUser(null));
   }, []);
 
-  const visible = SECTIONS.map((s) => ({ ...s, cards: s.cards.filter((c) => canSeePath(user, c.to)) })).filter((s) => s.cards.length);
+  const visible = SECTIONS.map((s) => ({ ...s, cards: s.cards.filter((c) => canSeePath(user, c.to) && (!c.show || c.show(user))) })).filter((s) => s.cards.length);
   const requested = params.get('tab');
   const active = visible.find((s) => s.id === requested) ?? visible[0];
 

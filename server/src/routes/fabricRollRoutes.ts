@@ -20,6 +20,7 @@ import {
   VALID_STATUSES,
   calcWeight,
   generateBarcode,
+  claimBarcodeIfFree,
   validateStatusTransition,
   type RollStatus,
 } from '../utils/rollHelpers.js';
@@ -1425,11 +1426,9 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
     if (!barcode) {
       barcode = await generateBarcode(pool, companyId);
     } else {
-      const dupCheck = await pool.query(
-        'SELECT id FROM fabric_rolls WHERE company_id=$1 AND barcode=$2',
-        [companyId, barcode],
-      );
-      if (dupCheck.rows.length) return sendError(reply, 409, 'باركود الثوب موجود مسبقاً', 'DUPLICATE');
+      if (!(await claimBarcodeIfFree(pool, companyId, barcode))) {
+        return sendError(reply, 409, `باركود الثوب ${barcode} موجود مسبقاً على توب فعّال`, 'DUPLICATE');
+      }
     }
 
     // Calculate weight

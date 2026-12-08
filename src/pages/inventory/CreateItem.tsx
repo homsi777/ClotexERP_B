@@ -262,18 +262,19 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   // كان سبب ظهور نفس الباركود لكل الأتواب المُدخلة). الحل: نستعلم الخادم مرة
   // واحدة فقط (أول توب)، وبعدها نزيد الرقم محلياً +1 بكل توليد تالٍ — يبقى
   // التحقق النهائي من التفرّد عند الحفظ الحقيقي بالخادم كضمان أخير بأي حال.
-  const nextBarcodeNumberRef = useRef<number | null>(null);
+  // رقم أول باركود حرّ من الخادم (آخر باركود محفوظ + 1). التوليد المحلي = أول رقم حرّ ≥ هذا الرقم غير مستعمل بأي توب
+  // بالمسودة الحالية، فلا تُترك فجوات عند حذف توب أو تعديل باركود يدوياً، ويُعاد استعمال الرقم المحذوف.
+  const serverNextBarcodeRef = useRef<number | null>(null);
+  const draftRollsRef = useRef<DraftRoll[]>([]);
   const generateBarcode = async () => {
     try {
-      if (nextBarcodeNumberRef.current != null) {
-        const next = nextBarcodeNumberRef.current + 1;
-        nextBarcodeNumberRef.current = next;
-        setBarcode(String(next).padStart(7, '0'));
-        return;
+      if (serverNextBarcodeRef.current == null) {
+        serverNextBarcodeRef.current = Number(await getNextRollBarcode());
       }
-      const barcode = await getNextRollBarcode();
-      nextBarcodeNumberRef.current = Number(barcode);
-      setBarcode(barcode);
+      const used = new Set(draftRollsRef.current.map((d) => Number(d.barcode)).filter((n) => Number.isFinite(n)));
+      let next = serverNextBarcodeRef.current;
+      while (used.has(next)) next += 1;
+      setBarcode(String(next).padStart(7, '0'));
     } catch {
       // احتياطي صامت — الخانة تبقى كما هي؛ التوليد التسلسلي الحقيقي بالخادم
       // يعمل بأي حال عند الحفظ لو تُركت فارغة.
@@ -316,6 +317,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   const [sessionRollIds, setSessionRollIds] = useState<string[]>([]);
   const [printWarning, setPrintWarning] = useState('');
   const [draftRolls, setDraftRolls] = useState<DraftRoll[]>([]);
+  draftRollsRef.current = draftRolls;
   // موسم أي تعريف خامة/كود جديد يُنشأ بهذا الإدخال (داخلي). الأكواد المعرَّفة مسبقاً تحتفظ بموسمها ولا يُسأل عنها.
   const [newItemSeason, setNewItemSeason] = useState<FabricSeason>('UNCLASSIFIED');
   const [newItemPatternId, setNewItemPatternId] = useState<string | null>(null);
@@ -1154,14 +1156,16 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       } catch (error) {
         const message =
           error instanceof ApiRequestError && error.statusCode === 409
-            ? t('errors.barcodeExists')
+            ? `${t('errors.barcodeExists')} (${draft.barcode})`
             : (error as { message?: string }).message ?? t('errors.saveFailedGeneric');
+        serverNextBarcodeRef.current = null; // إعادة مزامنة الرقم الحرّ من الخادم عند التوليد التالي
         setSaveError(t('errors.draftRollFailed', { index: i + 1, message }));
         setSaving(false);
         return;
       }
 
       savedCount += 1;
+      serverNextBarcodeRef.current = null; // الرقم الحرّ تغيّر بعد الحفظ
       savedRollIds.push(result.rollId);
       lastPrintInput = result.printInput;
       if (draft.forSale) {

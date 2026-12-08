@@ -31,12 +31,30 @@ export function calcWeight(
  * (مخزون/شراء/مرتجع/مصنعية) لأن كل الأنواع تمر بنفس مسار إنشاء التوب.
  * Format: 7 numeric digits, matching printed sticker and invoice scan policy.
  */
+/**
+ * هل الباركود حرّ؟ باركود توب ملغى/محذوف (INACTIVE وطوله 0) يُعاد استعماله: يُؤرشَف باركوده القديم (~VOID~) ويصير الرقم حراً.
+ * أي توب فعّال (أو غير صفري) يبقى محجوزاً لباركوده.
+ */
+export async function claimBarcodeIfFree(db: DbQuery, companyId: string, barcode: string): Promise<boolean> {
+  const { rows } = await db.query<{ id: string; status: string; length_m: string | null }>(
+    'SELECT id, status, length_m FROM fabric_rolls WHERE company_id=$1 AND barcode=$2',
+    [companyId, barcode],
+  );
+  if (rows.length === 0) return true;
+  if (rows.length === 1 && isReusableInactiveRoll(rows[0].status, rows[0].length_m)) {
+    await archiveFabricRollBarcode(db, companyId, rows[0].id, barcode);
+    return true;
+  }
+  return false;
+}
+
 export async function generateBarcode(db: DbQuery, companyId: string): Promise<string> {
   const maxSequential = await db.query<{ max_barcode: string | null }>(
     `SELECT MAX(barcode)::text AS max_barcode
        FROM fabric_rolls
       WHERE company_id=$1
-        AND barcode ~ '^0[0-9]{6}$'`,
+        AND barcode ~ '^0[0-9]{6}$'
+        AND NOT (status = 'INACTIVE' AND COALESCE(length_m, 0) <= 0)`,
     [companyId],
   );
   const current = Number(maxSequential.rows[0]?.max_barcode ?? 0);
@@ -44,11 +62,7 @@ export async function generateBarcode(db: DbQuery, companyId: string): Promise<s
     const next = current + offset;
     if (next > 999999) break; // النطاق التسلسلي الجديد (0000001–0999999) ممتلئ بالكامل — احتياطي أدناه
     const barcode = String(next).padStart(7, '0');
-    const { rows } = await db.query<{ id: string }>(
-      'SELECT id FROM fabric_rolls WHERE company_id=$1 AND barcode=$2',
-      [companyId, barcode],
-    );
-    if (rows.length === 0) return barcode;
+    if (await claimBarcodeIfFree(db, companyId, barcode)) return barcode;
   }
 
   // احتياطي نادر جداً (قرابة مليون توب لنفس الشركة) — نفس أسلوب التوليد

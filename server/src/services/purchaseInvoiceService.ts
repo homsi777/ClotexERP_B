@@ -6,7 +6,7 @@ import { postPurchaseInvoiceToGl, reversePurchaseInvoiceGl } from './glPostingSe
 import { applyVoucherConfirmation, cancelConfirmedVoucher, insertDraftVoucher } from './voucherCashboxService.js';
 import { invoiceLineSchema, paymentStatuses, quantityToMeters, resolveInvoiceRate } from './salesInvoiceService.js';
 import { getExchangeRateToUsdTx } from './exchangeRateService.js';
-import { calcWeight, generateBarcode, archiveFabricRollBarcode } from '../utils/rollHelpers.js';
+import { calcWeight, generateBarcode, archiveFabricRollBarcode, claimBarcodeIfFree } from '../utils/rollHelpers.js';
 import { generateYarnLotBarcode } from '../routes/yarnLotRoutes.js';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import { matchPurchaseLineAgainstProcessingDispatches } from './externalJobPurchaseMatchingService.js';
@@ -2197,7 +2197,7 @@ export async function receiveFabricRoll(client: PoolClient, companyId: string, u
   const colorId = await findOrCreateColor(client, companyId, colorName, colorCode);
   await ensureFabricCategoryChain(client, companyId, materialName, designCode, colorName, colorCode);
   let barcode = cleanText(p.barcode);
-  if (barcode && (await client.query('SELECT 1 FROM fabric_rolls WHERE company_id=$1 AND barcode=$2', [companyId, barcode])).rows.length) {
+  if (barcode && !(await claimBarcodeIfFree(client, companyId, barcode))) {
     throw Object.assign(new Error(`الباركود ${barcode} مستخدم مسبقاً`), { code: 'VALIDATION' });
   }
   if (!barcode) barcode = await generateBarcode(client, companyId);
