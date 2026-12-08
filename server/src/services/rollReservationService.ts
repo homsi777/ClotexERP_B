@@ -11,7 +11,11 @@ export async function reserveRoll(db:PoolClient,company:string,user:string|null,
   const r=(await db.query('SELECT status, entry_basis FROM fabric_rolls WHERE company_id=$1 AND id=$2 FOR UPDATE',[company,roll])).rows[0];
   if(!r)throw invalid('الرول غير موجود');
   // طلبات العملاء بالأمتار؛ توب الوزن (كيلو) لا يُحجز لها كي لا تُحتسب كيلوغراماته أمتاراً محجوزة (حجز مسودات البيع بالكيلو يبقى مسموحاً)
-  if(r.entry_basis==='WEIGHT'&&owner.type==='CUSTOMER_ORDER_LINE')throw invalid('هذا التوب مُدخل بالوزن (كيلو) وطلبات العملاء تعمل بالأمتار — لا يُحجز لطلب');
+  if(owner.type==='CUSTOMER_ORDER_LINE'){
+    // الوحدتان لا تختلطان: سطر الأوردر بالكيلو يُحجز له توب وزن فقط، والمتر/الياردة لتوب المتر فقط
+    const u=(await db.query('SELECT unit_type FROM customer_order_lines WHERE company_id=$1 AND id=$2',[company,owner.id])).rows[0]?.unit_type;
+    if((u==='kg')!==(r.entry_basis==='WEIGHT'))throw invalid(u==='kg'?'سطر الأوردر بالكيلو — لا يُحجز له توب مُدخل بالمتر':'هذا التوب مُدخل بالوزن (كيلو) — لا يُحجز لسطر أوردر بالمتر. اجعل السطر بالكيلو');
+  }
   const current=await getRollReservation(db,company,roll);
   if(current){
     if(current.reference_type===owner.type&&current.reference_id===owner.id&&r.status==='RESERVED')return;

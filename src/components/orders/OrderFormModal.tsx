@@ -67,6 +67,8 @@ interface FormLine {
   colorName: string;
   /** متر لكل رول */
   metersPerRoll: string;
+  /** السطر بالكيلو (توب مُدخل بالوزن): الكمية بالكيلو وتُحجز له أتواب الوزن فقط. */
+  byKg?: boolean;
   /** عدد الرول */
   rollCount: string;
   /** إجمالي الأمتار (محسوب) */
@@ -151,6 +153,7 @@ const toFormLine = (row: CustomerOrderLine): FormLine => {
     row.metersPerRoll != null && row.metersPerRoll > 0 ? row.metersPerRoll : len / rollCount;
   const synced = syncLineQuantities({
     id: row.id,
+    byKg: row.unitType === 'kg',
     scanBarcode: row.referenceBarcode ?? '',
     fabricCode: row.rollNo || row.dsamNumber || '',
     colorCode: row.colorCode,
@@ -640,7 +643,7 @@ export function OrderFormModal({
         note: item.note.trim() || undefined,
         imageUrl: item.imageUrl?.trim() || undefined,
         referenceBarcode: item.scanBarcode.trim() || undefined,
-        unitType: 'meter' as const,
+        unitType: (item.byKg ? 'kg' : 'meter') as 'meter' | 'kg',
       };
     });
     return {
@@ -1084,6 +1087,10 @@ export function OrderFormModal({
                             className={`${inputClass(Boolean(lengthError))} min-w-[4.5rem]`}
                             dir="ltr"
                           />
+                          <label className="mt-0.5 flex items-center gap-1 text-[10px] font-bold text-slate-500">
+                            <input type="checkbox" checked={Boolean(item.byKg)} onChange={(e) => patchLine(item.id, { byKg: e.target.checked })} />
+                            بالكيلو
+                          </label>
                         </td>
                         <td className="p-1.5">
                           <input

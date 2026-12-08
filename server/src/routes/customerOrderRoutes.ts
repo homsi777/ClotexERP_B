@@ -46,7 +46,7 @@ const orderLineSchema = z.object({
   note: optionalString,
   imageUrl: optionalString,
   referenceBarcode: optionalString,
-  unitType: z.enum(['meter', 'yard']).optional().default('meter'),
+  unitType: z.enum(['meter', 'yard', 'kg']).optional().default('meter'),
 });
 
 const orderBodySchema = z.object({

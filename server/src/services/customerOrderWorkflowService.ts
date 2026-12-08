@@ -12,8 +12,8 @@ export async function orderInventoryWorkflow(db:PoolClient,company:string,orderI
   const externalByLine=await externalOrderLineSummaries(db,company,orderId);
   const result=[];
   for(const line of lines){
-    const rolls=(await db.query(`SELECT r.id,r.barcode,r.length_m::float,w.id AS warehouse_id,w.name AS warehouse_name,w.fabric_stage,
-      r.status,c.color_code,c.name_ar AS color_name,f.name AS material_name,r.created_at,
+    const allRolls=(await db.query(`SELECT r.id,r.barcode,r.length_m::float,w.id AS warehouse_id,w.name AS warehouse_name,w.fabric_stage,
+      r.status,r.entry_basis,c.color_code,c.name_ar AS color_name,f.name AS material_name,r.created_at,
       own.reference_type,own.reference_id,
       EXISTS(SELECT 1 FROM external_job_return_lines q WHERE q.company_id=r.company_id AND q.result_roll_id=r.id AND q.defective AND q.resolution IS NULL) AS quality_hold,
       EXISTS(SELECT 1 FROM external_job_lines e WHERE e.company_id=r.company_id AND e.roll_id=r.id AND e.line_status='SENT') AS external_pending
@@ -27,6 +27,8 @@ export async function orderInventoryWorkflow(db:PoolClient,company:string,orderI
       AND ((NULLIF($5,'') IS NOT NULL AND c.color_code=$5) OR ($5='' AND NULLIF($6,'') IS NOT NULL AND c.name_ar=$6)
         OR ($5='' AND $6='' AND r.color_id IS NULL)) ORDER BY r.created_at,r.id`,
       [company,line.roll_no??'',line.dsam_number??'',line.material_name,line.color_code??'',line.color_name??''])).rows;
+    // وحدتان منفصلتان: سطر بالكيلو يرى أتواب الوزن فقط، وسطر المتر/الياردة يرى أتواب المتر فقط (لا خلط ولا تحويل)
+    const rolls=allRolls.filter(r=>(line.unit_type==='kg')===(r.entry_basis==='WEIGHT'));
     const sum=(filter:(r:typeof rolls[number])=>boolean)=>Math.round(rolls.filter(filter).reduce((n,r)=>n+Number(r.length_m),0)*1000)/1000;
     const ready=(r:typeof rolls[number])=>!r.quality_hold&&!r.external_pending&&r.fabric_stage==='FINISHED';
     const available=sum(r=>ready(r)&&r.status==='AVAILABLE'&&!r.reference_id);
@@ -48,7 +50,7 @@ export async function orderInventoryWorkflow(db:PoolClient,company:string,orderI
     const phases=[...new Set(production.map(p=>String(p.phase)))];
     const phase=remaining<=0.0005?'DELIVERED':reserved>=remaining?'READY':externalJobs.some(j=>j.pending>0)?'EXTERNAL_PROCESSING':externalJobs.some(j=>j.qualityPending>0)?'QUALITY':phases.length>1?'MULTIPLE':phases[0]??(available>=remaining?'READY':'STOCK_CHECK');
     result.push({id:line.id,materialName:line.material_name,designCode:line.roll_no||line.dsam_number,colorCode:line.color_code,colorName:line.color_name,
-      defaultSpecification,phase,orderedMeters:ordered,fulfilledMeters:fulfilled,remainingMeters:remaining,availableMeters:available,reservedMeters:reserved,shortageMeters:shortage,
+      defaultSpecification,phase,unit:line.unit_type==='kg'?'kg':'meter',orderedMeters:ordered,fulfilledMeters:fulfilled,remainingMeters:remaining,availableMeters:available,reservedMeters:reserved,shortageMeters:shortage,
       rawMeters:sum(r=>!r.quality_hold&&!r.external_pending&&r.fabric_stage==='RAW'&&r.status==='AVAILABLE'),
       externalJobs,externalMeters:Math.round(externalJobs.reduce((n,j)=>n+j.pending,0)*1000)/1000,qualityPendingMeters:sum(r=>r.quality_hold),
       unclassifiedMeters:sum(r=>!r.quality_hold&&!r.external_pending&&!r.fabric_stage&&r.status==='AVAILABLE'),

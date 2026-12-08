@@ -236,7 +236,7 @@ export interface CustomerOrderLine {
   /** قيمة مسح الباركود في خانة الخامة / مرجع */
   referenceBarcode?: string;
   /** وحدة الكمية في length */
-  unitType?: 'meter' | 'yard';
+  unitType?: 'meter' | 'yard' | 'kg';
 }
 
 export interface CustomerOrderMetadata {
