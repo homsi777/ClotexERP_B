@@ -64,7 +64,7 @@ export default function TaxonomyManager() {
 
   const guard = async (fn: () => Promise<void>) => {
     setBusy(true); setMsg(null);
-    try { await fn(); } catch (e) { setMsg({ ok: false, text: (e as Error).message || 'فشلت العملية' }); } finally { setBusy(false); }
+    try { await fn(); } catch (e) { const m = (e as Error).message || 'فشلت العملية'; setMsg({ ok: false, text: /403|forbidden|غير مصرح|صلاحية/i.test(m) ? `${m} — حسابك لا يملك صلاحيات «إدارة التصنيفات» (taxonomy.*). ادخل بحساب مدير النظام أو اطلب منحك الصلاحية من شاشة الصلاحيات.` : m }); } finally { setBusy(false); }
   };
   const loadTree = useCallback(() => guard(async () => setTree(await taxonomyApi.tree(stage))), [stage]);
   useEffect(() => { void loadTree(); }, [loadTree]);

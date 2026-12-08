@@ -1090,9 +1090,15 @@ function VariantsTab({ onOpenBulkBarcode }: VariantsTabProps) {
 
   return (
     <div className="max-w-7xl mx-auto space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold text-slate-900">{t('page.title')}</h2>
-        <p className="text-slate-500 mt-1">{t('page.subtitle')}</p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-bold text-slate-900">{t('page.title')}</h2>
+          <p className="text-slate-500 mt-1">{t('page.subtitle')}</p>
+        </div>
+        <Link to="/inventory/taxonomy" data-testid="open-taxonomy-manager"
+          className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-black text-white shadow hover:bg-indigo-700">
+          إدارة التصنيف — تعديل / دمج / نقل أتواب / قرارات التعارض
+        </Link>
       </div>
 
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
