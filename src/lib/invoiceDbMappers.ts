@@ -78,6 +78,7 @@ function mapLineToInvoiceItem(l: Record<string, unknown>): InvoiceItem {
     String(l.item_supplier_code ?? '').trim();
   const itemInternalCode = displayItemCode(String(l.item_internal_code ?? '').trim());
   return {
+    lineId: l.id != null ? String(l.id) : undefined,
     fabricId: rollId || String(l.id ?? ''),
     quantity: numFromDb(l.quantity),
     unitType: unit,

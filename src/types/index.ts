@@ -132,6 +132,8 @@ export interface Invoice {
 }
 
 export interface InvoiceItem {
+  /** معرّف سطر الفاتورة بقاعدة البيانات (لتعديل ملاحظة السطر من الكشف) */
+  lineId?: string;
   fabricId: string;
   quantity: number; // in yards or meters based on preference, or kg for yarn lines
   unitType: 'yard' | 'meter' | 'kg';

@@ -9,6 +9,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { calculateFabricInvoiceSummary, FabricInvoiceSummaryLine, isLineReturned } from '../../lib/fabricInvoiceSummary';
 import {
   getSalesInvoice,
+  saveInvoiceLineNotes,
   listSalesInvoices,
   confirmSalesInvoice,
   deleteSalesInvoice,
@@ -251,6 +252,25 @@ export const InvoiceStatement = () => {
   }, [currentId]);
 
   const invoice = apiInvoice ?? invoices.find((item) => item.id === currentId) ?? (!id && searchId === '' ? invoices[0] : null);
+  // ملاحظات الأسطر: تعديل يدوي لفاتورة محفوظة بقاعدة البيانات (غير ملغاة)
+  const [noteDraft, setNoteDraft] = useState<Record<string, string>>({});
+  const [savingNotes, setSavingNotes] = useState(false);
+  const notesEditable = Boolean(invoice && uuidRe.test(invoice.id) && apiInvoice);
+  const changedNotes = (invoice?.items ?? []).filter((it) => it.lineId && noteDraft[it.lineId] !== undefined && noteDraft[it.lineId].trim() !== (it.note ?? '').trim());
+  const handleSaveLineNotes = async () => {
+    if (!invoice || !changedNotes.length) return;
+    setSavingNotes(true);
+    try {
+      await saveInvoiceLineNotes(invoice.type === 'sale' ? 'sale' : 'purchase', invoice.id, changedNotes.map((it) => ({ lineId: it.lineId as string, note: noteDraft[it.lineId as string].trim() })));
+      setApiInvoice((prev) => (prev ? { ...prev, items: prev.items.map((it) => (it.lineId && noteDraft[it.lineId] !== undefined ? { ...it, note: noteDraft[it.lineId].trim() } : it)) } : prev));
+      setNoteDraft({});
+      showToast({ type: 'success', message: 'تم حفظ الملاحظات' });
+    } catch (e) {
+      showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّر حفظ الملاحظات' });
+    } finally {
+      setSavingNotes(false);
+    }
+  };
 
   const documentStatus = invoice?.documentStatus;
   const paymentCode = invoice ? invoice.paymentStatus ?? invoice.status : 'unpaid';
@@ -842,6 +862,13 @@ export const InvoiceStatement = () => {
             ) : null}
           </section>
 
+          {notesEditable && (
+            <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-slate-500">ملاحظات الأسطر (مثل رقم موديل القص) تظهر في الفاتورة المطبوعة وتُحفظ حتى بعد الاعتماد.</span>
+              <button type="button" disabled={savingNotes || !changedNotes.length} onClick={() => void handleSaveLineNotes()}
+                className="rounded-lg bg-indigo-700 px-3 py-1.5 font-bold text-white disabled:opacity-40">{savingNotes ? 'جارٍ الحفظ…' : `حفظ الملاحظات${changedNotes.length ? ` (${changedNotes.length})` : ''}`}</button>
+            </div>
+          )}
           <section className="mb-6">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
@@ -856,13 +883,14 @@ export const InvoiceStatement = () => {
                   <th className="p-2 border border-slate-700 text-right">{AR_INVOICE_STATEMENT.kg}</th>
                   {!hideFinancialColumns && <th className="p-2 border border-slate-700 text-right">{AR_INVOICE_STATEMENT.pricePerM}</th>}
                   {!hideFinancialColumns && <th className="p-2 border border-slate-700 text-right">{AR_INVOICE_STATEMENT.total}</th>}
+                  <th className="p-2 border border-slate-700 min-w-[160px]">ملاحظات</th>
                 </tr>
               </thead>
               <tbody>
                 {rowsByGroup.map(({ group, rows }) => (
                   <React.Fragment key={`${group.materialName}-${group.designCode}-${group.pricePerMeter}`}>
                     <tr className="bg-slate-100">
-                      <td colSpan={hideFinancialColumns ? 8 : 10} className="p-2 border border-slate-300 font-black">
+                      <td colSpan={hideFinancialColumns ? 9 : 11} className="p-2 border border-slate-300 font-black">
                         {group.materialName} | {group.designCode} | {t('groupHeader.colorsCount', { count: group.colorCount })}
                       </td>
                     </tr>
@@ -883,6 +911,16 @@ export const InvoiceStatement = () => {
                         <td className="p-2 border border-slate-200 text-right font-mono">{formatNumber(statementQuantity(item).kg)}</td>
                         {!hideFinancialColumns && <td className="p-2 border border-slate-200 text-right font-mono">{formatMoney(item.unitPrice, currency)}</td>}
                         {!hideFinancialColumns && <td className="p-2 border border-slate-200 text-right font-bold font-mono">{formatMoney(item.total, currency)}</td>}
+                        <td className="p-1 border border-slate-200">
+                          {item.lineId && notesEditable ? (
+                            <input
+                              type="text" maxLength={300} dir="auto" aria-label={`ملاحظة ${item.barcode ?? ''}`} placeholder="مثل: موديل القص"
+                              value={noteDraft[item.lineId] ?? item.note ?? ''}
+                              onChange={(e) => setNoteDraft((d) => ({ ...d, [item.lineId as string]: e.target.value }))}
+                              className="w-full rounded border border-slate-200 px-1.5 py-1 text-xs"
+                            />
+                          ) : (item.note || '')}
+                        </td>
                       </tr>
                       );
                     })}
@@ -904,12 +942,13 @@ export const InvoiceStatement = () => {
                       <td className="p-2 border border-indigo-100 text-right font-mono">{formatNumber(group.totalKg)}</td>
                       <td className="p-2 border border-indigo-100 text-right font-mono">{t('groupHeader.rollsCount', { count: group.rollCount })}</td>
                       {!hideFinancialColumns && <td className="p-2 border border-indigo-100 text-right font-mono">{formatMoney(group.totalAmount, currency)}</td>}
+                      <td className="p-2 border border-indigo-100" />
                     </tr>
                   </React.Fragment>
                 ))}
                 {invoice.items.length === 0 && (
                   <tr>
-                    <td colSpan={hideFinancialColumns ? 8 : 10} className="p-6 text-center text-slate-500 bg-slate-50">{AR_INVOICE_STATEMENT.noInvoiceLines}</td>
+                    <td colSpan={hideFinancialColumns ? 9 : 11} className="p-6 text-center text-slate-500 bg-slate-50">{AR_INVOICE_STATEMENT.noInvoiceLines}</td>
                   </tr>
                 )}
               </tbody>

@@ -1,5 +1,6 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
+import { updateInvoiceLineNotes } from '../services/invoiceLineNotesService.js';
 import { createDraftSalesInvoiceForRolls } from '../services/draftSaleFromRollsService.js';
 import { getPool } from '../db/pool.js';
 import { canPrice, requireEditOrGrant } from '../middleware/auth.js';
@@ -134,6 +135,21 @@ export const salesInvoiceRoutes: FastifyPluginAsync = async (app) => {
       throw e;
     } finally {
       client.release();
+    }
+  });
+
+  // ملاحظة يدوية لكل سطر (مثل موديل القص): وصفية فقط، مسموحة بعد الاعتماد (عدا الملغاة)
+  app.patch('/:id/line-notes', { preHandler: [authenticateRequest, invoiceParamScopeGuard('sales_invoices')] }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const { id } = req.params as { id: string };
+    try {
+      return reply.send({ ok: true, data: await updateInvoiceLineNotes(getPool(), companyId, 'sales', id, req.body) });
+    } catch (e: unknown) {
+      const err = e as { code?: string; message?: string; issues?: unknown };
+      if (err.code === 'NOT_FOUND') return sendError(reply, 404, err.message || 'غير موجود', 'NOT_FOUND');
+      if (err.code === 'INVALID_STATE') return sendError(reply, 409, err.message || 'حالة غير صالحة', 'INVALID_STATE');
+      if (err.issues) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
+      throw e;
     }
   });
 

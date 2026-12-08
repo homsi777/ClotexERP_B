@@ -148,3 +148,8 @@ export async function createDraftSaleFromRolls(body: { customerId: string; rolls
   const res = await apiFetch<{ ok: boolean; data: { id: string; invoiceNo: string } }>('/api/sales-invoices/draft-from-rolls', { method: 'POST', body: JSON.stringify(body) });
   return res.data;
 }
+
+/** ملاحظات أسطر الفاتورة (مثل رقم موديل القص): وصفية فقط ومسموحة بعد الاعتماد. نص فارغ = حذف الملاحظة. */
+export async function saveInvoiceLineNotes(kind: 'sale' | 'purchase', invoiceId: string, notes: { lineId: string; note: string }[]): Promise<void> {
+  await apiFetch(`/api/${kind === 'sale' ? 'sales-invoices' : 'purchase-invoices'}/${invoiceId}/line-notes`, { method: 'PATCH', body: JSON.stringify({ notes }) });
+}

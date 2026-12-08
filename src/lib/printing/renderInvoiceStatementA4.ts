@@ -168,6 +168,7 @@ export function renderInvoiceStatementA4Html(opts: {
     designCode: string;
     barcode: string;
     lotNo: string;
+    note: string;
     meters: number;
     kg: number;
     colorCode: string;
@@ -195,6 +196,7 @@ export function renderInvoiceStatementA4Html(opts: {
         '—',
       ),
       barcode: normalizeBarcodeValue(item),
+      note: normalizeText((item as { note?: string }).note, ''),
       lotNo: normalizeText(item.rollNo || item.rollNumber || (item as { lotNumber?: string }).lotNumber || (item as { lotNo?: string }).lotNo, ''),
       meters,
       kg: q.kg,
@@ -380,6 +382,8 @@ export function renderInvoiceStatementA4Html(opts: {
       </table>
     </div>`;
 
+  // عمود «ملاحظات» (رقم موديل القص مثلاً) يظهر فقط حين يوجد ملاحظة على سطر واحد على الأقل
+  const hasNotes = rawLines.some((l) => l.note);
   const detailRows: Array<{ html: string; kind: 'line' | 'subtotal' | 'grand' }> = [];
   for (const group of groups) {
     for (const line of group.rows) {
@@ -395,6 +399,7 @@ export function renderInvoiceStatementA4Html(opts: {
           <td class="cell num">${formatAr(line.kg)}${line.returnedKg > 0 ? `<span class="returned-note">-${formatAr(line.returnedKg)} kg</span>` : ''}</td>
           <td class="cell text center mono">${escapeHtml(line.barcode || '—')}</td>
           <td class="cell text center">${escapeHtml(line.lotNo || '—')}</td>
+          ${hasNotes ? `<td class="cell text">${escapeHtml(line.note || '')}</td>` : ''}
         </tr>`,
       });
     }
@@ -421,7 +426,7 @@ export function renderInvoiceStatementA4Html(opts: {
           <td class="subtotal-cell subtotal-label" colspan="4">${escapeHtml(subtotalLabel)}${groupReturnNote}</td>
           <td class="subtotal-cell num">${formatAr(group.netMeters)} mt${group.returnedMeters > 0 ? `<span class="returned-note">-${formatAr(group.returnedMeters)} mt</span>` : ''}</td>
           <td class="subtotal-cell num">${formatAr(group.netKg)} kg${group.returnedKg > 0 ? `<span class="returned-note">-${formatAr(group.returnedKg)} kg</span>` : ''}</td>
-          <td class="subtotal-cell" colspan="2"></td>
+          <td class="subtotal-cell" colspan="${hasNotes ? 3 : 2}"></td>
         </tr>`,
     });
   }
@@ -442,7 +447,7 @@ export function renderInvoiceStatementA4Html(opts: {
       <td class="subtotal-cell subtotal-label strong" colspan="4">${AR_INVOICE_STATEMENT.total}: ${netRollsAll} ${t('invoiceStatement.rollUnitNoob')}${grandReturnNote}</td>
       <td class="subtotal-cell num strong">${formatAr(netMetersAll)} mt${returnedMetersAll > 0 ? `<span class="returned-note">-${formatAr(returnedMetersAll)} mt</span>` : ''}</td>
       <td class="subtotal-cell num strong">${formatAr(netKgAll)} kg${returnedKgAll > 0 ? `<span class="returned-note">-${formatAr(returnedKgAll)} kg</span>` : ''}</td>
-      <td class="subtotal-cell" colspan="2"></td>
+      <td class="subtotal-cell" colspan="${hasNotes ? 3 : 2}"></td>
     </tr>`,
     });
   }
@@ -523,11 +528,11 @@ export function renderInvoiceStatementA4Html(opts: {
   const invoiceNote = (invoice.notes || '').trim();
 
   const renderMainTable = (rowsHtml: string) => `
-      <table class="data-table main-table">
+      <table class="data-table main-table${hasNotes ? ' has-notes' : ''}">
         <colgroup>
           <col class="col-material" /><col class="col-design" /><col class="col-color-code" />
           <col class="col-color-name" /><col class="col-meter" /><col class="col-kg" />
-          <col class="col-barcode" /><col class="col-lot" />
+          <col class="col-barcode" /><col class="col-lot" />${hasNotes ? '<col class="col-note" />' : ''}
         </colgroup>
         <thead>
           <tr>
@@ -539,10 +544,11 @@ export function renderInvoiceStatementA4Html(opts: {
             <th>${t('invoiceStatement.colKg')}</th>
             <th>${t('invoiceStatement.colBarcodeNo')}</th>
             <th>${t('invoiceStatement.colLotNo')}</th>
+            ${hasNotes ? '<th>ملاحظات</th>' : ''}
           </tr>
         </thead>
         <tbody>
-          ${rowsHtml || `<tr><td class="cell center" colspan="8">—</td></tr>`}
+          ${rowsHtml || `<tr><td class="cell center" colspan="${hasNotes ? 9 : 8}">—</td></tr>`}
         </tbody>
       </table>`;
 
@@ -928,6 +934,15 @@ export function renderInvoiceStatementA4Html(opts: {
     .col-kg { width: 9%; }
     .col-barcode { width: 15%; }
     .col-lot { width: 15%; }
+    .col-note { width: 18%; }
+    .main-table.has-notes .col-material { width: 16%; }
+    .main-table.has-notes .col-design { width: 9%; }
+    .main-table.has-notes .col-color-code { width: 7%; }
+    .main-table.has-notes .col-color-name { width: 9%; }
+    .main-table.has-notes .col-meter { width: 8%; }
+    .main-table.has-notes .col-kg { width: 7%; }
+    .main-table.has-notes .col-barcode { width: 11%; }
+    .main-table.has-notes .col-lot { width: 9%; }
     .sum-material { width: 20%; }
     .sum-design { width: 12%; }
     .sum-colors { width: 12%; }
