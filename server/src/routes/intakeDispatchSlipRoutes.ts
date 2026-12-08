@@ -12,6 +12,7 @@ import {
   listReturnSlips,
   updateDispatchSlipLinePrices,
   voidIntakeDispatchSlip,
+  editIntakeDispatchSlip,
 } from '../services/intakeDispatchSlipService.js';
 
 function handleServiceError(reply: FastifyReply, e: unknown) {
@@ -68,6 +69,16 @@ export const intakeDispatchSlipRoutes: FastifyPluginAsync = async (app) => {
     try {
       await updateDispatchSlipLinePrices(getPool(), companyId, id, req.body);
       return reply.send({ ok: true });
+    } catch (e: unknown) {
+      return handleServiceError(reply, e);
+    }
+  });
+
+  app.patch('/:id/edit', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId, sub } = req.user!;
+    const { id } = req.params as { id: string };
+    try {
+      return reply.send({ ok: true, data: await editIntakeDispatchSlip(getPool(), companyId, sub, id, req.body) });
     } catch (e: unknown) {
       return handleServiceError(reply, e);
     }

@@ -2,7 +2,9 @@ import { useSearchParams } from 'react-router-dom';
 import { DateInput } from '../../components/common/DateInput';
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Ban, FileCheck2, Loader2, Printer, Tag } from 'lucide-react';
+import { Ban, Eye, FileCheck2, Loader2, Pencil, Printer, Tag } from 'lucide-react';
+import { IntakeSlipEditModal } from '../../components/inventory/IntakeSlipEditModal';
+import { IntakeSlipPreviewModal } from '../../components/inventory/IntakeSlipPreviewModal';
 import {
   createPurchaseInvoiceFromDispatchSlip,
   getIntakeDispatchSlip,
@@ -48,6 +50,8 @@ export const IntakeDispatchSlips: React.FC = () => {
   const [detailLoading, setDetailLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [printingId, setPrintingId] = useState<string | null>(null);
+  const [editSlip, setEditSlip] = useState<ApiIntakeDispatchSlip | null>(null);
+  const [preview, setPreview] = useState<{ html: string; title: string } | null>(null);
   const [voidingId, setVoidingId] = useState<string | null>(null);
   const [postingId, setPostingId] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<SlipTypeFilter>('');
@@ -146,6 +150,19 @@ export const IntakeDispatchSlips: React.FC = () => {
       showToast({ type: 'error', message: e instanceof ApiRequestError ? e.message : t('saveFailed') });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handlePreview = async (slipId: string) => {
+    setPrintingId(slipId);
+    try {
+      const { slip, lines: ls } = await getIntakeDispatchSlip(slipId);
+      const lang: 'ar' | 'tr' = i18n.language === 'tr' ? 'tr' : 'ar';
+      setPreview({ html: renderIntakeDispatchSlipA4Html({ slip, lines: ls, lang }), title: slip.slip_no });
+    } catch (e) {
+      showToast({ type: 'error', message: e instanceof ApiRequestError ? e.message : t('loadFailed') });
+    } finally {
+      setPrintingId(null);
     }
   };
 
@@ -293,6 +310,25 @@ export const IntakeDispatchSlips: React.FC = () => {
                       <Tag className="w-3.5 h-3.5" />
                       {t('priceButton')}
                     </button>}
+                    <button
+                      type="button"
+                      disabled={printingId === row.id}
+                      onClick={() => void handlePreview(row.id)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-white disabled:opacity-50"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      معاينة / PDF
+                    </button>
+                    {(row.slip_type === 'STOCK' || row.slip_type === 'PURCHASE') && !isVoid && !isPosted && (
+                      <button
+                        type="button"
+                        onClick={() => setEditSlip(row)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-bold text-amber-800 hover:bg-amber-100"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        تعديل
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={printingId === row.id}
@@ -445,6 +481,8 @@ export const IntakeDispatchSlips: React.FC = () => {
           </div>
         </div>
       )}
+    {editSlip && <IntakeSlipEditModal slip={editSlip} onClose={() => setEditSlip(null)} onSaved={() => { setEditSlip(null); void load(); showToast({ type: 'success', message: 'تم حفظ التعديل' }); }} />}
+    {preview && <IntakeSlipPreviewModal html={preview.html} title={preview.title} onClose={() => setPreview(null)} />}
     </div>
   );
 };

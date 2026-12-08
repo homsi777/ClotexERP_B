@@ -473,3 +473,70 @@ export async function createItemCreationSlip(
   }
   return { id: slip.rows[0].id, slipNo, lineCount: rolls.rows.length };
 }
+
+const editSlipSchema = z.object({
+  supplierId: z.string().uuid().nullable().optional(),
+  rolls: z.array(z.object({
+    lineId: z.string().uuid(),
+    lengthM: z.number().positive().max(100000).optional(),
+    weightKg: z.number().positive().max(100000).optional(),
+  }).strict()).max(500).default([]),
+  reason: z.string().trim().min(3).max(500),
+}).strict();
+
+/**
+ * تعديل إرسالية إدخال مخزون/شراء قبل ترحيلها فقط (لم تُرحَّل لفاتورة، ليست ملغاة، لا بيع نتج عنها).
+ * يعدّل المورد وأطوال/أوزان الأتواب (الأتواب المُدخلة بالوزن تُعدَّل بالوزن)، ويُسجَّل كل تغيير بحركة ADJUSTMENT،
+ * وتُعاد حسابات الأسطر المسعّرة. بعد الترحيل لا تعديل: الإلغاء وعكس الأثر هما المتاحان.
+ */
+export async function editIntakeDispatchSlip(pool: Pool, companyId: string, userId: string, slipId: string, raw: unknown) {
+  const d = editSlipSchema.parse(raw);
+  const bad = (m: string, code = 'INVALID_STATE'): never => { throw Object.assign(new Error(m), { code }); };
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const s = (await client.query(
+      `SELECT s.id, s.slip_no, s.slip_type, s.supplier_id, s.purchase_invoice_id, s.external_job_id, s.intake_operation_id, io.status AS op_status, io.result_sales_invoice_id
+         FROM intake_dispatch_slips s LEFT JOIN intake_operations io ON io.id=s.intake_operation_id WHERE s.id=$1 AND s.company_id=$2 FOR UPDATE OF s`, [slipId, companyId])).rows[0];
+    if (!s) return bad('الإرسالية غير موجودة', 'NOT_FOUND');
+    if (!['STOCK', 'PURCHASE'].includes(s.slip_type) || !s.intake_operation_id || s.external_job_id) bad('هذا النوع لا يُعدَّل من هنا');
+    if (s.purchase_invoice_id) bad('رُحِّلت لفاتورة شراء؛ لا تعديل بعد الترحيل — استخدم الإلغاء وعكس الأثر');
+    if (s.op_status === 'VOID') bad('الإرسالية ملغاة');
+    if (s.result_sales_invoice_id) bad('نتج عنها بيع؛ لا تعديل بعد الاعتماد');
+    const changes: string[] = [];
+    if (d.supplierId !== undefined && d.supplierId !== s.supplier_id) {
+      if (d.supplierId) { if (!(await client.query('SELECT 1 FROM suppliers WHERE id=$1 AND company_id=$2', [d.supplierId, companyId])).rows.length) bad('المورد غير موجود', 'VALIDATION'); }
+      else if (s.slip_type === 'PURCHASE') bad('إرسالية الشراء تتطلب مورداً', 'VALIDATION');
+      await client.query('UPDATE intake_dispatch_slips SET supplier_id=$3, updated_at=now() WHERE id=$1 AND company_id=$2', [slipId, companyId, d.supplierId]);
+      await client.query('UPDATE intake_operations SET supplier_id=$3, updated_at=now() WHERE id=$1 AND company_id=$2', [s.intake_operation_id, companyId, d.supplierId]);
+      changes.push('تغيير المورد');
+    }
+    for (const r of d.rolls) {
+      const l = (await client.query(
+        `SELECT l.id, l.unit_price, l.price_basis, l.billable_qty, fr.id AS roll_id, fr.barcode, fr.status, fr.entry_basis, fr.length_m::float AS len, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::float AS kg
+           FROM intake_dispatch_slip_lines l JOIN fabric_rolls fr ON fr.id=l.fabric_roll_id WHERE l.id=$1 AND l.slip_id=$2 FOR UPDATE OF fr`, [r.lineId, slipId])).rows[0];
+      if (!l) bad('بند غير ضمن الإرسالية', 'VALIDATION');
+      if (l.status !== 'AVAILABLE') bad(`التوب ${l.barcode} حالته ${l.status}؛ لا يُعدَّل إلا المتاح`);
+      const byWeight = l.entry_basis === 'WEIGHT';
+      if (byWeight ? r.lengthM !== undefined : r.weightKg !== undefined) bad(`التوب ${l.barcode} مُدخل ${byWeight ? 'بالوزن' : 'بالمتر'}؛ عدّل ${byWeight ? 'الوزن' : 'الطول'} فقط`, 'VALIDATION');
+      const newVal = byWeight ? r.weightKg : r.lengthM; if (newVal === undefined) continue;
+      const oldVal = byWeight ? l.kg : l.len;
+      if (Math.abs(newVal - Number(oldVal)) < 0.0005) continue;
+      if (byWeight) await client.query('UPDATE fabric_rolls SET actual_weight_kg=$3, updated_at=now() WHERE id=$1 AND company_id=$2', [l.roll_id, companyId, newVal]);
+      else await client.query('UPDATE fabric_rolls SET length_m=$3, updated_at=now() WHERE id=$1 AND company_id=$2', [l.roll_id, companyId, newVal]);
+      await client.query(
+        `INSERT INTO inventory_movements(company_id, roll_id, movement_type, old_status, new_status, reference_type, reference_id, reference_no, notes, created_by_user_id)
+         VALUES ($1,$2,'ADJUSTMENT','AVAILABLE','AVAILABLE','INTAKE_SLIP',$3,$4,$5,$6)`,
+        [companyId, l.roll_id, slipId, s.slip_no, `تعديل قبل الترحيل (${byWeight ? 'الوزن' : 'الطول'}): ${oldVal} ← ${newVal}. السبب: ${d.reason}`, userId]);
+      if (l.unit_price != null) {
+        await client.query(
+          `UPDATE intake_dispatch_slip_lines l SET line_total=ROUND(l.unit_price * COALESCE(l.billable_qty, CASE WHEN l.price_basis='KG' THEN COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg) ELSE fr.length_m END), 2), updated_at=now()
+             FROM fabric_rolls fr WHERE l.id=$1 AND fr.id=l.fabric_roll_id`, [r.lineId]);
+      }
+      changes.push(`${l.barcode}: ${oldVal}←${newVal}`);
+    }
+    if (!changes.length) bad('لا توجد تغييرات', 'VALIDATION');
+    await client.query('COMMIT');
+    return { changed: changes.length, changes };
+  } catch (e) { await client.query('ROLLBACK').catch(() => undefined); throw e; } finally { client.release(); }
+}

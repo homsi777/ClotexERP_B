@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readFile, readdir } from 'node:fs/promises';
+import { test } from 'node:test';
+import pg from 'pg';
+
+test('intake slip: edit before posting (supplier, meters, kg) with audit; blocked after posting/void/non-available', {
+  skip: process.env.CLOTEX_MANUFACTURING_LOCAL_TESTS !== '1',
+}, async () => {
+  const url = new URL(process.env.CLOTEX_MANUFACTURING_TEST_DATABASE_URL ?? '');
+  assert.equal(url.port, '55483');
+  const db = new pg.Client({ connectionString: url.href });
+  await db.connect();
+  try {
+    await db.query('BEGIN');
+    const schema = 'ie_' + randomUUID().replaceAll('-', '');
+    await db.query(`CREATE SCHEMA ${schema}`);
+    await db.query(`SET LOCAL search_path TO ${schema},public`);
+    const dir = new URL('../db/migrations/', import.meta.url);
+    for (const f of (await readdir(dir)).filter((x) => x.endsWith('.sql')).sort()) await db.query(await readFile(new URL(f, dir), 'utf8'));
+    const { editIntakeDispatchSlip } = await import('./intakeDispatchSlipService.js');
+    const q = async (s: string, p: unknown[] = []) => (await db.query(s, p)).rows;
+    // pool مزيّف: يمرّر الاستعلامات لنفس الاتصال ويتجاهل BEGIN/COMMIT/ROLLBACK (الاختبار كله داخل معاملة)
+    const pool = { connect: async () => ({ query: (s: string, p?: unknown[]) => (/^(BEGIN|COMMIT|ROLLBACK)$/.test(s.trim()) ? Promise.resolve({ rows: [] }) : db.query(s, p)), release() {} }) } as unknown as import('pg').Pool;
+    const co = randomUUID(), user = randomUUID(), s1 = randomUUID(), s2 = randomUUID(), wh = randomUUID(), item = randomUUID();
+    await q("INSERT INTO companies(id,code,name) VALUES ($1,'IE','a')", [co]);
+    await q("INSERT INTO users(id,company_id,username,password_hash) VALUES ($1,$2,'u','x')", [user, co]);
+    await q("INSERT INTO suppliers(id,company_id,code,name) VALUES ($1,$3,'S1','a'),($2,$3,'S2','b')", [s1, s2, co]);
+    await q("INSERT INTO warehouses(id,company_id,code,name) VALUES ($1,$2,'W','w')", [wh, co]);
+    await q("INSERT INTO fabric_items(id,company_id,internal_code,name) VALUES ($1,$2,'I1','POPLIN')", [item, co]);
+    const roll = async (bc: string, len: number, basis = 'LENGTH') => (await q("INSERT INTO fabric_rolls(company_id,barcode,item_id,warehouse_id,length_m,actual_weight_kg,entry_basis,status) VALUES ($1,$2,$3,$4,$5,$6,$7,'AVAILABLE') RETURNING id", [co, bc, item, wh, len, basis === 'WEIGHT' ? 20 : null, basis]))[0].id as string;
+    const mk = async (type: string, rolls: string[], supplier: string) => {
+      const op = (await q("INSERT INTO intake_operations(company_id,order_no,supplier_id,warehouse_id,action_type,status) VALUES ($1,$2,$3,$4,$5,'COMPLETED') RETURNING id", [co, 'IN' + randomUUID().slice(0, 6), supplier, wh, type]))[0].id as string;
+      const slip = (await q("INSERT INTO intake_dispatch_slips(company_id,intake_operation_id,slip_no,slip_type,warehouse_id,supplier_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id", [co, op, 'DS' + randomUUID().slice(0, 6), type, wh, supplier]))[0].id as string;
+      const lines: string[] = [];
+      for (const r of rolls) lines.push((await q("INSERT INTO intake_dispatch_slip_lines(slip_id,fabric_roll_id,unit_price,price_basis,line_total) VALUES ($1,$2,2,'METER',200) RETURNING id", [slip, r]))[0].id as string);
+      return { op, slip, lines };
+    };
+    const ra = await roll('B1', 100), rw = await roll('B2', 50, 'WEIGHT');
+    const A = await mk('STOCK', [ra, rw], s1);
+    // تعديل مقبول: مورد + طول + وزن
+    const r = await editIntakeDispatchSlip(pool, co, user, A.slip, { supplierId: s2, rolls: [{ lineId: A.lines[0], lengthM: 120 }, { lineId: A.lines[1], weightKg: 25 }], reason: 'خطأ إدخال' });
+    assert.equal(r.changed, 3);
+    assert.equal((await q('SELECT length_m::float l FROM fabric_rolls WHERE id=$1', [ra]))[0].l, 120);
+    assert.equal((await q('SELECT actual_weight_kg::float k FROM fabric_rolls WHERE id=$1', [rw]))[0].k, 25);
+    assert.equal((await q('SELECT supplier_id FROM intake_dispatch_slips WHERE id=$1', [A.slip]))[0].supplier_id, s2);
+    assert.equal((await q('SELECT supplier_id FROM intake_operations WHERE id=$1', [A.op]))[0].supplier_id, s2);
+    assert.equal((await q('SELECT line_total::float t FROM intake_dispatch_slip_lines WHERE id=$1', [A.lines[0]]))[0].t, 240, 'إعادة حساب السطر المسعّر: 120 × 2');
+    assert.equal((await q("SELECT count(*)::int n FROM inventory_movements WHERE reference_id=$1 AND movement_type='ADJUSTMENT'", [A.slip]))[0].n, 2, 'حركتا تدقيق');
+    // حقل خاطئ لنوع الإدخال
+    await assert.rejects(editIntakeDispatchSlip(pool, co, user, A.slip, { rolls: [{ lineId: A.lines[1], lengthM: 10 }], reason: 'اختبار' }), /بالوزن/);
+    await assert.rejects(editIntakeDispatchSlip(pool, co, user, A.slip, { rolls: [], reason: 'اختبار' }), /لا توجد تغييرات/);
+    await assert.rejects(editIntakeDispatchSlip(pool, co, user, A.slip, { rolls: [{ lineId: A.lines[0], lengthM: 5 }] }), undefined);
+    // توب غير متاح
+    await q("UPDATE fabric_rolls SET status='SOLD' WHERE id=$1", [ra]);
+    await assert.rejects(editIntakeDispatchSlip(pool, co, user, A.slip, { rolls: [{ lineId: A.lines[0], lengthM: 5 }], reason: 'اختبار' }), /SOLD/);
+    await q("UPDATE fabric_rolls SET status='AVAILABLE' WHERE id=$1", [ra]);
+    // بعد الإلغاء
+    await q("UPDATE intake_operations SET status='VOID' WHERE id=$1", [A.op]);
+    await assert.rejects(editIntakeDispatchSlip(pool, co, user, A.slip, { supplierId: s1, reason: 'اختبار' }), /ملغاة/);
+    // بعد الترحيل لفاتورة شراء
+    const rp = await roll('B3', 10); const P = await mk('PURCHASE', [rp], s1);
+    await q("INSERT INTO purchase_invoices(id,company_id,invoice_no,supplier_id,invoice_date,currency_code,subtotal,total_amount) VALUES ($1,$2,'P1',$3,current_date,'USD',0,0)", [randomUUID(), co, s1]).catch(() => undefined);
+    const inv = (await q('SELECT id FROM purchase_invoices WHERE company_id=$1 LIMIT 1', [co]))[0]?.id;
+    if (inv) { await q('UPDATE intake_dispatch_slips SET purchase_invoice_id=$2 WHERE id=$1', [P.slip, inv]); await assert.rejects(editIntakeDispatchSlip(pool, co, user, P.slip, { rolls: [{ lineId: P.lines[0], lengthM: 11 }], reason: 'اختبار' }), /بعد الترحيل/); }
+    await db.query('ROLLBACK');
+  } finally { await db.query('ROLLBACK').catch(() => undefined); await db.end(); }
+});
