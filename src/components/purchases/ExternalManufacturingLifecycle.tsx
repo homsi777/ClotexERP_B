@@ -146,6 +146,7 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
     <nav aria-label={lifecycleT('workflow.label')} className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">{([
       ['overview',lifecycleT('workflow.overview')],...(receiving&&canReceive&&open&&!data.job.inventory_completed_at?[['receive',lifecycleT('workflow.receive')]]:[]),['quality',lifecycleT('workflow.quality')],...(canManage?[['settlements',lifecycleT('workflow.settlements')]]:[]),['pricing',lifecycleT('workflow.pricing')]
     ] as Array<[typeof tab,string]>).map(([id,label])=><button key={id} data-external-tab={id} aria-current={tab===id?'page':undefined} className={`rounded-lg border px-3 py-2 text-sm font-bold ${tab===id?'bg-indigo-600 text-white':'bg-white text-slate-700'}`} onClick={()=>setTab(id)}>{label}</button>)}</nav>
+    {canReceive&&data.batches.length>0&&<Link data-testid="resend-to-supplier" className="inline-block rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-2 text-sm font-bold text-indigo-800" to={`/purchases/external-jobs/processing/new?previousJobId=${jobId}&rework=1`}>إعادة إرسال أتواب لنفس المصبغة (إعادة تحضير / تبديل)</Link>}
     {tab !== 'pricing' ? <>
       {tab==='overview'&&<>
       <div className="overflow-auto"><table className="w-full text-sm"><thead><tr>{[lifecycleT('lifecycle.itemColumn'),lifecycleT('lifecycle.rollColumn'),lifecycleT('lifecycle.sentColumn'),lifecycleT('lifecycle.receivedColumn'),lifecycleT('lifecycle.remainingColumn'),lifecycleT('lifecycle.shortageColumn')].map(h => <th key={h}>{h}</th>)}</tr></thead>

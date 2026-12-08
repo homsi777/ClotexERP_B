@@ -400,6 +400,7 @@ export async function priceManufacturingServices(db: Db, companyId: string, user
   const input = z.object({ lines: z.array(z.object({ serviceId: uuid, unitPrice: z.coerce.number().finite().nonnegative().max(99999999),
     currencyCode: z.string().trim().min(1).max(8), basis: z.enum(['METER', 'KG', 'FIXED']), approvedQuantity: amount })).min(1).max(30) }).strict().parse(raw);
   const job = await lockManufacturingJob(db, companyId, jobId);
+  if (['FREE_REDO', 'REPLACEMENT'].includes(String(job.rework_kind ?? ''))) fail('هذه إعادة إرسال مجانية (خطأ/عيب المصبغة): لا تُسعَّر ولا تُحاسَب مصنعية جديدة');
   await assertNoServiceBilling(db, companyId, jobId);
   if (job.fee_posted_at) fail('تم ترحيل الفاتورة؛ لا يمكن تعديل الأسعار');
   await requireInventoryCompleted(db, companyId, job);

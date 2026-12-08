@@ -5,6 +5,7 @@ import { authenticateRequest } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { canManageCatalog, canPrices, canSeeFinancial } from '../services/externalMfgAccess.js';
 import { canYarn } from '../services/yarnPermissions.js';
+import { approveCompensation, cancelCompensation, getJobRollsForCompensation, listCompensations, lookupJobByNo, proposeCompensation, rejectCompensation, suggestCompensation } from '../services/externalCompensationService.js';
 import { createYarnJob, getYarnJob, listYarnJobs, receiveYarnJob } from '../services/externalYarnJobService.js';
 import { closeSellBuyOrder, createSellBuyOrder, getSellBuyOrder, linkSellBuyDoc, listSellBuyOrders, unlinkSellBuyDoc } from '../services/externalSellBuyService.js';
 import {
@@ -146,6 +147,49 @@ export const supplierExternalRoutes: FastifyPluginAsync = async (app) => {
   app.put('/jobs/:id/tooth-counts', auth, async (req, reply) => {
     if (!isFinancial(req)) return deny(reply);
     try { return reply.send({ ok: true, data: await tx((c) => setJobToothCount(c, req.user!.companyId, req.user!.sub, idParam(req), req.body)) }); } catch (e) { return handle(reply, e); }
+  });
+  // ── إعادة الإرسال والتعويضات ──
+  app.get('/jobs/lookup', auth, async (req, reply) => {
+    if (!isFinancial(req) && !canReceive(req)) return deny(reply);
+    const no = String((req.query as Record<string, string>).jobNo ?? '');
+    try { return reply.send({ ok: true, data: await tx((c) => lookupJobByNo(c, req.user!.companyId, no)) }); } catch (e) { return handle(reply, e); }
+  });
+  app.get('/jobs/:id/rolls', auth, async (req, reply) => {
+    if (!isFinancial(req) && !canReceive(req)) return deny(reply);
+    try {
+      const { rows, job } = await tx(async (c) => ({ rows: await getJobRollsForCompensation(c, req.user!.companyId, idParam(req)),
+        job: (await c.query('SELECT j.id, j.job_no, j.supplier_id, s.name AS supplier_name, j.fabric_stage, j.source_warehouse_id FROM external_jobs j JOIN suppliers s ON s.id=j.supplier_id WHERE j.id=$1 AND j.company_id=$2', [idParam(req), req.user!.companyId])).rows[0] ?? null }));
+      return reply.send({ ok: true, job, data: isFinancial(req) ? rows : rows.map((r: Record<string, unknown>) => ({ ...r, unit_cost: null, currency_code: null })) });
+    } catch (e) { return handle(reply, e); }
+  });
+  app.get('/compensations', auth, async (req, reply) => {
+    if (!isFinancial(req)) return deny(reply);
+    const q = req.query as Record<string, string>;
+    try { return reply.send({ ok: true, data: await tx((c) => listCompensations(c, req.user!.companyId, { supplierId: q.supplierId || null, jobId: q.jobId || null, status: q.status || null })) }); } catch (e) { return handle(reply, e); }
+  });
+  app.post('/compensations/suggest', auth, async (req, reply) => {
+    if (!isFinancial(req)) return deny(reply);
+    const b = z.object({ jobId: uuid, rollIds: z.array(uuid).min(1).max(500) }).parse(req.body);
+    try { return reply.send({ ok: true, data: await tx((c) => suggestCompensation(c, req.user!.companyId, b.jobId, b.rollIds)) }); } catch (e) { return handle(reply, e); }
+  });
+  app.post('/compensations', auth, async (req, reply) => {
+    if (!isFinancial(req)) return deny(reply);
+    try { return reply.status(201).send({ ok: true, data: await tx((c) => proposeCompensation(c, req.user!.companyId, req.user!.sub, req.body)) }); } catch (e) { return handle(reply, e); }
+  });
+  app.post('/compensations/:id/approve', auth, async (req, reply) => {
+    if (!isFinancial(req)) return deny(reply);
+    const b = z.object({ note: z.string().trim().max(1000).optional() }).parse(req.body ?? {});
+    try { await tx((c) => approveCompensation(c, req.user!.companyId, req.user!.sub, idParam(req), b.note)); return reply.send({ ok: true }); } catch (e) { return handle(reply, e); }
+  });
+  app.post('/compensations/:id/reject', auth, async (req, reply) => {
+    if (!isFinancial(req)) return deny(reply);
+    const b = z.object({ note: z.string().trim().min(1).max(1000) }).parse(req.body ?? {});
+    try { await tx((c) => rejectCompensation(c, req.user!.companyId, req.user!.sub, idParam(req), b.note)); return reply.send({ ok: true }); } catch (e) { return handle(reply, e); }
+  });
+  app.post('/compensations/:id/cancel', auth, async (req, reply) => {
+    if (!isFinancial(req)) return deny(reply);
+    const b = z.object({ note: z.string().trim().min(1).max(1000) }).parse(req.body ?? {});
+    try { await tx((c) => cancelCompensation(c, req.user!.companyId, req.user!.sub, idParam(req), b.note)); return reply.send({ ok: true }); } catch (e) { return handle(reply, e); }
   });
   // ── بيع المواد لجهة التصنيع ثم شراء الناتج ──
   app.get('/sell-buy', auth, async (req, reply) => {

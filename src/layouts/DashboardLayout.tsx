@@ -227,6 +227,7 @@ const Topbar = () => {
         { labelKey: 'invoices.externalLegacyReceipt', to: '/purchases/external-legacy-receipt' },
         { labelKey: 'invoices.externalYarnJobs', to: '/purchases/external-yarn-jobs' },
         { labelKey: 'invoices.externalSellBuy', to: '/purchases/external-sell-buy' },
+        { labelKey: 'invoices.externalCompensations', to: '/purchases/external-compensations' },
         { labelKey: 'invoices.externalServices', to: '/purchases/external-services' },
         { labelKey: 'invoices.exchange', to: '/invoices/exchange' },
         { labelKey: 'invoices.returns', to: '/invoices/returns' },

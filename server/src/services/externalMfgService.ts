@@ -296,7 +296,12 @@ export async function syncBillingLines(db: Db, companyId: string, scope: { jobId
     `SELECT id, status, job_service_id, fabric_item_id, batch_id FROM external_service_billing_lines WHERE company_id=$1 AND ($2::uuid IS NULL OR job_id=$2)`, [companyId, scope.jobId ?? null])).rows) {
     existing.set(`${r.job_service_id}|${r.fabric_item_id ?? ''}|${r.batch_id ?? ''}`, { id: r.id, status: r.status });
   }
+  const reworkKinds = new Map<string, string | null>();
+  const FREE_NOTE: Record<string, string> = { FREE_REDO: 'إعادة تحضير مجانية بسبب خطأ المصبغة — بلا مصنعية جديدة', REPLACEMENT: 'تبديل بسبب عيب المصبغة — بلا مصنعية جديدة' };
   for (const x of rows) {
+    const jid = String(x.job_id);
+    if (!reworkKinds.has(jid)) reworkKinds.set(jid, ((await db.query('SELECT rework_kind FROM external_jobs WHERE id=$1', [jid])).rows[0]?.rework_kind as string | null) ?? null);
+    const freeNote = FREE_NOTE[reworkKinds.get(jid) ?? ''] ?? null;
     const g: Grp = { kgJob: x.qty_unit === 'KG', jobId: String(x.job_id), supplierId: String(x.supplier_id), legacyStatus: (x.legacy_billing_status as string | null) ?? null, svcId: String(x.svc_id), svcCatalog: (x.svc_catalog as string | null) ?? null, svcBasis: x.svc_basis as PricingUnit,
       itemId: (x.item_id as string | null) ?? null, batchId: (x.batch_id as string | null) ?? null, rolls: Number(x.rolls), recvM: Number(x.recv_m), recvKg: Number(x.recv_kg), accM: Number(x.acc_m), accKg: Number(x.acc_kg), accRolls: Number(x.acc_rolls), sentM: x.sent_m == null ? null : Number(x.sent_m), kgMissing: Number(x.kg_missing) };
     const price = g.svcCatalog ? await resolveSupplierPrice(db, companyId, g.supplierId, g.svcCatalog, g.itemId) : null;
@@ -326,7 +331,7 @@ export async function syncBillingLines(db: Db, companyId: string, scope: { jobId
         `INSERT INTO external_service_billing_lines (company_id,supplier_id,job_id,job_service_id,fabric_item_id,batch_id,pricing_unit,billing_basis,rolls,sent_qty,received_qty,accepted_qty,defective_qty,billable_qty,suggested_price,suggested_currency,status,exclude_note,tooth_count,tooth_unit_price)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
         [companyId, g.supplierId, g.jobId, g.svcId, g.itemId, g.batchId, unit, basis, g.rolls, q.sent, q.received, q.accepted, defective, billable, (unitCoerced ? null : effPrice?.unitPrice ?? null), (unitCoerced ? null : effPrice?.currencyCode ?? null),
-          g.legacyStatus === 'FULL' ? 'EXCLUDED' : 'PENDING', g.legacyStatus === 'FULL' ? 'مفوترة بالكامل بالبرنامج القديم (حسب بيانات الاستلام المرحّل)' : null, toothCount, toothPrice]);
+          g.legacyStatus === 'FULL' || freeNote ? 'EXCLUDED' : 'PENDING', freeNote ?? (g.legacyStatus === 'FULL' ? 'مفوترة بالكامل بالبرنامج القديم (حسب بيانات الاستلام المرحّل)' : null), toothCount, toothPrice]);
     } else if (have.status === 'PENDING') {
       await db.query(
         `UPDATE external_service_billing_lines SET pricing_unit=$2,billing_basis=$3,rolls=$4,sent_qty=$5,received_qty=$6,accepted_qty=$7,defective_qty=$8,billable_qty=CASE WHEN override_reason IS NULL THEN $9 ELSE billable_qty END,suggested_price=$10,suggested_currency=$11,tooth_count=$12,tooth_unit_price=$13 WHERE id=$1`,

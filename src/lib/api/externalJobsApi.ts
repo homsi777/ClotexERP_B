@@ -56,6 +56,9 @@ export interface PreparationType {
 
 export interface CreateProcessingJobPayload {
   previousJobId?: string | null;
+  /** إعادة إرسال لنفس الجهة (بنوع يختاره المستخدم صراحةً): مجانية/تبديل/مدفوعة. */
+  reworkKind?: 'FREE_REDO' | 'REPLACEMENT' | 'PAID_REDO' | null;
+  reworkReason?: string | null;
   services?: Array<{ name?: string; serviceId?: string; quantity: number; basis: 'METER' | 'KG' | 'FIXED' | 'ROLL'; scopeType?: 'JOB' | 'ITEM' | 'ROLLS'; scopeItemId?: string | null; scopeRollIds?: string[] }>;
   /** موعد الاستلام المتوقع (لحساب التأخير). */
   dueDate?: string | null;

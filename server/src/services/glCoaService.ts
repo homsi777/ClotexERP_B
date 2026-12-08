@@ -23,6 +23,8 @@ export const GL_KEYS = {
   OPERATING_EXPENSE_GENERAL: 'GL_OPERATING_EXPENSE_GENERAL',
   /** أجرة أعمال خارجية (صباغة/تجهيز) — تُرحّل كذمة على المورد عند استلام المهمة الخارجية */
   EXTERNAL_JOB_FEE_EXPENSE: 'GL_EXTERNAL_JOB_FEE_EXPENSE',
+  /** تعويضات مصانع التصنيع عن تلف الأقمشة (استرداد) — دائن مقابل تخفيض ذمة المورد */
+  EXTERNAL_COMPENSATION: 'GL_EXTERNAL_COMPENSATION',
   /** حسابات الخزينة متعددة الأنواع — بديل GL_CASH الموحّد لحسابات البنك/المحفظة/الشيكات. */
   BANK: 'GL_BANK',
   MOBILE_WALLET: 'GL_MOBILE_WALLET',
@@ -387,6 +389,14 @@ export async function ensureCompanyExternalJobCoa(client: PoolClient, companyId:
        true, $2, 155
      WHERE NOT EXISTS (SELECT 1 FROM gl_accounts g WHERE g.company_id = $1 AND g.system_key = $2)`,
     [companyId, GL_KEYS.EXTERNAL_JOB_FEE_EXPENSE],
+  );
+  await client.query(
+    `INSERT INTO gl_accounts (company_id, code, name, account_type, parent_id, is_posting, system_key, sort_order)
+     SELECT $1, '6207', 'تعويضات مصانع التصنيع (استرداد تلف)', 'EXPENSE',
+       (SELECT id FROM gl_accounts p WHERE p.company_id = $1 AND p.code = '5' LIMIT 1),
+       true, $2, 156
+     WHERE NOT EXISTS (SELECT 1 FROM gl_accounts g WHERE g.company_id = $1 AND g.system_key = $2)`,
+    [companyId, GL_KEYS.EXTERNAL_COMPENSATION],
   );
 }
 

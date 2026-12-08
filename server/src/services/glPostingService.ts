@@ -1382,3 +1382,44 @@ export async function reverseExternalJobFeeGl(
     userId: input.userId,
   });
 }
+
+/** تعويض مصبغة عن تلف: مدين ذمة المورد (يُخصم من مستحقاته) / دائن حساب تعويضات المصانع. يُرحَّل فقط بعد اعتماد المحاسب/المدير. */
+export async function postExternalCompensationToGl(
+  client: PoolClient,
+  input: { companyId: string; compensationId: string; compNo: string; entryDate: string; supplierId: string; amount: number; currencyCode: string; userId: string | null },
+): Promise<void> {
+  await ensureCompanyExternalJobCoa(client, input.companyId);
+  const dup = await client.query(`SELECT id FROM journal_entries WHERE company_id=$1 AND source_type='EXTERNAL_COMPENSATION' AND source_id=$2`, [input.companyId, input.compensationId]);
+  if (dup.rows.length) return;
+  const amount = round2(input.amount);
+  if (amount <= 0) throw Object.assign(new Error('مبلغ التعويض غير صالح'), { code: 'VALIDATION' });
+  const apId = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.AP);
+  const compId = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.EXTERNAL_COMPENSATION);
+  await insertBalancedJournal(client, {
+    companyId: input.companyId,
+    entryDate: input.entryDate.slice(0, 10),
+    description: `تعويض مصبغة عن تلف ${input.compNo}`,
+    sourceType: 'EXTERNAL_COMPENSATION',
+    sourceId: input.compensationId,
+    userId: input.userId,
+    lines: [
+      { glAccountId: apId, debit: amount, credit: 0, currencyCode: input.currencyCode, description: `خصم من ذمة المورد — تعويض ${input.compNo}`, partyType: 'SUPPLIER', partyId: input.supplierId },
+      { glAccountId: compId, debit: 0, credit: amount, currencyCode: input.currencyCode, description: `تعويض مصنع تصنيع عن تلف — ${input.compNo}` },
+    ],
+  });
+}
+
+export async function reverseExternalCompensationGl(
+  client: PoolClient,
+  input: { companyId: string; compensationId: string; compNo: string; userId: string | null },
+): Promise<void> {
+  await reverseJournalBySource(client, {
+    companyId: input.companyId,
+    originalSourceType: 'EXTERNAL_COMPENSATION',
+    originalSourceId: input.compensationId,
+    reversalSourceType: 'EXTERNAL_COMPENSATION_REVERSAL',
+    reversalSourceId: input.compensationId,
+    description: `عكس تعويض مصبغة ${input.compNo}`,
+    userId: input.userId,
+  });
+}

@@ -783,6 +783,18 @@ export async function createProcessingExternalJob(
   if (!prepId) throw Object.assign(new Error('اختر خدمة المصنعية'), { code: 'VALIDATION' });
   const input = { ...input0, preparationTypeId: prepId };
   const lifecycleInput = z.object({ previousJobId: z.string().uuid().nullable().optional() }).parse(raw);
+  // إعادة إرسال لجهة المصنعية (إعادة تحضير مجانية / تبديل / إعادة بمصنعية مدفوعة): بنوع يختاره المستخدم صراحةً، مرتبطة بالإرسالية الأصلية
+  const rework = z.object({ reworkKind: z.enum(['FREE_REDO', 'REPLACEMENT', 'PAID_REDO']).nullable().optional(), reworkReason: z.string().trim().max(2000).nullable().optional() }).parse(raw);
+  if (rework.reworkKind) {
+    if (!lifecycleInput.previousJobId) throw Object.assign(new Error('إعادة الإرسال تتطلب تحديد الإرسالية الأصلية'), { code: 'VALIDATION' });
+    if (!rework.reworkReason?.trim() || rework.reworkReason.trim().length < 3) throw Object.assign(new Error('اكتب سبب إعادة الإرسال'), { code: 'VALIDATION' });
+    const orig = await client.query(`SELECT supplier_id FROM external_jobs WHERE id=$1 AND company_id=$2 AND job_kind='PROCESSING' AND document_status='CONFIRMED'`, [lifecycleInput.previousJobId, companyId]);
+    if (!orig.rows.length) throw Object.assign(new Error('الإرسالية الأصلية غير صالحة'), { code: 'VALIDATION' });
+    if (orig.rows[0].supplier_id !== input.supplierId) throw Object.assign(new Error('إعادة الإرسال لنفس جهة المصنعية الأصلية فقط'), { code: 'VALIDATION' });
+    const ids = [...new Set(input.rollIds)];
+    const back = await client.query(`SELECT count(DISTINCT result_roll_id)::int AS n FROM external_job_return_lines WHERE company_id=$1 AND job_id=$2 AND result_roll_id = ANY($3::uuid[])`, [companyId, lifecycleInput.previousJobId, ids]);
+    if (Number(back.rows[0].n) !== ids.length) throw Object.assign(new Error('كل أتواب إعادة الإرسال يجب أن تكون راجعة من الإرسالية الأصلية'), { code: 'VALIDATION' });
+  }
   const rollIds = [...new Set(input.rollIds)];
   const refs = await validateExternalReferences(client, companyId, rollIds, input.lineReferences ?? []);
   const mixedOrigins=input.traceabilityOnly?await mixedExternalOrigins(client,companyId,rollIds):[];
@@ -938,6 +950,10 @@ export async function createProcessingExternalJob(
   if (input.traceabilityOnly) await client.query('UPDATE external_jobs SET traceability_only=true WHERE company_id=$1 AND id=$2', [companyId, jobId]);
   if(input.traceabilityOnly)await registerMixedCost(client,companyId,jobId,mixedOrigins);
   await initializeManufacturing(client, companyId, jobId, raw);
+  if (rework.reworkKind) {
+    await client.query('UPDATE external_jobs SET rework_kind=$3, rework_reason=$4 WHERE id=$1 AND company_id=$2', [jobId, companyId, rework.reworkKind, rework.reworkReason!.trim()]);
+    await insertAuditLog(client, companyId, userId, 'EXTERNAL_JOB_REWORK', jobId, { kind: rework.reworkKind, previousJobId: lifecycleInput.previousJobId, rolls: rollIds.length, reason: rework.reworkReason });
+  }
   if (manufacturingOrder) await linkManufacturingExternal(client,companyId,userId!,manufacturingOrder,jobId);
   return {
     id: jobId,

@@ -250,6 +250,7 @@ import { ExternalBilling } from './pages/purchases/ExternalBilling';
 import { LegacyExternalReceipt } from './pages/purchases/LegacyExternalReceipt';
 import { ExternalYarnJobs } from './pages/purchases/ExternalYarnJobs';
 import { ExternalSellBuy } from './pages/purchases/ExternalSellBuy';
+import { ExternalCompensations } from './pages/purchases/ExternalCompensations';
 import { ExternalServicesSettings } from './pages/purchases/ExternalServicesSettings';
 import { Expenses } from './pages/Expenses';
 import { Accounting } from './pages/Accounting';
@@ -339,6 +340,7 @@ export default function App() {
             <Route path="purchases/external-legacy-receipt" element={<LegacyExternalReceipt />} />
             <Route path="purchases/external-yarn-jobs" element={<ExternalYarnJobs />} />
             <Route path="purchases/external-sell-buy" element={<ExternalSellBuy />} />
+            <Route path="purchases/external-compensations" element={<ExternalCompensations />} />
             <Route path="purchases/external-services" element={<ExternalServicesSettings />} />
             <Route path="purchases/external-jobs/processing/new" element={<ExternalJobProcessingNew />} />
             <Route path="purchases/intake-operations/new" element={<IntakeOperationNew />} />

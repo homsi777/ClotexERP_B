@@ -26,7 +26,8 @@ type SequentialDocumentKind =
   | 'EXTERNAL_SERVICE_INVOICE'
   | 'LEGACY_EXTERNAL_RECEIPT'
   | 'YARN_EXTERNAL_JOB'
-  | 'SELL_BUY_ORDER';
+  | 'SELL_BUY_ORDER'
+  | 'EXTERNAL_COMPENSATION';
 
 const SEQUENTIAL_DOCUMENTS: Record<
   SequentialDocumentKind,
@@ -49,6 +50,7 @@ const SEQUENTIAL_DOCUMENTS: Record<
   EXTERNAL_SERVICE_INVOICE: { prefix: 'XI', width: 7, table: 'external_service_invoices', column: 'invoice_no' },
   LEGACY_EXTERNAL_RECEIPT: { prefix: 'LX', width: 7, table: 'external_jobs', column: 'job_no' },
   YARN_EXTERNAL_JOB: { prefix: 'YJ', width: 7, table: 'external_jobs', column: 'job_no' },
+  EXTERNAL_COMPENSATION: { prefix: 'EC', width: 7, table: 'external_job_compensations', column: 'comp_no' },
   SELL_BUY_ORDER: { prefix: 'SB', width: 7, table: 'external_sell_buy_orders', column: 'order_no' },
 };
 

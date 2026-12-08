@@ -98,3 +98,16 @@ export const getSellBuy = async (id: string) => (await apiFetch<{ ok: boolean; d
 export const linkSellBuyDocApi = (id: string, b: { docType: 'SALES' | 'PURCHASE'; invoiceNo: string }) => apiFetch<{ ok: boolean }>(`${P}/sell-buy/${id}/docs`, send('POST', b));
 export const unlinkSellBuyDocApi = (id: string, docId: string) => apiFetch<{ ok: boolean }>(`${P}/sell-buy/${id}/docs/${docId}`, { method: 'DELETE' });
 export const closeSellBuyApi = (id: string) => apiFetch<{ ok: boolean }>(`${P}/sell-buy/${id}/close`, { method: 'POST', body: '{}' });
+
+// ───── إعادة الإرسال والتعويضات ─────
+export type ReworkKind = 'FREE_REDO' | 'REPLACEMENT' | 'PAID_REDO';
+export const REWORK_LABEL: Record<ReworkKind, string> = { FREE_REDO: 'إعادة تحضير مجانية (خطأ المصبغة)', REPLACEMENT: 'تبديل بسبب عيب المصبغة', PAID_REDO: 'إعادة تحضير بمصنعية إضافية (بطلب منا)' };
+export interface JobRoll { id: string; barcode: string; length_m: number; unit_cost: number | null; currency_code: string | null; status: string; item_name: string; color_name: string | null; origin: 'SENT' | 'RETURNED' }
+export interface JobMeta { id: string; job_no: string; supplier_id: string; supplier_name: string; fabric_stage: 'RAW' | 'FINISHED' | null; source_warehouse_id: string | null }
+export const getJobRollsApi = async (jobId: string) => { const r = await apiFetch<{ ok: boolean; data: JobRoll[]; job: JobMeta | null }>(`${P}/jobs/${jobId}/rolls`); return { rolls: r.data, job: r.job }; };
+export const lookupJobApi = async (jobNo: string) => (await apiFetch<{ ok: boolean; data: { id: string; job_no: string; supplier_id: string; supplier_name: string; job_kind: string; rework_kind: ReworkKind | null } }>(`${P}/jobs/lookup?jobNo=${encodeURIComponent(jobNo)}`)).data;
+export interface CompensationRow { id: string; comp_no: string; status: 'PROPOSED' | 'APPROVED' | 'REJECTED' | 'CANCELLED'; basis: 'COST' | 'AGREED'; coverage: 'FULL' | 'PARTIAL'; amount: number; currency_code: string; reason: string; created_at: string; decided_at: string | null; decision_note: string | null; supplier_name: string; job_no: string; created_by_name: string | null; rolls: number; barcodes: string | null }
+export const listCompensationsApi = async (f: { supplierId?: string; status?: string } = {}) => (await apiFetch<{ ok: boolean; data: CompensationRow[] }>(`${P}/compensations?${new URLSearchParams(Object.entries(f).filter(([, v]) => v) as Array<[string, string]>)}`)).data;
+export const suggestCompensationApi = async (jobId: string, rollIds: string[]) => (await apiFetch<{ ok: boolean; data: { byCurrency: Array<{ currency: string; amount: number }>; rollsWithoutCost: number } }>(`${P}/compensations/suggest`, send('POST', { jobId, rollIds }))).data;
+export const proposeCompensationApi = (b: { jobId: string; rollIds: string[]; basis: 'COST' | 'AGREED'; coverage: 'FULL' | 'PARTIAL'; amount: number; currencyCode: string; reason: string }) => apiFetch<{ ok: boolean; data: { id: string; compNo: string } }>(`${P}/compensations`, send('POST', b)).then((r) => r.data);
+export const decideCompensationApi = (id: string, action: 'approve' | 'reject' | 'cancel', note: string) => apiFetch<{ ok: boolean }>(`${P}/compensations/${id}/${action}`, send('POST', { note }));

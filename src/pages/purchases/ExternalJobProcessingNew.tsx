@@ -1,4 +1,6 @@
 import { ExternalOrderLinePicker } from '../../components/purchases/ExternalOrderLinePicker';
+import { ExternalReworkPanel } from '../../components/purchases/ExternalReworkPanel';
+import type { ReworkKind } from '../../lib/api/externalMfgApi';
 import { ExternalBulkOrderLink, type BulkLinkRef } from '../../components/purchases/ExternalBulkOrderLink';
 import type { ExternalLineReference } from '../../lib/api/externalJobsApi';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -31,6 +33,8 @@ export const ExternalJobProcessingNew = () => {
   const manufacturing=query.get('from')==='manufacturing';
   const back=manufacturing?'/manufacturing?section=external':'/purchases/external-jobs';
   const [previousJobId, setPreviousJobId] = useState(query.get('previousJobId') || '');
+  const [reworkKind, setReworkKind] = useState<ReworkKind | ''>(query.get('rework') === '1' ? 'FREE_REDO' : '');
+  const [reworkReason, setReworkReason] = useState('');
   const { showToast } = useToast();
 
   const [fabricStage, setFabricStage] = useState<FabricStage | null>(null);
@@ -223,7 +227,7 @@ export const ExternalJobProcessingNew = () => {
 
   const pickerRolls = selectedRolls.map((r) => { const x = r as unknown as { item_id?: string; item_name?: string; length_m?: string | number }; return { id: r.id, barcode: r.barcode, item_id: x.item_id, item_name: x.item_name, length_m: x.length_m }; });
   const hasServices = pickerVal.services.length > 0;
-  const canSave = Boolean(fabricStage && (preparationTypeId || hasServices) && (supplierServicesCount === 0 || hasServices) && pickerValid(pickerVal) && supplierId && sourceWarehouseId && selectedRolls.length > 0);
+  const canSave = Boolean(fabricStage && (preparationTypeId || hasServices) && (supplierServicesCount === 0 || hasServices) && pickerValid(pickerVal) && supplierId && sourceWarehouseId && selectedRolls.length > 0 && (!reworkKind || (!!previousJobId.trim() && reworkReason.trim().length >= 3)));
 
   const handleSave = async () => {
     if (!canSave || !fabricStage) return;
@@ -237,6 +241,7 @@ export const ExternalJobProcessingNew = () => {
     try {
       const res = await createProcessingExternalJob({
         previousJobId: previousJobId.trim() || null,
+        ...(previousJobId.trim() && reworkKind ? { reworkKind, reworkReason: reworkReason.trim() } : {}),
         supplierId,
         fabricStage,
         preparationTypeId: preparationTypeId || undefined,
@@ -279,6 +284,12 @@ export const ExternalJobProcessingNew = () => {
 
       <label className="block border rounded p-3">{lifecycleT('lifecycle.linkPrevious')}<input className="block w-full border rounded p-2" value={previousJobId} onChange={e => setPreviousJobId(e.target.value)} placeholder={lifecycleT('lifecycle.previousId')} />
       </label>
+
+      {previousJobId.trim() && (
+        <ExternalReworkPanel previousJobId={previousJobId.trim()} kind={reworkKind} reason={reworkReason} onKind={setReworkKind} onReason={setReworkReason}
+          onJob={(j) => { setSupplierId((cur) => cur || j.supplier_id); if (j.fabric_stage) setFabricStage((cur) => cur ?? j.fabric_stage); }}
+          onAdd={(rs) => { rs.forEach((r) => setSelectedRolls((prev) => (prev.some((x) => x.id === r.id) ? prev : [...prev, r]))); if (rs[0]?.warehouse_id) setSourceWarehouseId((cur) => cur || rs[0].warehouse_id); }} />
+      )}
 
       {/* Step 1: stage */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5">
