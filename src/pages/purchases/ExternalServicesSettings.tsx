@@ -4,6 +4,7 @@ import {
   bulkLinkServices, DOMAIN_LABEL, listCatalogServices, listCategories, listUnlinkedSuppliers, saveCatalogService, saveCategory,
   type CatalogService, type MaterialDomain, type SupplierCategory, type UnlinkedSupplier,
 } from '../../lib/api/externalMfgApi';
+import { SuppliersServicesOverview } from './SuppliersServicesOverview';
 
 const DomainSelect = ({ value, onChange }: { value: MaterialDomain; onChange: (v: MaterialDomain) => void }) => (
   <select aria-label="نطاق المادة" className="rounded border p-2 text-sm" value={value} onChange={(e) => onChange(e.target.value as MaterialDomain)}>
@@ -52,6 +53,7 @@ export const ExternalServicesSettings = () => {
           <button type="button" className="rounded border bg-white px-2 py-0.5 text-xs font-bold" onClick={() => void act(() => saveCategory({ id: c.id, name: c.name, isActive: !c.is_active }), 'تم التحديث')}>{c.is_active ? 'إيقاف' : 'تفعيل'}</button></li>)}</ul>
       </section>
     </div>
+    <SuppliersServicesOverview />
     <p className="text-xs text-slate-500">ربط الخدمات والتصنيفات بكل مورد من «ملف المورد ← المصنعية الخارجية». إدارة هذا الدليل بصلاحية مستقلة عن استخدام الخدمات.</p>
   </div>;
 };

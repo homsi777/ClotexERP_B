@@ -179,7 +179,9 @@ export async function setLegacyReceiptEnabled(db: Db, companyId: string, userId:
 const amountS = z.coerce.number().finite().positive().max(999999999);
 const attachmentS = z.string().max(1000).refine((v) => /^https:\/\//i.test(v) || /^\/uploads\//.test(v), 'رابط مرفق غير صالح');
 const legacySchema = z.object({
-  requestId: uuid, supplierId: uuid, serviceIds: z.array(uuid).min(1).max(30),
+  requestId: uuid, supplierId: uuid, serviceIds: z.array(uuid).max(30).default([]),
+  /** خدمات غير مصنّفة يكتبها المستلم يدوياً: تُقيَّد بدليل الخدمات وتُربط بهذه المصبغة. */
+  newServices: z.array(z.string().trim().min(1).max(100)).max(10).default([]),
   legacyDispatchNo: z.string().trim().max(100).nullable().optional(), supplierReceiptNo: z.string().trim().min(1).max(100),
   notes: z.string().trim().max(2000).optional(), attachments: z.array(attachmentS).max(10).default([]),
   billingStatus: z.enum(['UNBILLED', 'PARTIAL', 'FULL', 'UNKNOWN']).default('UNKNOWN'), billingNote: z.string().trim().max(500).nullable().optional(),
@@ -202,9 +204,21 @@ export async function createLegacyReceipt(db: PoolClient, companyId: string, use
   const hash = createHash('sha256').update(JSON.stringify(input)).digest('hex');
   await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [companyId + ':' + input.requestId]);
   const prior = (await db.query('SELECT b.id, b.request_hash, b.job_id, j.job_no FROM external_job_return_batches b JOIN external_jobs j ON j.id=b.job_id WHERE b.company_id=$1 AND b.request_id=$2', [companyId, input.requestId])).rows[0];
-  if (prior) { if (prior.request_hash !== hash) fail('رقم الطلب مستخدم بمحتوى مختلف', 'DUPLICATE'); return { jobId: prior.job_id as string, jobNo: prior.job_no as string, batchId: prior.id as string, duplicate: true }; }
+  if (prior) { if (prior.request_hash !== hash) fail('رقم الطلب مستخدم بمحتوى مختلف', 'DUPLICATE'); const pr = (await db.query('SELECT result_roll_id FROM external_job_return_lines WHERE batch_id=$1 AND company_id=$2', [prior.id, companyId])).rows.map((x) => x.result_roll_id as string); return { jobId: prior.job_id as string, jobNo: prior.job_no as string, batchId: prior.id as string, duplicate: true, rollIds: pr }; }
   const sup = await assertSupplier(db, companyId, input.supplierId);
   if (!sup.is_active) fail('المورد غير نشط');
+  // الخدمات اليدوية: نفس الاسم موجود بالدليل ⇒ يُستعمل ويُربط؛ وإلا يُنشأ ويُربط بالمصبغة (لا يمسّ مورداً آخر).
+  const typed: string[] = [];
+  for (const nm of [...new Set(input.newServices.map((n) => n.trim()))]) {
+    let cat = (await db.query('SELECT id, domain FROM external_job_preparation_types WHERE company_id=$1 AND lower(name)=lower($2)', [companyId, nm])).rows[0];
+    if (cat && cat.domain === 'YARN') fail(`الخدمة «${nm}» خاصة بالخيوط`);
+    if (!cat) cat = (await db.query(`INSERT INTO external_job_preparation_types (company_id, name, sort_order, domain) VALUES ($1,$2,100,'FABRIC') RETURNING id, domain`, [companyId, nm])).rows[0];
+    await db.query(`INSERT INTO supplier_external_services (company_id, supplier_id, service_id, is_active, added_by) VALUES ($1,$2,$3,true,$4)
+      ON CONFLICT (supplier_id, service_id) DO UPDATE SET is_active=true`, [companyId, input.supplierId, cat.id, userId]);
+    typed.push(cat.id as string);
+  }
+  input.serviceIds = [...new Set([...input.serviceIds, ...typed])];
+  if (!input.serviceIds.length) fail('اختر خدمة واحدة على الأقل أو اكتب خدمة جديدة');
   const linked = await listSupplierServices(db, companyId, input.supplierId, true);
   if (new Set(input.serviceIds).size !== input.serviceIds.length) fail('تكرار الخدمة');
   for (const id of input.serviceIds) if (!linked.some((l) => l.service_id === id)) fail('الخدمة غير مرتبطة بالمورد أو موقوفة');
@@ -241,7 +255,7 @@ export async function createLegacyReceipt(db: PoolClient, companyId: string, use
     `INSERT INTO intake_dispatch_slips (company_id,intake_operation_id,external_job_id,return_batch_id,slip_no,slip_type,warehouse_id,supplier_id,created_by_user_id) VALUES ($1,NULL,$2,$3,$4,'EXTERNAL',$5,$6,$7) RETURNING id`,
     [companyId, job.id, batch.id, slipNo, input.destinationWarehouseId, input.supplierId, userId])).rows[0];
   for (const rid of newRollIds) await db.query('INSERT INTO intake_dispatch_slip_lines (slip_id, fabric_roll_id) VALUES ($1,$2)', [slip.id, rid]);
-  return { jobId: job.id as string, jobNo, batchId: batch.id as string, duplicate: false };
+  return { jobId: job.id as string, jobNo, batchId: batch.id as string, duplicate: false, rollIds: newRollIds };
 }
 
 // ───────────── بنود التسعير والفوترة (للمحاسب) ─────────────
@@ -554,6 +568,27 @@ export async function listSuppliersWithoutServices(db: Db, companyId: string) {
        FROM suppliers s WHERE s.company_id=$1 AND s.is_active AND s.is_processing_party
         AND NOT EXISTS (SELECT 1 FROM supplier_external_services l WHERE l.supplier_id=s.id AND l.is_active) ORDER BY s.name`, [companyId])).rows;
 }
+/** نظرة شاملة: كل جهات التجهيز (المصابغ) بخدماتها المرتبطة (فعّالة وموقوفة) وأسعارها السارية لكل خدمة. الأسعار تُرجَع فقط لمن له صلاحيتها. */
+export async function listProcessingSuppliersOverview(db: Db, companyId: string, withPrices: boolean) {
+  const sups = (await db.query(
+    `SELECT s.id, s.name, s.code, s.is_active FROM suppliers s
+      WHERE s.company_id=$1 AND (s.is_processing_party OR EXISTS (SELECT 1 FROM supplier_external_services l WHERE l.supplier_id=s.id AND l.company_id=s.company_id)) ORDER BY s.is_active DESC, s.name`, [companyId])).rows;
+  const links = (await db.query(
+    `SELECT l.supplier_id, l.service_id, p.name, p.code, l.is_active AS linked_active FROM supplier_external_services l
+       JOIN external_job_preparation_types p ON p.id=l.service_id AND p.company_id=l.company_id WHERE l.company_id=$1 ORDER BY p.sort_order, p.name`, [companyId])).rows;
+  const prices = withPrices ? (await db.query(
+    `SELECT DISTINCT ON (x.supplier_id, x.service_id, COALESCE(x.fabric_item_id, '${ZERO}'::uuid)) x.supplier_id, x.service_id, x.fabric_item_id, x.unit_price::float AS unit_price, x.currency_code, x.pricing_unit, x.billing_basis, x.effective_from::text AS effective_from
+       FROM supplier_service_prices x WHERE x.company_id=$1 AND x.effective_from <= current_date AND x.fabric_item_id IS NULL
+      ORDER BY x.supplier_id, x.service_id, COALESCE(x.fabric_item_id, '${ZERO}'::uuid), x.effective_from DESC, x.created_at DESC`, [companyId])).rows : [];
+  return sups.map((s) => ({
+    ...s,
+    services: links.filter((l) => l.supplier_id === s.id).map((l) => ({
+      service_id: l.service_id, name: l.name, code: l.code, linked_active: l.linked_active,
+      price: withPrices ? (prices.find((p) => p.supplier_id === s.id && p.service_id === l.service_id) ?? null) : undefined,
+    })),
+  }));
+}
+
 /** ربط خدمات محددة صراحةً بعدة موردين دفعة واحدة (قوائم يختارها المحاسب/المدير؛ لا تخمين). */
 export async function bulkLinkSupplierServices(db: Db, companyId: string, userId: string, supplierIds: string[], serviceIds: string[]) {
   if (!supplierIds.length || !serviceIds.length) fail('اختر موردين وخدمات');

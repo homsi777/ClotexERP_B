@@ -376,6 +376,10 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   const [legacyDispatchNo, setLegacyDispatchNo] = useState('');
   const [legacyBilling, setLegacyBilling] = useState('UNKNOWN');
   const [legacyBillingNote, setLegacyBillingNote] = useState('');
+  /** خدمات غير مصنّفة يكتبها المستلم يدوياً (تُقيَّد بدليل الخدمات وتُربط بالمصبغة). */
+  const [legacyTypedServices, setLegacyTypedServices] = useState<string[]>([]);
+  const [legacyTypedInput, setLegacyTypedInput] = useState('');
+  const [legacyDoneSupplier, setLegacyDoneSupplier] = useState<string | null>(null);
   const [rItemId, setRItemId] = useState('');
   const [rColorName, setRColorName] = useState('');
   const [rColorCode, setRColorCode] = useState('');
@@ -405,13 +409,13 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     void listSuppliers({ isProcessingParty: true } as never).then((r) => setLegacySuppliers((r as unknown as { data: ApiSupplier[] }).data)).catch(() => setLegacySuppliers([]));
   }, [isLegacy]);
   useEffect(() => {
-    setLegacyServiceIds([]); setLegacyServices([]);
+    setLegacyServiceIds([]); setLegacyServices([]); setLegacyTypedServices([]);
     if (!isLegacy || !legacySupplierId) return;
     let active = true;
     void listSupplierServicesApi(legacySupplierId, true).then((r) => { if (active) setLegacyServices(r.filter((x) => x.domain !== 'YARN')); }).catch(() => {});
     return () => { active = false; };
   }, [isLegacy, legacySupplierId]);
-  const legacyStep1Ok = !isLegacy || (Boolean(legacySupplierId) && legacyServiceIds.length > 0);
+  const legacyStep1Ok = !isLegacy || (Boolean(legacySupplierId) && (legacyServiceIds.length > 0 || legacyTypedServices.length > 0));
 
   useEffect(() => {
     setLocationId(''); setLocations([]);
@@ -1083,7 +1087,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       }
       if (isLegacy) {
         const legacyPayload = {
-          supplierId: legacySupplierId, serviceIds: legacyServiceIds, legacyDispatchNo: legacyDispatchNo.trim() || null, supplierReceiptNo: dyePaper.trim(),
+          supplierId: legacySupplierId, serviceIds: legacyServiceIds, newServices: legacyTypedServices, legacyDispatchNo: legacyDispatchNo.trim() || null, supplierReceiptNo: dyePaper.trim(),
           notes: receiptNotes.trim() || undefined, attachments: [] as string[], billingStatus: legacyBilling, billingNote: legacyBillingNote.trim() || null,
           destinationWarehouseId: warehouseId, destinationLocationId: locationId || null,
           lines: draftRolls.map((d, i) => ({
@@ -1102,7 +1106,9 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
           retryRef.current = null;
           setDraftRolls([]);
           setSuccessMessage(`تم الاستلام — المرجع الداخلي ${r.data.jobNo}`);
-          setTimeout(() => navigate(`/suppliers/${legacySupplierId}/external`), 1500);
+          // لا انتقال تلقائي: يبقى شريط طباعة الستيكرات ظاهراً حتى يضغط المستخدم «العودة لملف المورد»
+          setSessionRollIds(r.data.rollIds ?? []);
+          setLegacyDoneSupplier(legacySupplierId);
         } catch (error) {
           setSaveError((error as { message?: string }).message ?? t('errors.saveFailedGeneric'));
         } finally {
@@ -1460,6 +1466,19 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
                         <label key={sv.service_id} className={`flex items-center gap-1 rounded-full border px-3 py-1 text-sm ${legacyServiceIds.includes(sv.service_id) ? 'border-indigo-500 bg-indigo-50 font-bold' : ''}`}>
                           <input type="checkbox" checked={legacyServiceIds.includes(sv.service_id)} onChange={(e) => setLegacyServiceIds((a) => (e.target.checked ? [...a, sv.service_id] : a.filter((x) => x !== sv.service_id)))} /> {sv.name}
                         </label>))}</div>}
+                    {legacySupplierId && (
+                      <div className="mt-2 space-y-1">
+                        <div className="text-xs font-bold text-slate-600">خدمة غير مصنّفة؟ اكتبها هنا — تُقيَّد في دليل الخدمات وتُربط بهذه المصبغة</div>
+                        <div className="flex gap-2">
+                          <input className="min-w-40 flex-1 rounded-lg border border-slate-300 bg-white p-2 text-sm" placeholder="اسم الخدمة" value={legacyTypedInput} onChange={(e) => setLegacyTypedInput(e.target.value)} />
+                          <button type="button" disabled={!legacyTypedInput.trim()} className="rounded-lg bg-indigo-700 px-3 py-1 text-sm font-bold text-white disabled:opacity-40"
+                            onClick={() => { const v = legacyTypedInput.trim(); if (v && !legacyTypedServices.includes(v)) setLegacyTypedServices((a) => [...a, v]); setLegacyTypedInput(''); }}>إضافة</button>
+                        </div>
+                        {legacyTypedServices.length > 0 && <div className="flex flex-wrap gap-2">{legacyTypedServices.map((n) => (
+                          <span key={n} className="flex items-center gap-1 rounded-full border border-amber-400 bg-amber-50 px-3 py-1 text-sm font-bold">{n}
+                            <button type="button" aria-label="إزالة" className="text-rose-600" onClick={() => setLegacyTypedServices((a) => a.filter((x) => x !== n))}>×</button></span>))}</div>}
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -1637,6 +1656,9 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
               )}
 
               <PrintRollsBar rollIds={sessionRollIds} onDismiss={() => setSessionRollIds([])} />
+              {legacyDoneSupplier && (
+                <button type="button" onClick={() => navigate(`/suppliers/${legacyDoneSupplier}/external`)} className="mx-auto block rounded-lg bg-slate-800 px-5 py-2 text-sm font-bold text-white">العودة لملف المورد</button>
+              )}
 
               {saveError && (
                 <div className="bg-rose-50 text-rose-700 p-4 rounded-xl border border-rose-200 font-bold text-center shadow-sm">

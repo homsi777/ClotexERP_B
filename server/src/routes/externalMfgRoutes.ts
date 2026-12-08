@@ -5,7 +5,7 @@ import { authenticateRequest } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { canManageCatalog, canPrices, canSeeFinancial } from '../services/externalMfgAccess.js';
 import {
-  addSupplierPrice, bulkLinkSupplierServices, createDirectServiceInvoice, createLegacyReceipt, listSuppliersWithoutServices, supplierOpeningBalance, createServiceInvoices, externalMfgIndicators, getLegacyReceiptEnabled, listBillingLines, listServiceInvoices, listSupplierCategories, listSupplierPrices,
+  addSupplierPrice, bulkLinkSupplierServices, createDirectServiceInvoice, createLegacyReceipt, listSuppliersWithoutServices, listProcessingSuppliersOverview, supplierOpeningBalance, createServiceInvoices, externalMfgIndicators, getLegacyReceiptEnabled, listBillingLines, listServiceInvoices, listSupplierCategories, listSupplierPrices,
   listSupplierServices, priceBillingLines, saveSupplierCategory, setBillingExcluded, setLegacyReceiptEnabled, setSupplierCategories, setSupplierServices, supplierExternalSummary, voidServiceInvoice,
 } from '../services/externalMfgService.js';
 
@@ -78,6 +78,10 @@ export const supplierExternalRoutes: FastifyPluginAsync = async (app) => {
     try { return reply.send({ ok: true, data: await tx((c) => addSupplierPrice(c, req.user!.companyId, req.user!.sub, idParam(req), req.body)) }); } catch (e) { return handle(reply, e); }
   });
   // تنبيه الموردين الحاليين الذين لم تُربط بهم خدمات + الربط الجماعي بقوائم يختارها المحاسب/المدير (لا ربط تلقائي بالتخمين)
+  app.get('/suppliers-overview', auth, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    return reply.send({ ok: true, data: await listProcessingSuppliersOverview(getPool(), req.user!.companyId, canPrices(req.user, 'view')) });
+  });
   app.get('/unlinked-suppliers', auth, async (req, reply) => reply.send({ ok: true, data: await listSuppliersWithoutServices(getPool(), req.user!.companyId) }));
   app.put('/bulk-services', auth, async (req, reply) => {
     if (!canManage(req)) return deny(reply);

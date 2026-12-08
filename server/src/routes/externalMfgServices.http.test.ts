@@ -211,6 +211,14 @@ test('external manufacturing: supplier services, prices, per-roll services, bill
     assert.equal((await call('POST', `${BL}/lines/exclude`, { ids: [ll[0].id], exclude: true, note: '' })).statusCode, 400, 'سبب الاستبعاد مطلوب');
     assert.equal((await call('POST', `${BL}/lines/exclude`, { ids: [ll[0].id], exclude: true, note: 'مفوترة بالبرنامج القديم' })).json().data.updated, 1);
     assert.equal((await inv2({ lineIds: [ll[1].id], acknowledgeUnknownBilling: true })).statusCode, 201);
+    // خدمة غير مصنّفة تُكتب يدوياً: تُقيَّد بالدليل وتُربط بالمصبغة نفسها فقط
+    const adhoc = await call('POST', `${SE}/legacy-receipt`, legacyBody({ serviceIds: [], newServices: ['خدمة يدوية اختبار'], supplierReceiptNo: 'OLD-ADHOC' }), T.keeper);
+    assert.equal(adhoc.statusCode, 201, adhoc.body);
+    assert.equal((await q("SELECT count(*)::int AS n FROM supplier_external_services l JOIN external_job_preparation_types p ON p.id=l.service_id WHERE p.name='خدمة يدوية اختبار' AND l.supplier_id=$1 AND l.is_active", [s2]))[0].n, 1, 'رُبطت بالمصبغة');
+    assert.equal((await q("SELECT count(*)::int AS n FROM supplier_external_services l JOIN external_job_preparation_types p ON p.id=l.service_id WHERE p.name='خدمة يدوية اختبار' AND l.supplier_id<>$1", [s2]))[0].n, 0, 'لم تُربط بمصبغة أخرى');
+    const ov = await call('GET', `${SE}/suppliers-overview`, undefined, T.adm);
+    assert.equal(ov.statusCode, 200, ov.body);
+    assert.ok(ov.json().data.some((x: { id: string; services: Array<{ name: string }> }) => x.id === s2 && x.services.some((v) => v.name === 'خدمة يدوية اختبار')), 'تظهر بالنظرة الشاملة');
     const full = await call('POST', `${SE}/legacy-receipt`, legacyBody({ billingStatus: 'FULL', supplierReceiptNo: 'OLD-56', lines: [{ itemId: itA, lengthM: 10 }] }), T.keeper);
     const fullId = data<{ jobId: string }>(full).jobId;
     assert.deepEqual((await q('SELECT status FROM external_service_billing_lines WHERE job_id=$1', [fullId])).length, 0, 'لا بنود قبل المزامنة');

@@ -37,7 +37,7 @@ export const getSupplierPrices = async (supplierId: string) => (await apiFetch<{
 export const addSupplierPriceApi = (supplierId: string, b: { serviceId: string; fabricItemId?: string | null; unitPrice: number; currencyCode: string; pricingUnit: PricingUnit; billingBasis: BillingBasis; effectiveFrom?: string; notes?: string }) => apiFetch<{ ok: boolean }>(`${P}/suppliers/${supplierId}/prices`, send('POST', b));
 export const getSupplierSummary = async (supplierId: string, from?: string, to?: string) =>
   apiFetch<{ ok: boolean; data: Record<string, any>; canPrice: boolean }>(`${P}/suppliers/${supplierId}/summary?${from ? `from=${from}&` : ''}${to ? `to=${to}` : ''}`);
-export const createLegacyReceiptApi = (b: unknown) => apiFetch<{ ok: boolean; data: { jobId: string; jobNo: string; batchId: string; duplicate: boolean } }>(`${P}/legacy-receipt`, send('POST', b));
+export const createLegacyReceiptApi = (b: unknown) => apiFetch<{ ok: boolean; data: { jobId: string; jobNo: string; batchId: string; duplicate: boolean; rollIds?: string[] } }>(`${P}/legacy-receipt`, send('POST', b));
 export const listCatalogServices = async () => (await apiFetch<{ ok: boolean; data: CatalogService[] }>('/api/external-jobs/preparation-types?includeInactive=true')).data;
 export const saveCatalogService = (b: { id?: string; name?: string; code?: string | null; description?: string | null; isActive?: boolean; sortOrder?: number; domain?: MaterialDomain }) =>
   b.id ? apiFetch<{ ok: boolean }>(`/api/external-jobs/preparation-types/${b.id}`, { method: 'PATCH', body: JSON.stringify({ ...b, id: undefined }) }) : apiFetch<{ ok: boolean }>('/api/external-jobs/preparation-types', send('POST', b));
@@ -58,3 +58,7 @@ export const bulkLinkServices = (supplierIds: string[], serviceIds: string[]) =>
 export const getOpeningBalance = async (supplierId: string) => (await apiFetch<{ ok: boolean; data: Array<{ currency: string; balance: number }> }>(`${P}/suppliers/${supplierId}/opening-balance`)).data;
 export const createDirectInvoice = async (b: { supplierId: string; supplierInvoiceNo: string; supplierInvoiceDate: string; currencyCode: string; unlinkedReason: string; notes?: string; attachments?: string[]; lines: Array<{ serviceId: string; description?: string; quantity: number; pricingUnit: PricingUnit; unitPrice: number }> }) =>
   (await apiFetch<{ ok: boolean; data: { id: string; invoiceNo: string; currency: string; total: number } }>(`${B}/direct-invoices`, send('POST', b))).data;
+
+export interface SupplierOverviewService { service_id: string; name: string; code: string | null; linked_active: boolean; price?: { unit_price: number; currency_code: string; pricing_unit: PricingUnit; billing_basis: BillingBasis; effective_from: string } | null }
+export interface SupplierOverview { id: string; name: string; code: string; is_active: boolean; services: SupplierOverviewService[] }
+export const listSuppliersOverview = async () => (await apiFetch<{ ok: boolean; data: SupplierOverview[] }>(`${P}/suppliers-overview`)).data;
