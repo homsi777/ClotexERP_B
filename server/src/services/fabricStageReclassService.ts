@@ -124,3 +124,72 @@ export async function applyRawWarehouseReclass(
     [input.companyId, `${input.requestKey}:done`, input.reason.trim(), input.userId, JSON.stringify(summary)]);
   return { duplicate: false, operationId: op.rows[0].id, summary, done };
 }
+
+
+// ───────── تصنيف «الجاهز» (بعد اعتماد المالك 2026-12-08): تعيين المرحلة فقط، لا مساس بالأتواب إطلاقاً ─────────
+import { logChange, logOperation } from './fabricTaxonomyService.js';
+
+/** معاينة: خامات بلا مرحلة كل أتوابها الفعّالة في مستودعات «جاهز»، وفئات بلا مرحلة تحتها جاهز فقط. */
+export async function previewFinishedClassification(db: Db, companyId: string) {
+  const items = (await db.query(
+    `SELECT i.id, i.name, i.supplier_code FROM fabric_items i
+      WHERE i.company_id=$1 AND i.fabric_stage IS NULL
+        AND EXISTS (SELECT 1 FROM fabric_rolls r WHERE r.item_id=i.id AND r.company_id=i.company_id AND r.status<>'INACTIVE')
+        AND NOT EXISTS (SELECT 1 FROM fabric_rolls r LEFT JOIN warehouses w ON w.id=r.warehouse_id
+                         WHERE r.item_id=i.id AND r.company_id=i.company_id AND r.status<>'INACTIVE' AND w.fabric_stage IS DISTINCT FROM 'FINISHED')
+      ORDER BY i.name`, [companyId])).rows;
+  return { items };
+}
+
+async function categoriesToFinished(db: Db, companyId: string): Promise<string[]> {
+  const r = await db.query(
+    `WITH RECURSIVE
+      eff AS (SELECT i.category_id cid, COALESCE(i.fabric_stage,(SELECT w.fabric_stage FROM fabric_rolls r JOIN warehouses w ON w.id=r.warehouse_id WHERE r.item_id=i.id AND r.status<>'INACTIVE' GROUP BY 1 ORDER BY count(*) DESC LIMIT 1)) s
+                FROM fabric_items i WHERE i.company_id=$1 AND i.category_id IS NOT NULL),
+      up AS (SELECT e.cid start_id, e.s, c.id cur, c.parent_id FROM eff e JOIN fabric_categories c ON c.id=e.cid
+             UNION ALL SELECT u.start_id, u.s, p.id, p.parent_id FROM up u JOIN fabric_categories p ON p.id=u.parent_id),
+      agg AS (SELECT u.cur id, bool_or(u.s='RAW') has_raw, bool_or(u.s='FINISHED') has_fin FROM up u GROUP BY 1)
+     SELECT c.id FROM fabric_categories c JOIN agg a ON a.id=c.id
+      WHERE c.company_id=$1 AND c.fabric_stage IS NULL AND a.has_fin AND NOT a.has_raw`, [companyId]);
+  return r.rows.map((x) => x.id as string);
+}
+
+export async function applyFinishedClassification(
+  client: Tx, input: { companyId: string; userId: string | null; reason: string; requestKey: string },
+) {
+  if (!input.reason?.trim()) throw Object.assign(new Error('سبب العملية مطلوب'), { code: 'VALIDATION' });
+  const prior = await client.query(`SELECT id, summary FROM taxonomy_operations WHERE company_id=$1 AND request_key=$2`, [input.companyId, `${input.requestKey}:done`]);
+  if (prior.rows[0]) return { duplicate: true, summary: prior.rows[0].summary };
+  const pv = await previewFinishedClassification(client, input.companyId);
+  const done: string[] = [], failed: Array<{ name: string; error: string }> = [], operations: string[] = [];
+  for (const it of pv.items) {
+    await client.query('SAVEPOINT fin_item');
+    try {
+      const r = await editDefinition(client as never, {
+        companyId: input.companyId, userId: input.userId, entity: 'item', id: it.id, patch: { fabric_stage: 'FINISHED' },
+        reason: `${input.reason.trim()} — تعيين نوع الخامة «جاهز»`, requestKey: `${input.requestKey}:item:${it.id}`,
+      });
+      operations.push(r.operationId); done.push(it.id);
+      await client.query('RELEASE SAVEPOINT fin_item');
+    } catch (e) {
+      await client.query('ROLLBACK TO SAVEPOINT fin_item');
+      failed.push({ name: it.name, error: (e as Error).message });
+    }
+  }
+  const cats = await categoriesToFinished(client, input.companyId);
+  let catOp: string | null = null;
+  if (cats.length) {
+    catOp = await logOperation(client as never, input.companyId, 'CATEGORY_STAGE', `${input.requestKey}:cats`, `${input.reason.trim()} — تعيين فئات «جاهز»`, input.userId);
+    for (const id of cats) {
+      await client.query(`UPDATE fabric_categories SET fabric_stage='FINISHED' WHERE id=$1 AND company_id=$2 AND fabric_stage IS NULL`, [id, input.companyId]);
+      await logChange(client as never, catOp, 'category', id, { fabric_stage: null }, { fabric_stage: 'FINISHED' });
+    }
+    await client.query(`UPDATE taxonomy_operations SET summary=$2::jsonb WHERE id=$1`, [catOp, JSON.stringify({ categories: cats.length })]);
+    operations.push(catOp);
+  }
+  const summary = { items: done.length, categories: cats.length, failed, operations };
+  const op = await client.query(
+    `INSERT INTO taxonomy_operations(company_id,op_type,request_key,reason,user_id,summary) VALUES ($1,'CLASSIFY_FINISHED_DONE',$2,$3,$4,$5::jsonb) RETURNING id`,
+    [input.companyId, `${input.requestKey}:done`, input.reason.trim(), input.userId, JSON.stringify(summary)]);
+  return { duplicate: false, operationId: op.rows[0].id, summary };
+}

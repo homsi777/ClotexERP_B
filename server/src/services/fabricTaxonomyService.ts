@@ -232,19 +232,20 @@ export async function withTx<T>(fn: (c: PoolClient) => Promise<T>): Promise<T> {
 }
 
 // ───────── تعريفات الخامات/الألوان: تعديل، دمج، تعطيل (مع لقطة قبل/بعد) ─────────
-type Entity = 'item' | 'color';
+type Entity = 'item' | 'color' | 'category';
 const FIELDS: Record<Entity, string[]> = {
   item: ['name', 'supplier_code', 'is_active', 'category_id', 'internal_code', 'fabric_stage'],
   color: ['name_ar', 'name_tr', 'color_code', 'supplier_color_code', 'is_active'],
+  category: ['fabric_stage'],
 };
-const TABLE: Record<Entity, string> = { item: 'fabric_items', color: 'fabric_colors' };
+const TABLE: Record<Entity, string> = { item: 'fabric_items', color: 'fabric_colors', category: 'fabric_categories' };
 
 function sameFields(a: Record<string, unknown>, b: Record<string, unknown>) {
   return Object.keys(b).every((k) => (a[k] ?? null) === (b[k] ?? null));
 }
 
 async function readDefinition(db: Db, companyId: string, e: Entity, id: string) {
-  const scope = e === 'item' ? 'company_id=$2' : '(company_id=$2 OR company_id IS NULL)';
+  const scope = e !== 'color' ? 'company_id=$2' : '(company_id=$2 OR company_id IS NULL)';
   const r = await db.query(`SELECT ${FIELDS[e].join(',')} FROM ${TABLE[e]} WHERE id=$1 AND ${scope}`, [id, companyId]);
   return (r.rows[0] as Record<string, unknown> | undefined) ?? null;
 }
@@ -252,7 +253,7 @@ async function readDefinition(db: Db, companyId: string, e: Entity, id: string) 
 async function writeDefinition(db: Db, companyId: string, e: Entity, id: string, data: Record<string, unknown>) {
   const keys = FIELDS[e].filter((k) => k in data);
   if (!keys.length) return;
-  const scope = e === 'item' ? 'company_id=$2' : '(company_id=$2 OR company_id IS NULL)';
+  const scope = e !== 'color' ? 'company_id=$2' : '(company_id=$2 OR company_id IS NULL)';
   await db.query(
     `UPDATE ${TABLE[e]} SET ${keys.map((k, i) => `${k}=$${i + 3}`).join(',')} WHERE id=$1 AND ${scope}`,
     [id, companyId, ...keys.map((k) => data[k] ?? null)]);
@@ -284,7 +285,7 @@ export async function logOperation(client: Db, companyId: string, opType: string
   return op.rows[0].id as string;
 }
 
-async function logChange(client: Db, opId: string, e: Entity, id: string, before: unknown, after: unknown) {
+export async function logChange(client: Db, opId: string, e: Entity, id: string, before: unknown, after: unknown) {
   await client.query(
     `INSERT INTO taxonomy_operation_changes(operation_id,entity_type,entity_id,before_data,after_data) VALUES ($1,$2,$3,$4::jsonb,$5::jsonb)`,
     [opId, e, id, JSON.stringify(before), JSON.stringify(after)]);
