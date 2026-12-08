@@ -98,6 +98,14 @@ export const PERMISSION_MODULES: PermissionModule[] = [
     legacy: { view: W('inventory.view'), create: W('inventory.manage'), edit: W('inventory.manage'), delete: W('inventory.manage'), costView: W('inventory.yarn.cost.view') } },
   { code: 'purchases.receiving', name: 'استلام المشتريات في المخازن (بلا أسعار)', group: 'inventory', actions: ['view', 'create', 'edit'], prefixes: ['/api/purchase-receiving'], legacyAny: ['inventory.view', 'inventory.manage'], needsView: ['inventory.warehouses'],
     legacy: { view: W('inventory.view'), create: W('inventory.manage'), edit: W('inventory.manage') } },
+  // إدارة تصنيفات الخامات: صلاحية مستقلة تُمنح/تُمنع من شاشة المستخدمين (لا تُمنح تلقائياً لأحد غير المدير).
+  // عرض = تدقيق + سجل العمليات؛ تعديل = تعديل الأسماء/الأكواد + نقل/فصل الأتواب؛ اعتماد = الدمج + التصحيح الجماعي + التراجع؛
+  // حذف = تعطيل التعريفات غير المستخدمة؛ مراجعة = تدقيق الاستيرادات السابقة.
+  { code: 'inventory.taxonomy', name: 'إدارة تصنيفات الخامات (تعديل/دمج/نقل/تعارضات)', group: 'inventory', actions: ['view', 'edit', 'approve', 'delete', 'review'], prefixes: [],
+    legacy: { view: W('taxonomy.audit', 'taxonomy.view_log'), edit: W('taxonomy.edit', 'taxonomy.move'), approve: W('taxonomy.merge', 'taxonomy.approve_bulk', 'taxonomy.undo'), delete: W('taxonomy.delete'), review: W('taxonomy.audit_imports') } },
+  // تغيير وحدة التوب (متر/كيلو): تعديل = تغيير الوحدة؛ حذف/إلغاء = التراجع.
+  { code: 'inventory.roll_unit', name: 'تغيير وحدة قياس التوب (متر/كيلو)', group: 'inventory', actions: ['view', 'edit', 'delete'], prefixes: [],
+    legacy: { edit: W('inventory.change_roll_unit'), delete: W('inventory.undo_roll_unit') } },
   { code: 'inventory.transfers', name: 'تحويلات المخزون', group: 'inventory', actions: ['view', 'create', 'edit', 'delete', 'approve', 'print'], prefixes: ['/api/inventory/transfers'], legacyAny: ['inventory.view', 'inventory.manage'], needsView: ['inventory.rolls', 'inventory.warehouses'],
     legacy: { view: W('inventory.view'), create: W('inventory.manage'), edit: W('inventory.manage'), approve: W('inventory.manage') } },
   { code: 'inventory.waste', name: 'الهالك والإتلاف', group: 'inventory', actions: ['view', 'create', 'edit', 'delete', 'approve'], prefixes: ['/api/inventory/waste'], legacyAny: ['inventory.view', 'inventory.manage'], needsView: ['inventory.rolls'],

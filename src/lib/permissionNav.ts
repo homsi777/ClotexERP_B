@@ -5,6 +5,8 @@ import type { AuthUser } from './api/authApi';
  * هذا تحسين للتجربة فقط؛ الحماية الحقيقية بالخادم (يرفض أي إجراء غير ممنوح).
  */
 const PATH_MODULES: [string, string[]][] = [
+  ['/inventory/taxonomy', ['inventory.taxonomy']],
+  ['/inventory/roll-unit', ['inventory.roll_unit']],
   ['/inventory/movements-log', ['inventory.movements']],
   ['/inventory/yarn', ['inventory.yarn']],
   ['/inventory/categories', ['inventory.items']],
