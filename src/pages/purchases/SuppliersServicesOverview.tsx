@@ -1,3 +1,4 @@
+import { useBranchPricingCurrency } from '../../hooks/useDefaultCurrency';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { listFabricItems, type ApiFabricItem } from '../../lib/api/fabricItemsApi';
@@ -7,15 +8,17 @@ import {
 } from '../../lib/api/externalMfgApi';
 
 type Draft = { price: string; currency: string; unit: PriceUnit; basis: BillingBasis };
-const EMPTY: Draft = { price: '', currency: 'USD', unit: 'METER', basis: 'RECEIVED' };
+const emptyDraft = (currency: string): Draft => ({ price: '', currency, unit: 'METER', basis: 'RECEIVED' });
 
 /** سعر خاص بخامة معينة لخدمة عند مصبغة: يتقدّم على سعر الخدمة العام عند اقتراح سعر الإرسالية. */
-const ItemPriceRow = ({ onSave, existing }: {
+const ItemPriceRow = ({ onSave, existing, currency, locked }: {
+  currency: string; locked: boolean;
   existing: Array<{ fabric_item_id: string; item_name: string; unit_price: number; currency_code: string; pricing_unit: PriceUnit; billing_basis: BillingBasis; effective_from: string }>;
   onSave: (item: { id: string; name: string }, d: Draft) => Promise<void>;
 }) => {
   const [q, setQ] = useState(''); const [hits, setHits] = useState<ApiFabricItem[]>([]); const [item, setItem] = useState<{ id: string; name: string } | null>(null);
-  const [d, setD] = useState<Draft>(EMPTY);
+  const [d, setD] = useState<Draft>(emptyDraft(currency));
+  useEffect(() => { setD((x) => ({ ...x, currency })); }, [currency]);
   useEffect(() => {
     if (item || q.trim().length < 2) { setHits([]); return; }
     const h = setTimeout(() => { void listFabricItems({ search: q.trim(), status: 'active', pageSize: 12 }).then((r) => setHits(r.data)).catch(() => setHits([])); }, 250);
@@ -37,10 +40,10 @@ const ItemPriceRow = ({ onSave, existing }: {
           )}
         </div>
         <input type="number" min="0" step="any" className="w-24 rounded border p-1 text-sm" placeholder="السعر" value={d.price} onChange={(e) => setD({ ...d, price: e.target.value })} />
-        <input className="w-16 rounded border p-1 text-sm uppercase" value={d.currency} onChange={(e) => setD({ ...d, currency: e.target.value })} />
+        <input className="w-16 rounded border p-1 text-sm uppercase disabled:bg-slate-100" disabled={locked} title={locked ? 'التسعير في هذا الفرع بهذه العملة فقط' : undefined} value={d.currency} onChange={(e) => setD({ ...d, currency: e.target.value })} />
         <select className="rounded border p-1 text-sm" value={d.unit} onChange={(e) => setD({ ...d, unit: e.target.value as PriceUnit })}>{(['METER', 'KG', 'TOOTH'] as PriceUnit[]).map((u) => <option key={u} value={u}>{PRICE_UNIT_LABEL[u]}</option>)}</select>
         <button type="button" disabled={!item || d.price === '' || !(Number(d.price) >= 0)} className="rounded bg-indigo-700 px-3 py-1 text-xs font-bold text-white disabled:opacity-40"
-          onClick={() => { if (!item) return; void onSave(item, d).then(() => { setItem(null); setQ(''); setD(EMPTY); }); }}>حفظ سعر الخامة</button>
+          onClick={() => { if (!item) return; void onSave(item, d).then(() => { setItem(null); setQ(''); setD(emptyDraft(currency)); }); }}>حفظ سعر الخامة</button>
       </div>
     </div>
   );
@@ -52,6 +55,7 @@ const ItemPriceRow = ({ onSave, existing }: {
  * السعر سجل جديد بتاريخ سريان (لا يعدّل فواتير أو بنوداً سابقة). الأسعار تظهر فقط لمن يملك صلاحيتها.
  */
 export const SuppliersServicesOverview = () => {
+  const branch = useBranchPricingCurrency();
   const [rows, setRows] = useState<SupplierOverview[]>([]);
   const [catalog, setCatalog] = useState<CatalogService[]>([]);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
@@ -76,8 +80,8 @@ export const SuppliersServicesOverview = () => {
   useEffect(() => { void load(); }, [load]);
   const act = async (fn: () => Promise<unknown>, msg: string) => { setErr(''); setOk(''); try { await fn(); setOk(msg); await load(); } catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر التنفيذ'); } };
   const dk = (sid: string, svc: string) => `${sid}|${svc}`;
-  const draft = (k: string) => drafts[k] ?? EMPTY;
-  const setDraft = (k: string, p: Partial<Draft>) => setDrafts((d) => ({ ...d, [k]: { ...(d[k] ?? EMPTY), ...p } }));
+  const draft = (k: string): Draft => (drafts[k] ? { ...drafts[k], currency: branch.locked ? branch.currency : drafts[k].currency } : emptyDraft(branch.currency));
+  const setDraft = (k: string, p: Partial<Draft>) => setDrafts((d) => ({ ...d, [k]: { ...(d[k] ?? emptyDraft(branch.currency)), ...p } }));
   return (
     <section className="rounded-xl border bg-white p-4" dir="rtl" data-testid="suppliers-services-overview">
       <h2 className="mb-1 font-black">المصابغ وخدماتها وأسعارها</h2>
@@ -114,15 +118,15 @@ export const SuppliersServicesOverview = () => {
                         {v.linked_active && v.price !== undefined && (
                           <div className="mt-2 flex flex-wrap items-center gap-2">
                             <input type="number" min="0" step="any" className="w-24 rounded border p-1" placeholder="السعر" value={d.price} onChange={(e) => setDraft(k, { price: e.target.value })} />
-                            <input className="w-16 rounded border p-1 uppercase" value={d.currency} onChange={(e) => setDraft(k, { currency: e.target.value })} />
+                            <input className="w-16 rounded border p-1 uppercase disabled:bg-slate-100" disabled={branch.locked} title={branch.locked ? 'التسعير في هذا الفرع بهذه العملة فقط' : undefined} value={d.currency} onChange={(e) => setDraft(k, { currency: e.target.value })} />
                             <select className="rounded border p-1" value={d.unit} onChange={(e) => setDraft(k, { unit: e.target.value as PriceUnit })}>{(Object.keys(PRICE_UNIT_LABEL) as PriceUnit[]).map((u) => <option key={u} value={u}>{PRICE_UNIT_LABEL[u]}</option>)}</select>
                             <select className="rounded border p-1" value={d.basis} onChange={(e) => setDraft(k, { basis: e.target.value as BillingBasis })}>{(Object.keys(BASIS_LABEL) as BillingBasis[]).map((b) => <option key={b} value={b}>{BASIS_LABEL[b]}</option>)}</select>
                             <button type="button" disabled={!(Number(d.price) >= 0) || d.price === ''} className="rounded bg-indigo-700 px-3 py-1 text-xs font-bold text-white disabled:opacity-40"
-                              onClick={() => void act(async () => { await addSupplierPriceApi(s.id, { serviceId: v.service_id, unitPrice: Number(d.price), currencyCode: d.currency.trim().toUpperCase(), pricingUnit: d.unit, billingBasis: d.basis }); setDrafts((x) => ({ ...x, [k]: EMPTY })); }, 'حُفظ السعر لهذه المصبغة')}>حفظ السعر</button>
+                              onClick={() => void act(async () => { await addSupplierPriceApi(s.id, { serviceId: v.service_id, unitPrice: Number(d.price), currencyCode: d.currency.trim().toUpperCase(), pricingUnit: d.unit, billingBasis: d.basis }); setDrafts((x) => ({ ...x, [k]: emptyDraft(branch.currency) })); }, 'حُفظ السعر لهذه المصبغة')}>حفظ السعر</button>
                           </div>
                         )}
                         {v.linked_active && v.price !== undefined && (
-                          <ItemPriceRow existing={v.item_prices ?? []}
+                          <ItemPriceRow currency={branch.currency} locked={branch.locked} existing={v.item_prices ?? []}
                             onSave={async (it, dd) => { await act(async () => { await addSupplierPriceApi(s.id, { serviceId: v.service_id, fabricItemId: it.id, unitPrice: Number(dd.price), currencyCode: dd.currency.trim().toUpperCase(), pricingUnit: dd.unit, billingBasis: dd.basis }); }, `حُفظ سعر «${it.name}» لهذه الخدمة`); }} />
                         )}
                       </div>

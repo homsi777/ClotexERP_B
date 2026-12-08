@@ -1,4 +1,4 @@
-import { useDefaultCurrency } from '../../hooks/useDefaultCurrency';
+import { useDefaultCurrency, useBranchPricingCurrency } from '../../hooks/useDefaultCurrency';
 import { manufacturingError } from '../../lib/externalManufacturingI18n';
 import {ExternalMixedCostPanel} from './ExternalMixedCostPanel';
 import { useTranslation } from 'react-i18next';
@@ -27,6 +27,7 @@ const targetRefOf = (key: string) => {
 
 export function ExternalManufacturingLifecycle({ jobId, receiving = false, initialTab }: { jobId: string; receiving?: boolean; initialTab?: 'quality' }) {
   const { defaultCurrency } = useDefaultCurrency();
+  const branchLock = useBranchPricingCurrency();
   const [query]=useSearchParams();
   const manufacturingOrigin=query.get('from')==='manufacturing';
   const { t: lifecycleT, i18n: lifecycleI18n } = useTranslation('externalJobs');
@@ -325,12 +326,12 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
             <strong>{data.services.find(s=>s.id===p.serviceId)?.name}</strong>
             <label>{lifecycleT('lifecycle.basis')}<select disabled={locked} className={inputClass} value={p.basis} onChange={e=>setBasis(e.target.value as ServiceBasis)}><option value="METER">{lifecycleT('lifecycle.meter')}</option><option value="KG">{lifecycleT('lifecycle.kg')}</option><option value="FIXED">{lifecycleT('lifecycle.fixed')}</option></select></label>
             <label>{lifecycleT('lifecycle.unitPrice')}<input disabled={locked} className={inputClass} type="number" min="0" step="0.0001" value={p.unitPrice} onChange={e=>setField('unitPrice',e.target.value)}/></label>
-            <label>{lifecycleT('lifecycle.currency')}<select disabled={locked} className={inputClass} value={p.currencyCode} onChange={e=>setField('currencyCode',e.target.value)}>{['EGP','USD','SYP','TRY'].map(c=><option key={c} value={c}>{lifecycleT(`lifecycle.currencyName.${c}`)}</option>)}</select></label>
+            <label>{lifecycleT('lifecycle.currency')}<select disabled={locked||branchLock.locked} className={inputClass} value={branchLock.locked?branchLock.currency:p.currencyCode} onChange={e=>setField('currencyCode',e.target.value)}>{['EGP','USD','SYP','TRY'].filter(c=>!branchLock.locked||c===branchLock.currency).map(c=><option key={c} value={c}>{lifecycleT(`lifecycle.currencyName.${c}`)}</option>)}</select></label>
             <label>{lifecycleT('lifecycle.quantityMeters')}<input disabled={locked||p.basis!=='METER'} className={inputClass} type="number" min="0" step="0.001" value={p.basis==='METER'?p.approvedQuantity:received.toFixed(3)} onChange={e=>setField('approvedQuantity',e.target.value)}/></label>
             <label>{lifecycleT('lifecycle.quantityKg')}<input disabled={locked||p.basis!=='KG'} className={inputClass} type="number" min="0" step="0.001" value={p.basis==='KG'?p.approvedQuantity:receivedKg.toFixed(3)} onChange={e=>setField('approvedQuantity',e.target.value)}/></label>
             <p>{lifecycleT('lifecycle.totalPrefix')}{(Number(p.unitPrice)*Number(p.approvedQuantity)).toFixed(4)} {p.currencyCode}</p>
           </div>;})}
-        <button disabled={!!data.job.production_cost_closed||!prices.length||prices.some(p=>p.unitPrice===''||Number(p.unitPrice)<0||Number(p.approvedQuantity)<=0)} onClick={()=>run(()=>manufacturingAction(jobId,'service-pricing',{lines:prices.map(p=>({...p,unitPrice:Number(p.unitPrice),approvedQuantity:Number(p.approvedQuantity)}))}),lifecycleT('lifecycle.pricingSaved'))}>{lifecycleT('lifecycle.savePricing')}</button>
+        <button disabled={!!data.job.production_cost_closed||!prices.length||prices.some(p=>p.unitPrice===''||Number(p.unitPrice)<0||Number(p.approvedQuantity)<=0)} onClick={()=>run(()=>manufacturingAction(jobId,'service-pricing',{lines:prices.map(p=>({...p,currencyCode:branchLock.locked?branchLock.currency:p.currencyCode,unitPrice:Number(p.unitPrice),approvedQuantity:Number(p.approvedQuantity)}))}),lifecycleT('lifecycle.pricingSaved'))}>{lifecycleT('lifecycle.savePricing')}</button>
         <button className="mr-4" disabled={data.job.fee_amount===null} onClick={()=>{if(window.confirm(lifecycleT('lifecycle.confirmPost')))void run(()=>postExternalJobFee(jobId),lifecycleT('lifecycle.postSaved'));}}>{lifecycleT('lifecycle.post')}</button>
       </fieldset>}
       {canPrice&&data.job.fee_amount!==null&&<button type="button" className="rounded-lg border border-indigo-300 bg-indigo-50 px-4 py-2 text-sm font-bold text-indigo-900" onClick={()=>{const html=renderExternalJobPricingA4Html({data,lang:lifecycleI18n.language==='tr'?'tr':'ar'});if(!openDocumentPrintWindow(html,data.job.job_no))setError(lifecycleT('processingNew.printPopupBlocked'));}}>{lifecycleT('lifecycle.printPricing')}</button>}

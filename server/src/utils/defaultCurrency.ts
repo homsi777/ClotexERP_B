@@ -17,3 +17,12 @@ export function normalizeTransactionCurrency(value: unknown): TransactionCurrenc
 export function effectiveDefaultCurrency(stored: unknown): TransactionCurrency {
   return normalizeTransactionCurrency(stored) ?? 'USD';
 }
+
+/**
+ * عملة التسعير الملزِمة لفرع ما: إن كانت عملته الافتراضية غير USD (مثل مصر = EGP) فالتسعير بها فقط؛
+ * الفروع بلا عملة مضبوطة (سوريا/تركيا حالياً) لا قيد عليها (null).
+ */
+export function enforcedPricingCurrency(stored: unknown): TransactionCurrency | null {
+  const eff = normalizeTransactionCurrency(stored);
+  return eff && eff !== 'USD' ? eff : null;
+}

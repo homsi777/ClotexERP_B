@@ -1,3 +1,4 @@
+import { useBranchPricingCurrency } from '../../hooks/useDefaultCurrency';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -13,6 +14,7 @@ interface Edit { price: string; cur: string; qty: string; reason: string; save: 
 
 /** مصنعيات بانتظار التسعير: الاستلامات المخزنية المعتمدة غير المفوترة، تسعير كل خدمة بشكل مستقل، ثم الفوترة (جزئية/متعددة) بفاتورة المورد. */
 export const ExternalBilling = () => {
+  const branch = useBranchPricingCurrency();
   const [lines, setLines] = useState<BillingLine[]>([]), [invoices, setInvoices] = useState<ServiceInvoice[]>([]);
   const [status, setStatus] = useState(''), [search, setSearch] = useState(''), [supplierId, setSupplierId] = useState('');
   const [edit, setEdit] = useState<Record<string, Edit>>({}), [sel, setSel] = useState<Set<string>>(new Set());
@@ -27,7 +29,7 @@ export const ExternalBilling = () => {
   useEffect(() => { const t = setTimeout(() => void load(), 250); return () => clearTimeout(t); }, [load]);
 
   const suppliers = useMemo(() => [...new Map(lines.map((l) => [l.supplier_id, l.supplier_name])).entries()], [lines]);
-  const ed = (l: BillingLine): Edit => edit[l.id] ?? { price: l.unit_price != null ? String(l.unit_price) : l.suggested_price != null ? String(l.suggested_price) : '', cur: l.currency_code ?? l.suggested_currency ?? 'USD', qty: String(l.billable_qty), reason: l.override_reason ?? '', save: false };
+  const ed = (l: BillingLine): Edit => edit[l.id] ?? { price: l.unit_price != null ? String(l.unit_price) : l.suggested_price != null ? String(l.suggested_price) : '', cur: branch.locked ? branch.currency : (l.currency_code ?? l.suggested_currency ?? branch.currency), qty: String(l.billable_qty), reason: l.override_reason ?? '', save: false };
   const setE = (l: BillingLine, p: Partial<Edit>) => setEdit((e) => ({ ...e, [l.id]: { ...ed(l), ...p } }));
   const act = async (fn: () => Promise<unknown>, msg: string) => { setBusy(true); setErr(''); setOk(''); try { await fn(); setOk(msg); setEdit({}); await load(); } catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر التنفيذ'); } finally { setBusy(false); } };
   const priceable = lines.filter((l) => l.status === 'PENDING' || l.status === 'PRICED');
@@ -82,7 +84,7 @@ export const ExternalBilling = () => {
                 </div>
               )}</td>
             <td className="p-2">{editable ? <><input type="number" min="0" step="0.0001" aria-label="السعر الفعلي" className="w-24 rounded border p-1 font-mono" value={e.price} onChange={(ev) => setE(l, { price: ev.target.value })} /><label className="mt-1 flex items-center gap-1 text-[10px]"><input type="checkbox" checked={e.save} onChange={(ev) => setE(l, { save: ev.target.checked })} />حفظه كسعر المورد</label></> : <span className="font-mono">{nf(l.unit_price, 4)}</span>}</td>
-            <td className="p-2">{editable ? <select aria-label="العملة" className="rounded border p-1" value={e.cur} onChange={(ev) => setE(l, { cur: ev.target.value })}>{SUPPORTED_CURRENCIES.map((c) => <option key={c.code}>{c.code}</option>)}</select> : l.currency_code}</td>
+            <td className="p-2">{editable ? <select aria-label="العملة" disabled={branch.locked} className="rounded border p-1" value={e.cur} onChange={(ev) => setE(l, { cur: ev.target.value })}>{SUPPORTED_CURRENCIES.filter((c) => !branch.locked || c.code === branch.currency).map((c) => <option key={c.code}>{c.code}</option>)}</select> : l.currency_code}</td>
             <td className="p-2 text-center font-mono font-bold">{editable ? (Number.isFinite(total) ? nf(total) : '—') : nf(l.total)}</td>
             <td className="p-2 text-center"><span className={`rounded px-2 py-0.5 text-[10px] font-bold ${STATUS[l.status].c}`}>{STATUS[l.status].t}</span>{l.invoice_no && <div className="font-mono text-[10px]">{l.invoice_no}</div>}{l.exclude_note && <div className="text-[10px] text-slate-500">{l.exclude_note}</div>}</td>
           </tr>; })}

@@ -31,6 +31,7 @@ export function setPreferredCurrency(code: string): void {
 
 export function clearDefaultCurrencyCache(): void {
   cache = null;
+  branchCache = null;
 }
 
 /** يحفظ تفضيل المستخدم ويُبطل الذاكرة لتتبنّاه النماذج التالية. */
@@ -87,4 +88,20 @@ export function useCurrencyWithBranchDefault<T extends string = string>(allowed?
       setValue(v);
     },
   ];
+}
+
+let branchCache: Promise<string> | null = null;
+/**
+ * عملة التسعير الملزِمة: إن كانت عملة الفرع الافتراضية غير USD (مصر = الجنيه) فالتسعير بها فقط (يُقفل الحقل)،
+ * وإلا يبقى الاختيار حراً (سوريا/تركيا). لا تتأثر بتفضيل المستخدم المحلي.
+ */
+export function useBranchPricingCurrency(): { currency: string; locked: boolean } {
+  const [c, setC] = useState<string>('USD');
+  useEffect(() => {
+    let cancelled = false;
+    if (!branchCache) branchCache = fetchMe().then((u) => (u.companyDefaultCurrency || 'USD').toUpperCase()).catch(() => { branchCache = null; return 'USD'; });
+    void branchCache.then((v) => { if (!cancelled) setC(v); });
+    return () => { cancelled = true; };
+  }, []);
+  return { currency: c, locked: c !== 'USD' };
 }

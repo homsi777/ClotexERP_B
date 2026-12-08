@@ -8,7 +8,7 @@ import { findOrCreateColor } from './purchaseInvoiceService.js';
 import { getExchangeRateToUsdTx } from './exchangeRateService.js';
 import { assertNoQualityHold } from './externalJobQualityHold.js';
 import { createReturnedRoll } from './externalReturnRoll.js';
-import { assertNoServiceBilling, insertJobServices, jobServiceInput, listSupplierServices, normalizeJobServices } from './externalMfgService.js';
+import { assertBranchPricingCurrency, assertNoServiceBilling, insertJobServices, jobServiceInput, listSupplierServices, normalizeJobServices } from './externalMfgService.js';
 
 export { assertNoQualityHold };
 
@@ -402,6 +402,7 @@ export async function priceManufacturingServices(db: Db, companyId: string, user
   const job = await lockManufacturingJob(db, companyId, jobId);
   if (['FREE_REDO', 'REPLACEMENT'].includes(String(job.rework_kind ?? ''))) fail('هذه إعادة إرسال مجانية (خطأ/عيب المصبغة): لا تُسعَّر ولا تُحاسَب مصنعية جديدة');
   await assertNoServiceBilling(db, companyId, jobId);
+  for (const l of input.lines) await assertBranchPricingCurrency(db, companyId, l.currencyCode);
   if (job.fee_posted_at) fail('تم ترحيل الفاتورة؛ لا يمكن تعديل الأسعار');
   await requireInventoryCompleted(db, companyId, job);
   const frozen = await db.query(`SELECT 1 FROM manufacturing_cost_closures c WHERE c.company_id=$1 AND c.work_order_id IN (SELECT l.work_order_id FROM manufacturing_external_links l WHERE l.company_id=$1 AND l.job_id=$2 UNION SELECT a.work_order_id FROM manufacturing_external_cost_shares a WHERE a.company_id=$1 AND a.job_id=$2) LIMIT 1`,[companyId,jobId]);

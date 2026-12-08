@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { enforcedPricingCurrency } from '../utils/defaultCurrency.js';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
@@ -86,6 +87,12 @@ const priceInput = z.object({
   serviceId: uuid, fabricItemId: uuid.nullable().optional(), unitPrice: z.coerce.number().min(0).max(1e9), currencyCode: z.string().trim().min(2).max(8),
   pricingUnit: z.enum(PRICE_UNITS), billingBasis: z.enum(BILLING_BASES).default('RECEIVED'), effectiveFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), notes: z.string().max(500).nullable().optional(),
 }).strict();
+/** يمنع التسعير بعملة غير عملة الفرع الملزِمة (مصر = الجنيه فقط). */
+export async function assertBranchPricingCurrency(db: Db, companyId: string, currencyCode: string) {
+  const row = (await db.query('SELECT default_currency_code FROM companies WHERE id=$1', [companyId])).rows[0];
+  const enforced = enforcedPricingCurrency(row?.default_currency_code);
+  if (enforced && currencyCode.toUpperCase() !== enforced) fail(`التسعير في هذا الفرع بعملة ${enforced} فقط`);
+}
 /** سعر جديد (سجل append-only: لا تعديل لسعر سابق). لا يمسّ فواتير أو بنود معتمدة سابقاً. */
 export async function addSupplierPrice(db: Db, companyId: string, userId: string, supplierId: string, raw: unknown) {
   const i = priceInput.parse(raw);
@@ -93,6 +100,7 @@ export async function addSupplierPrice(db: Db, companyId: string, userId: string
   const link = await db.query('SELECT 1 FROM supplier_external_services WHERE supplier_id=$1 AND service_id=$2 AND company_id=$3', [supplierId, i.serviceId, companyId]);
   if (!link.rows.length) fail('الخدمة غير مرتبطة بهذا المورد');
   const cur = i.currencyCode.toUpperCase();
+  await assertBranchPricingCurrency(db, companyId, cur);
   if (!(await db.query('SELECT 1 FROM currencies WHERE code=$1', [cur])).rows.length) fail('العملة غير موجودة');
   if (i.fabricItemId && !(await db.query('SELECT 1 FROM fabric_items WHERE id=$1 AND company_id=$2', [i.fabricItemId, companyId])).rows.length) fail('الخامة غير موجودة', 'NOT_FOUND');
   return (await db.query(
@@ -375,6 +383,7 @@ export async function priceBillingLines(db: Db, companyId: string, userId: strin
     if (b.status === 'INVOICED') fail('البند مفوتر؛ لا يمكن تعديل سعره', 'INVALID_STATE');
     if (b.status === 'EXCLUDED') fail('البند مستبعد (مفوتر سابقاً بالبرنامج القديم)', 'INVALID_STATE');
     const cur = l.currencyCode.toUpperCase();
+    await assertBranchPricingCurrency(db, companyId, cur);
     if (!(await db.query('SELECT 1 FROM currencies WHERE code=$1', [cur])).rows.length) fail('العملة غير موجودة');
     const computedQty = Number(b.billable_qty);
     let qty = computedQty; let reason: string | null = b.override_reason ?? null;
