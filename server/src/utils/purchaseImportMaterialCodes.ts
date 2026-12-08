@@ -151,15 +151,18 @@ export async function findFabricItemForPurchaseImport(
   companyId: string,
   materialName: string,
   designCode: string,
+  stage: 'RAW' | 'FINISHED' | null = null,
 ): Promise<string | null> {
   const name = cleanString(materialName);
   const code = cleanString(designCode);
   if (!name && !code) return null;
+  // عند تحديد المرحلة: البحث داخل شجرة هذه المرحلة فقط (لا ربط خام بجاهز)
+  const stageSql = stage ? ` AND fabric_stage = '${stage}'` : '';
 
   if (name && code) {
     const byPair = await db.query<{ id: string; internal_code: string; supplier_code: string | null }>(
       `SELECT id, internal_code, supplier_code FROM fabric_items
-       WHERE company_id=$1 AND is_active=true
+       WHERE company_id=$1 AND is_active=true${stageSql}
          AND lower(trim(name))=lower(trim($2))
          AND (
            lower(trim(internal_code))=lower(trim($3))
@@ -172,7 +175,8 @@ export async function findFabricItemForPurchaseImport(
     );
 
     for (const row of byPair.rows) {
-      const internal = cleanString(row.internal_code);
+      // لاحقة المرحلة (-RAW/-FIN) تُضاف لفكّ تصادم الكود الداخلي فقط ولا تُعدّ جزءاً من هوية الكود
+      const internal = cleanString(row.internal_code).replace(/-(RAW|FIN)(-\d+)?$/i, '');
       const supplier = cleanString(row.supplier_code);
       if (internal.toLowerCase() === code.toLowerCase()) return row.id;
       if (supplier.toLowerCase() === code.toLowerCase()) {
@@ -192,7 +196,7 @@ export async function findFabricItemForPurchaseImport(
   if (name) {
     const byName = await db.query<{ id: string }>(
       `SELECT id FROM fabric_items
-       WHERE company_id=$1 AND lower(trim(name))=lower(trim($2)) AND is_active=true
+       WHERE company_id=$1 AND lower(trim(name))=lower(trim($2)) AND is_active=true${stageSql}
        ORDER BY created_at ASC LIMIT 1`,
       [companyId, name],
     );
@@ -219,11 +223,12 @@ export async function findOrCreateImportFabricItem(
   companyId: string,
   materialName: string,
   designCode: string,
+  stage: 'RAW' | 'FINISHED' | null = null,
 ): Promise<{ id: string; created: boolean }> {
   const name = cleanString(materialName) || cleanString(designCode) || 'ITEM-IMPORT';
   const code = cleanString(designCode);
 
-  const existingId = await findFabricItemForPurchaseImport(client, companyId, name, code);
+  const existingId = await findFabricItemForPurchaseImport(client, companyId, name, code, stage);
   if (existingId) return { id: existingId, created: false };
 
   let internalCode = purchaseImportInternalCode(name, code);
@@ -245,14 +250,27 @@ export async function findOrCreateImportFabricItem(
     }
   }
 
+  if (stage) {
+    // الكود الداخلي فريد بالشركة: إن كان محجوزاً لخامة بمرحلة أخرى نضيف لاحقة المرحلة بدل دمجهما
+    const sfx = stage === 'RAW' ? '-RAW' : '-FIN';
+    for (let n = 0; n < 50; n += 1) {
+      const cand = n === 0 ? internalCode : n === 1 ? `${internalCode}${sfx}` : `${internalCode}${sfx}-${n}`;
+      const t = await client.query<{ fabric_stage: string | null }>(
+        `SELECT fabric_stage FROM fabric_items WHERE company_id=$1 AND lower(trim(internal_code))=lower(trim($2)) LIMIT 1`,
+        [companyId, cand],
+      );
+      if (!t.rows.length) { internalCode = cand; break; }
+      if (t.rows[0].fabric_stage === stage) { internalCode = cand; break; }
+    }
+  }
   const ins = await client.query<{ id: string }>(
-    `INSERT INTO fabric_items (company_id, name, internal_code, supplier_code, is_active)
-     VALUES ($1,$2,$3,$4,true)
+    `INSERT INTO fabric_items (company_id, name, internal_code, supplier_code, is_active, fabric_stage)
+     VALUES ($1,$2,$3,$4,true,$5)
      ON CONFLICT (company_id, internal_code) DO UPDATE SET
        supplier_code=COALESCE(EXCLUDED.supplier_code, fabric_items.supplier_code),
        updated_at=now()
      RETURNING id`,
-    [companyId, name, internalCode, supplierCode],
+    [companyId, name, internalCode, supplierCode, stage],
   );
   return { id: ins.rows[0].id, created: true };
 }

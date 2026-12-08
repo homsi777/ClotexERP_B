@@ -5,6 +5,8 @@ import { getPool } from '../db/pool.js';
 import { authenticateRequest, canSeeFinance } from '../middleware/auth.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { sendError } from '../middleware/errorHandler.js';
+import { resolveEntryStage } from '../utils/fabricStageResolve.js';
+import { canTaxonomy } from './fabricTaxonomyRoutes.js';
 
 const compositionLineBody = z.object({
   // عدد صحيح فقط — يطابق تماماً مخطط compositionLineSchema بمسارات الكارتيله
@@ -21,6 +23,10 @@ const seasonEnum = z.enum(SEASONS);
 const itemBody = z.object({
   // الموسم (داخلي): غير المُرسَل = لا تغيير على التحديث، و'غير مصنف' عند الإنشاء
   season: seasonEnum.optional(),
+  // مرحلة القماش عند التعريف (خام/جاهز) + المستودع المرجعي لاقتراحها وتأكيد الاختلاف
+  fabric_stage: z.enum(['RAW', 'FINISHED']).nullable().optional(),
+  warehouse_id: z.string().uuid().nullable().optional(),
+  confirm_stage_mismatch: z.boolean().optional(),
   // نمط القماش (داخلي): undefined = لا تغيير، null = غير مصنف
   pattern_id: z.string().uuid().nullable().optional(),
   name: z.string().min(1, 'الاسم مطلوب'),
@@ -320,20 +326,25 @@ export const fabricItemRoutes: FastifyPluginAsync = async (app) => {
       if (compositionError) return sendError(reply, 400, compositionError, 'VALIDATION');
     }
     const pool = getPool();
-    const dupI = await findItemDuplicate(pool, companyId, null, d.name, d.supplier_code ?? '');
+    const { stage } = await resolveEntryStage(pool, companyId, {
+      warehouseId: d.warehouse_id ?? null,
+      requested: d.fabric_stage ?? null,
+      confirmMismatch: d.confirm_stage_mismatch === true && canTaxonomy(req.user, 'edit'),
+    });
+    const dupI = await findItemDuplicate(pool, companyId, null, d.name, d.supplier_code ?? '', stage);
     if (dupI) return reply.status(409).send({ ok: false, message: DUPLICATE_HINT, code: 'DUPLICATE_DEFINITION', duplicateId: dupI.id });
     try {
       const row = await pool.query(
         `INSERT INTO fabric_items(
            company_id,category_id,supplier_id,internal_code,supplier_code,name,fabric_type,unit,notes,
-           design_code,design_no,composition_lines,season,pattern_id
+           design_code,design_no,composition_lines,season,pattern_id,fabric_stage
          )
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14,$15)
          RETURNING id,internal_code,supplier_code,name,fabric_type,unit,notes,is_active,category_id,supplier_id,
                    design_code,design_no,season,pattern_id,created_at`,
         [companyId, d.category_id ?? null, d.supplier_id ?? null, d.internal_code,
          d.supplier_code, d.name, d.fabric_type, d.unit, d.notes,
-         d.design_code ?? '', d.design_no ?? '', JSON.stringify(d.composition_lines ?? []), d.season ?? 'UNCLASSIFIED', d.pattern_id ?? null],
+         d.design_code ?? '', d.design_no ?? '', JSON.stringify(d.composition_lines ?? []), d.season ?? 'UNCLASSIFIED', d.pattern_id ?? null, stage],
       );
       return reply.status(201).send({ ok: true, data: row.rows[0] });
     } catch (e: unknown) {

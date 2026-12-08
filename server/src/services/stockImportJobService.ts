@@ -1,4 +1,5 @@
 import type { FastifyBaseLogger } from 'fastify';
+import { resolveEntryStage } from '../utils/fabricStageResolve.js';
 import type { PoolClient } from 'pg';
 import { getPool } from '../db/pool.js';
 import { resolveFabricColorForImport } from '../utils/importColorResolver.js';
@@ -63,6 +64,8 @@ export interface StartStockImportBatchParams {
   detectedColumns?: Array<Record<string, unknown>>;
   extractedMetadata?: Record<string, unknown>;
   sourceLabel?: string;
+  /** تأكيد صريح (بصلاحية) لأسطر نوعها يخالف نوع المستودع */
+  confirmStageMismatch?: boolean;
   rows: StockImportJobRow[];
 }
 
@@ -181,6 +184,13 @@ export async function startStockImportBatch(params: StartStockImportBatchParams)
     await client.query(`SET LOCAL statement_timeout = '60s'`);
 
     const { warehouseId, warehouseName } = await resolveWarehouse(client, params.companyId, params.warehouseId);
+    // نوع القماش: يُقترح تلقائياً من نوع المستودع، ويمكن تخصيصه لكل سطر؛ الاختلاف يتطلب تأكيداً
+    for (const row of params.rows) {
+      const { stage } = await resolveEntryStage(client, params.companyId, {
+        warehouseId, requested: row.fabricStage ?? null, confirmMismatch: params.confirmStageMismatch === true,
+      });
+      if (stage && !row.fabricStage) row.fabricStage = stage;
+    }
     const { supplierId, supplierName } = await resolveSupplier(client, params.companyId, params.supplierId);
     const batchTag = buildBatchTag(params.sourceLabel);
     const extractedMetadata = {

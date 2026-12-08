@@ -1,6 +1,7 @@
 import { findFabricItemByNameAndCode, resolveFabricItemInternalCode } from '../utils/fabricItemIdentity.js';
 import { PURCHASE_NEEDS_PRICING_SQL } from './pricingQueueService.js';
 import type { PoolClient } from 'pg';
+import { resolveEntryStage, type FabricStage } from '../utils/fabricStageResolve.js';
 import { z } from 'zod';
 import { postPurchaseInvoiceToGl, reversePurchaseInvoiceGl } from './glPostingService.js';
 import { applyVoucherConfirmation, cancelConfirmedVoucher, insertDraftVoucher } from './voucherCashboxService.js';
@@ -81,10 +82,11 @@ async function findOrCreateFabricItem(
   companyId: string,
   materialName: string,
   designCode: string,
+  stage: FabricStage | null = null,
 ): Promise<string> {
-  // الهوية = اسم الخامة + كود الخامة (الكود التجاري ليس معرّفاً فريداً على مستوى الشركة).
+  // الهوية = اسم الخامة + كود الخامة + نوع القماش (خام/جاهز) — لا يُربط خام بجاهز لتطابق الاسم والكود.
   if (materialName && designCode) {
-    const pair = await findFabricItemByNameAndCode(client, companyId, materialName, designCode);
+    const pair = await findFabricItemByNameAndCode(client, companyId, materialName, designCode, stage);
     if (pair) return pair.id;
   } else if (designCode) {
     const byCode = await client.query<{ id: string }>(
@@ -108,8 +110,9 @@ async function findOrCreateFabricItem(
     ? await resolveFabricItemInternalCode(client, companyId, materialName, designCode)
     : (designCode || `AUTO-${slugCode(materialName || 'ITEM')}`);
   // internal_code فريد بالشركة: لا نصطدم بخامة أخرى (حتى المعطّلة) ولا نغيّر الكود التجاري المحفوظ بـ supplier_code
+  const stageSuffix = stage === 'RAW' ? '-RAW' : stage === 'FINISHED' ? '-FIN' : '';
   for (let n = 0; ; n += 1) {
-    const candidate = n === 0 ? internalCode : `${internalCode}-${n + 1}`;
+    const candidate = n === 0 ? internalCode : n === 1 && stageSuffix ? `${internalCode}${stageSuffix}` : `${internalCode}-${n + 1}`;
     const taken = await client.query(
       `SELECT 1 FROM fabric_items WHERE company_id=$1 AND lower(trim(internal_code))=lower(trim($2)) LIMIT 1`,
       [companyId, candidate],
@@ -117,10 +120,10 @@ async function findOrCreateFabricItem(
     if (!taken.rows.length) { internalCode = candidate; break; }
   }
   const ins = await client.query<{ id: string }>(
-    `INSERT INTO fabric_items (company_id, name, internal_code, supplier_code, is_active)
-     VALUES ($1,$2,$3,$4,true)
+    `INSERT INTO fabric_items (company_id, name, internal_code, supplier_code, is_active, fabric_stage)
+     VALUES ($1,$2,$3,$4,true,$5)
      RETURNING id`,
-    [companyId, materialName || internalCode, internalCode, designCode || null],
+    [companyId, materialName || internalCode, internalCode, designCode || null, stage],
   );
   return ins.rows[0].id;
 }
@@ -1087,7 +1090,8 @@ export async function confirmPurchaseInvoice(
       const actualWeight = fabricByKg ? qty : cleanOptionalPositive(meta.weightKg ?? meta.weight);
       const calcWt = fabricByKg ? null : calcWeight(lengthM, widthCm, gsm);
 
-      const itemId = await findOrCreateFabricItem(client, companyId, materialName, designCode);
+      const lineStage = (await resolveEntryStage(client, companyId, { warehouseId: targetWarehouseId, requested: meta.fabricStage, confirmMismatch: meta.stageMismatchConfirmed === true })).stage;
+      const itemId = await findOrCreateFabricItem(client, companyId, materialName, designCode, lineStage);
       lineItemId = itemId;
       const colorId = await findOrCreateColor(client, companyId, colorName, colorCode);
 
@@ -1492,7 +1496,8 @@ async function createRollFromPurchaseLine(
   const actualWeight = cleanOptionalPositive(meta.weightKg ?? meta.weight);
   const calcWt = calcWeight(lengthM, widthCm, gsm);
 
-  const itemId = await findOrCreateFabricItem(client, companyId, materialName, designCode);
+  const stage = (await resolveEntryStage(client, companyId, { warehouseId: targetWarehouseId, requested: meta.fabricStage, confirmMismatch: meta.stageMismatchConfirmed === true })).stage;
+  const itemId = await findOrCreateFabricItem(client, companyId, materialName, designCode, stage);
   const colorId = await findOrCreateColor(client, companyId, colorName, colorCode);
   await ensureFabricCategoryChain(client, companyId, materialName, designCode, colorName, colorCode);
 
@@ -1579,7 +1584,8 @@ async function syncExistingPurchaseRoll(
   const actualWeight = cleanOptionalPositive(meta.weightKg ?? meta.weight);
   const calcWt = calcWeight(lengthM, widthCm, gsm);
 
-  const itemId = await findOrCreateFabricItem(client, companyId, materialName, designCode);
+  const stage = (await resolveEntryStage(client, companyId, { warehouseId: targetWarehouseId, requested: meta.fabricStage, confirmMismatch: meta.stageMismatchConfirmed === true })).stage;
+  const itemId = await findOrCreateFabricItem(client, companyId, materialName, designCode, stage);
   const colorId = await findOrCreateColor(client, companyId, colorName, colorCode);
   await ensureFabricCategoryChain(client, companyId, materialName, designCode, colorName, colorCode);
 
@@ -2189,11 +2195,14 @@ export interface ReceiveRollInput {
   lengthM: number; weightKg?: number | null; barcode?: string; lotNo?: string | null;
   /** مُستلم بالكيلو: كمية التوب = الوزن، والتكلفة للكيلو (unitCostPerMeter تحمل سعر الكيلو). */
   byWeight?: boolean;
+  /** نوع القماش المختار يدوياً (وإلا من نوع المستودع) + تأكيد الاختلاف عن نوع المستودع. */
+  fabricStage?: 'RAW' | 'FINISHED' | null; confirmStageMismatch?: boolean;
   unitCostPerMeter?: number | null; currency?: string | null; note?: string | null;
 }
 export async function receiveFabricRoll(client: PoolClient, companyId: string, userId: string | null, p: ReceiveRollInput): Promise<{ rollId: string; barcode: string; itemId: string }> {
   const materialName = cleanText(p.materialName), designCode = cleanText(p.designCode), colorName = cleanText(p.colorName), colorCode = cleanText(p.colorCode);
-  const itemId = await findOrCreateFabricItem(client, companyId, materialName, designCode);
+  const stage = (await resolveEntryStage(client, companyId, { warehouseId: p.warehouseId, requested: p.fabricStage, confirmMismatch: p.confirmStageMismatch === true })).stage;
+  const itemId = await findOrCreateFabricItem(client, companyId, materialName, designCode, stage);
   const colorId = await findOrCreateColor(client, companyId, colorName, colorCode);
   await ensureFabricCategoryChain(client, companyId, materialName, designCode, colorName, colorCode);
   let barcode = cleanText(p.barcode);

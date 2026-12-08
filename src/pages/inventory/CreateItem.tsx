@@ -24,7 +24,7 @@ import { createFabricRoll, getNextRollBarcode } from '../../lib/api/fabricRollsA
 import { createFabricColor, listFabricColors, type ApiFabricColor } from '../../lib/api/fabricColorsApi';
 import { listWarehouses, listLocations, type ApiWarehouse } from '../../lib/api/warehousesApi';
 import { getCategoryTree, type ApiCategory } from '../../lib/api/fabricCategoriesApi';
-import { resolveFabricClassification } from '../../lib/api/fabricClassificationApi';
+import { resolveFabricClassification, withStageConfirm } from '../../lib/api/fabricClassificationApi';
 import { buildRollQrPayload } from '../../lib/labels/buildRollQrPayload';
 import { getManufacturing, manufacturingAction, type ManufacturingResponse } from '../../lib/api/externalManufacturingApi';
 import { createLegacyReceiptApi, listSupplierServicesApi, type SupplierServiceLink } from '../../lib/api/externalMfgApi';
@@ -240,6 +240,8 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
 
   const [name, setName] = useState('');
   const [warehouseId, setWarehouseId] = useState(isReceipt ? '' : activeWarehouses[0]?.id || '');
+  // نوع القماش عند الإدخال: فارغ = تلقائي حسب نوع المستودع، أو اختيار يدوي (خام/جاهز)
+  const [entryStage, setEntryStage] = useState<'' | 'RAW' | 'FINISHED'>('');
   const [barcode, setBarcode] = useState('');
   const [lotNumber, setLotNumber] = useState('');
 
@@ -654,6 +656,8 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
           level4CategoryId: draft.catL4Id,
           widthCm,
           gsm: gsmNum,
+          fabricStage: entryStage || null,
+          warehouseId: draft.warehouseId,
         });
       } catch (error) {
         console.warn('resolveFabricClassification failed, falling back to manual item creation logic', error);
@@ -755,7 +759,8 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       };
     }
 
-    const roll = await createFabricRoll({
+    const roll = await withStageConfirm((confirmStageMismatch) => createFabricRoll({
+      confirmStageMismatch,
       barcode: draft.barcode.trim() || undefined,
       rollNo: draft.barcode.trim() || undefined,
       batchNo: lotNumberValue || null,
@@ -772,7 +777,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       currencyCode: branchCurrency,
       notes: draft.imageUrl ? 'تم إرفاق صورة للمادة في واجهة النظام.' : null,
       intakeOperationId: intakeOperationId || null,
-    });
+    }));
 
     const l1 = findCategoryById(categoryApiTree, draft.catL1Id);
     const whName = activeWarehouses.find((w) => w.id === draft.warehouseId)?.name ?? null;
@@ -1075,6 +1080,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
             r = await resolveFabricClassification({
               level1CategoryId: d.catL1Id, level2CategoryId: d.catL2Id,
               level3CategoryId: d.catL3Id || undefined, level4CategoryId: d.catL4Id || undefined, widthCm, gsm: gsmV,
+              fabricStage: entryStage || null, warehouseId,
             });
             resolvedCache.set(key, r);
           }
@@ -1740,6 +1746,21 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
                 {intakeOperation && (
                   <p className="text-xs text-indigo-700">{t('intakeContext.warehouseLocked')}</p>
                 )}
+              </div>
+
+              <div className="space-y-3">
+                <label className="block text-sm font-bold text-slate-700">نوع القماش</label>
+                <select
+                  value={entryStage}
+                  onChange={e => setEntryStage(e.target.value as '' | 'RAW' | 'FINISHED')}
+                  className="w-full p-3 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-sm"
+                  data-testid="entry-stage"
+                >
+                  <option value="">تلقائي حسب نوع المستودع</option>
+                  <option value="RAW">خام</option>
+                  <option value="FINISHED">جاهز</option>
+                </select>
+                <p className="text-xs text-slate-500">يُستخدم تصنيف هذا النوع فقط؛ اختيار نوع يخالف المستودع يتطلب تأكيداً.</p>
               </div>
 
               <div className="space-y-3 md:col-span-2">

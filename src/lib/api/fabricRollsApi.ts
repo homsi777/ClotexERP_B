@@ -207,6 +207,7 @@ export interface FabricRollCreatePayload {
   supplierRollRef?: string | null;
   notes?: string | null;
   intakeOperationId?: string | null;
+  confirmStageMismatch?: boolean;
 }
 
 export interface FabricRollUpdatePayload {

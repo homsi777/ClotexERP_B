@@ -1,4 +1,6 @@
 import { rollParamScopeGuard, bodyWarehouseGuard } from '../middleware/warehouseScopeGuard.js';
+import { resolveEntryStage } from '../utils/fabricStageResolve.js';
+import { canTaxonomy } from './fabricTaxonomyRoutes.js';
 import { requireInventoryTransferAccess } from '../services/inventoryTransferAccess.js';
 import { transferTransaction, validateTransferWarehouses, lockTransferRolls, TransferError } from '../services/inventoryTransferService.js';
 import type { FastifyPluginAsync } from 'fastify';
@@ -53,6 +55,7 @@ const createRollSchema = z.object({
   supplierRollRef: z.string().nullable().optional(),
   notes: z.string().nullable().optional(),
   intakeOperationId: z.string().uuid().nullable().optional(),
+  confirmStageMismatch: z.boolean().optional(),
 });
 
 const updateRollSchema = z.object({
@@ -1351,10 +1354,16 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
 
     // Validate item belongs to company
     const itemCheck = await pool.query(
-      'SELECT id FROM fabric_items WHERE id=$1 AND company_id=$2',
+      'SELECT id, fabric_stage FROM fabric_items WHERE id=$1 AND company_id=$2',
       [d.itemId, companyId],
     );
     if (!itemCheck.rows.length) return sendError(reply, 404, 'الخامة غير موجودة', 'NOT_FOUND');
+    // نوع الخامة (خام/جاهز) يجب أن يوافق نوع المستودع، وإلا يلزم تأكيد صريح بصلاحية
+    await resolveEntryStage(pool, companyId, {
+      warehouseId: d.warehouseId,
+      requested: itemCheck.rows[0].fabric_stage,
+      confirmMismatch: d.confirmStageMismatch === true && canTaxonomy(req.user, 'edit'),
+    });
 
     // Validate warehouse
     const whCheck = await pool.query(

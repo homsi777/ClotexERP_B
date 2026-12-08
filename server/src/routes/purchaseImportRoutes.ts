@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync } from 'fastify';
+import { resolveEntryStage } from '../utils/fabricStageResolve.js';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
 import { authenticateRequest } from '../middleware/auth.js';
@@ -279,6 +280,8 @@ async function validateAndMatchRow(
   const intCode = cleanString(nd.internalMaterialCode);
   const supCode = cleanString(nd.supplierMaterialCode);
   const designCode = resolveImportMaterialCode(nd);
+  // مرحلة القماش تُشتق من نوع المستودع: البحث/الإنشاء داخل شجرة هذه المرحلة فقط
+  const { stage: rowStage } = await resolveEntryStage(pool, companyId, { warehouseId });
 
   if (!matName && !intCode && !supCode && !designCode) {
     errors.push('اسم الخامة أو كودها مطلوب.');
@@ -286,15 +289,15 @@ async function validateAndMatchRow(
     let itemRow: { id: string } | null = null;
 
     if (designCode) {
-      const id = await findFabricItemForPurchaseImport(pool, companyId, matName, designCode);
+      const id = await findFabricItemForPurchaseImport(pool, companyId, matName, designCode, rowStage);
       if (id) itemRow = { id };
     }
 
     // Name-only when there is no distinct design code — avoids merging ROYAL JAKAR desen 3019/7020/…
     if (!itemRow && matName && !designCode) {
       const r = await pool.query<{ id: string }>(
-        `SELECT id FROM fabric_items WHERE company_id=$1 AND lower(trim(name))=lower(trim($2)) AND is_active=true LIMIT 1`,
-        [companyId, matName],
+        `SELECT id FROM fabric_items WHERE company_id=$1 AND lower(trim(name))=lower(trim($2)) AND is_active=true AND ($3::text IS NULL OR fabric_stage=$3) LIMIT 1`,
+        [companyId, matName, rowStage],
       );
       if (r.rows.length) itemRow = r.rows[0];
     }
@@ -1009,6 +1012,7 @@ export const purchaseImportRoutes: FastifyPluginAsync = async (app) => {
       const lineRollIds: string[] = [];
       const lineInputs: Array<Record<string, unknown>> = [];
 
+      const { stage: batchStage } = await resolveEntryStage(client, companyId, { warehouseId: batch.warehouse_id });
       for (const row of rowsToImport.rows) {
         const nd = row.normalized_data as NormalizedRowData;
         sanitizeNormalizedImportRow(nd);
@@ -1023,13 +1027,14 @@ export const purchaseImportRoutes: FastifyPluginAsync = async (app) => {
           companyId,
           matName,
           materialCode,
+          batchStage,
         );
         if (!itemId && matName && !materialCode) {
           const byName = await client.query<{ id: string }>(
             `SELECT id FROM fabric_items
-             WHERE company_id=$1 AND lower(trim(name))=lower(trim($2)) AND is_active=true
+             WHERE company_id=$1 AND lower(trim(name))=lower(trim($2)) AND is_active=true AND ($3::text IS NULL OR fabric_stage=$3)
              LIMIT 1`,
-            [companyId, matName],
+            [companyId, matName, batchStage],
           );
           itemId = byName.rows[0]?.id ?? null;
         }
@@ -1037,7 +1042,7 @@ export const purchaseImportRoutes: FastifyPluginAsync = async (app) => {
         // Create missing item — one row per design code (DesenAdi), not per material name alone
         if (!itemId && batch.import_mode === 'CREATE_MISSING_MASTER_DATA') {
           const createName = matName || `ITEM-IMPORT`;
-          const created = await findOrCreateImportFabricItem(client, companyId, createName, materialCode);
+          const created = await findOrCreateImportFabricItem(client, companyId, createName, materialCode, batchStage);
           itemId = created.id;
           itemCreatedInBatch = created.created;
           if (created.created) createdItems++;

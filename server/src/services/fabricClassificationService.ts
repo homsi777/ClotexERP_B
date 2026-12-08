@@ -26,6 +26,8 @@ export type ResolveClassificationInput = {
   level4CategoryId?: string | null;
   widthCm?: number | null;
   gsm?: number | null;
+  /** مرحلة القماش (خام/جاهز) — يبحث وينشئ داخل شجرة هذا النوع فقط */
+  stage?: 'RAW' | 'FINISHED' | null;
 };
 
 export type ResolveClassificationResult = {
@@ -128,6 +130,7 @@ export async function resolveFabricClassificationWithClient(
     widthCm,
     gsm,
   } = input;
+  const stage = input.stage ?? null;
 
   let createdItem = false;
   let createdColor = false;
@@ -137,17 +140,27 @@ export async function resolveFabricClassificationWithClient(
   const materialCode = materialCodeFromCategory(c2);
   const materialName = materialNameFromCategory(c1);
 
-  const existingItem = await findFabricItemByNameAndCode(client, companyId, materialName, materialCode);
+  const existingItem = await findFabricItemByNameAndCode(client, companyId, materialName, materialCode, stage);
 
   let itemId: string;
   let designNr: string | null;
 
   if (!existingItem) {
-    const internalCode = await resolveFabricItemInternalCode(client, companyId, materialName, materialCode);
+    let internalCode = await resolveFabricItemInternalCode(client, companyId, materialName, materialCode);
+    // internal_code فريد بالشركة: نفس الخامة بمرحلة أخرى تأخذ لاحقة -RAW/-FIN دون المساس بالكود التجاري
+    const stageSuffix = stage === 'RAW' ? '-RAW' : stage === 'FINISHED' ? '-FIN' : '';
+    for (let n = 0; stage; n += 1) {
+      const candidate = n === 0 ? internalCode : n === 1 && stageSuffix ? `${internalCode}${stageSuffix}` : `${internalCode}-${n + 1}`;
+      const taken = await client.query(
+        `SELECT 1 FROM fabric_items WHERE company_id=$1 AND lower(trim(internal_code))=lower(trim($2)) LIMIT 1`,
+        [companyId, candidate],
+      );
+      if (!taken.rows.length) { internalCode = candidate; break; }
+    }
     const ins = await client.query<{ id: string; internal_code: string }>(
       `INSERT INTO fabric_items
-         (company_id, category_id, internal_code, supplier_code, name, fabric_type, unit, notes)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         (company_id, category_id, internal_code, supplier_code, name, fabric_type, unit, notes, fabric_stage)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
        RETURNING id, internal_code`,
       [
         companyId,
@@ -158,6 +171,7 @@ export async function resolveFabricClassificationWithClient(
         '',
         'meter',
         'أُنشئ تلقائياً من تصنيف الأقمشة عند إنشاء ثوب يدوي',
+        stage,
       ],
     );
     itemId = ins.rows[0].id;

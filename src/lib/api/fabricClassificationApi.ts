@@ -18,10 +18,33 @@ export async function resolveFabricClassification(body: {
   level4CategoryId?: string;
   widthCm?: number | null;
   gsm?: number | null;
+  /** نوع القماش (خام/جاهز) — فارغ = حسب نوع المستودع */
+  fabricStage?: 'RAW' | 'FINISHED' | null;
+  warehouseId?: string | null;
 }): Promise<ResolveClassificationResponse> {
-  const res = await apiFetch<{ ok: boolean; data: ResolveClassificationResponse }>(
-    '/api/inventory/fabric-classification/resolve',
-    { method: 'POST', body: JSON.stringify(body) },
-  );
-  return res.data;
+  return withStageConfirm(async (confirmStageMismatch) => {
+    const res = await apiFetch<{ ok: boolean; data: ResolveClassificationResponse }>(
+      '/api/inventory/fabric-classification/resolve',
+      { method: 'POST', body: JSON.stringify({ ...body, confirmStageMismatch }) },
+    );
+    return res.data;
+  });
+}
+
+/**
+ * عند اختلاف نوع القماش المختار عن نوع المستودع يرفض الخادم (409 STAGE_MISMATCH):
+ * نعرض التنبيه ونعيد المحاولة بتأكيد صريح (الخادم يتحقق من صلاحية التأكيد).
+ */
+export async function withStageConfirm<T>(run: (confirmStageMismatch: boolean) => Promise<T>): Promise<T> {
+  try {
+    return await run(false);
+  } catch (e) {
+    const err = e as { statusCode?: number; body?: { code?: string }; message?: string };
+    if (err.statusCode === 409 && err.body?.code === 'STAGE_MISMATCH' && typeof window !== 'undefined' && window.confirm(`${err.message ?? ''}
+
+هل تريد المتابعة؟`)) {
+      return run(true);
+    }
+    throw e;
+  }
 }

@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync } from 'fastify';
+import { canTaxonomy } from './fabricTaxonomyRoutes.js';
 import { z } from 'zod';
 import { authenticateRequest } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
@@ -38,6 +39,7 @@ const stockRow = z.object({
 });
 
 const importBody = z.object({
+  confirmStageMismatch: z.boolean().optional(),
   warehouseId: z.string().uuid().optional(),
   supplierId: z.string().uuid().optional().nullable(),
   sourceType: z.enum(['OPENING_STOCK', 'DIRECT_STOCK_IMPORT', 'PURCHASE_INVOICE', 'STOCK_IMPORT']).optional().default('OPENING_STOCK'),
@@ -84,6 +86,7 @@ export const stockImportRoutes: FastifyPluginAsync = async (app) => {
         detectedColumns: parsed.data.detectedColumns,
         extractedMetadata: parsed.data.extractedMetadata,
         sourceLabel: parsed.data.sourceLabel,
+        confirmStageMismatch: parsed.data.confirmStageMismatch === true && canTaxonomy(req.user, 'edit'),
         rows: parsed.data.rows,
       });
 
@@ -121,6 +124,7 @@ export const stockImportRoutes: FastifyPluginAsync = async (app) => {
         },
       });
     } catch (err) {
+      if ((err as { code?: string }).code === 'STAGE_MISMATCH') return sendError(reply, 409, (err as Error).message, 'STAGE_MISMATCH');
       const msg = err instanceof Error ? err.message : String(err);
       app.log.error({ err }, 'stock-import start failed');
       return sendError(reply, 500, `فشل بدء استيراد المخزون: ${msg}`, 'INTERNAL');

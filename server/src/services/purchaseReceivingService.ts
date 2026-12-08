@@ -122,13 +122,13 @@ const lineIn = z.object({
   unit: z.enum(['meter', 'yard', 'kg', 'package', 'piece']), quantity: z.coerce.number().positive().optional(), conversionFactor: z.coerce.number().positive().optional(), quantityInInvoiceUnit: z.coerce.number().nonnegative().optional(),
   packageCount: z.coerce.number().nonnegative().optional(), catalogItemId: z.string().uuid().nullable().optional(), operatingWarehouseId: z.string().uuid().nullable().optional(), locationId: z.string().uuid().nullable().optional(), rolls: z.array(rollIn).max(500).optional(), lots: z.array(lotIn).max(200).optional(),
 }).strict();
-export const receiptInput = z.object({ invoiceId: z.string().uuid().nullable().optional(), supplierId: z.string().uuid().nullable().optional(), warehouseId: z.string().uuid().nullable().optional(), notes: z.string().trim().max(500).optional(), clientRequestId: z.string().uuid().optional(), allowOver: z.boolean().optional(), lines: z.array(lineIn).min(1).max(100) }).strict();
+export const receiptInput = z.object({ invoiceId: z.string().uuid().nullable().optional(), supplierId: z.string().uuid().nullable().optional(), warehouseId: z.string().uuid().nullable().optional(), notes: z.string().trim().max(500).optional(), clientRequestId: z.string().uuid().optional(), allowOver: z.boolean().optional(), fabricStage: z.enum(['RAW', 'FINISHED']).nullable().optional(), confirmStageMismatch: z.boolean().optional(), lines: z.array(lineIn).min(1).max(100) }).strict();
 export type ReceiptInput = z.infer<typeof receiptInput>;
 
 interface InvRow { id: string; invoice_no: string; supplier_id: string; currency_code: string; receive_via_warehouse: boolean; document_status: string }
 interface InvLineRow { id: string; invoice_id: string; line_no: number; unit: string; quantity: string; unit_cost: string; description: string; material_kind: string | null; metadata: Record<string, unknown>; warehouse_id: string | null; catalog_item_id?: string | null }
 
-export async function createReceipt(client: PoolClient, companyId: string, userId: string, raw: unknown, opts: { warehouseScope?: string[] | null; canOver?: boolean } = {}): Promise<{ id: string; receiptNo: string; status: string; duplicate?: boolean; rollIds: string[] }> {
+export async function createReceipt(client: PoolClient, companyId: string, userId: string, raw: unknown, opts: { warehouseScope?: string[] | null; canOver?: boolean; canConfirmStage?: boolean } = {}): Promise<{ id: string; receiptNo: string; status: string; duplicate?: boolean; rollIds: string[] }> {
   const parsed = receiptInput.safeParse(raw);
   if (!parsed.success) throw fail('بيانات الاستلام غير صالحة');
   const d = parsed.data;
@@ -204,7 +204,7 @@ export async function createReceipt(client: PoolClient, companyId: string, userI
         const made = await receiveFabricRoll(client, companyId, userId, {
           receiptId, receiptNo, invoiceNo: inv?.invoice_no ?? null, supplierId, warehouseId: d.warehouseId as string, locationId: r.locationId ?? ln.locationId ?? null,
           materialName: r.materialName ?? text(meta.materialName ?? meta.fabricName ?? description), designCode: r.designCode ?? text(meta.designCode ?? meta.dsamNumber), colorName: r.colorName ?? text(meta.colorName), colorCode: r.colorCode ?? text(meta.colorCode),
-          widthCm: width, gsm, lengthM, weightKg: r.weightKg ?? null, barcode: r.barcode, lotNo: r.lotNo ?? text(meta.lotNo), byWeight, unitCostPerMeter: costPerM, currency: ccy, note: description,
+          widthCm: width, gsm, lengthM, weightKg: r.weightKg ?? null, barcode: r.barcode, lotNo: r.lotNo ?? text(meta.lotNo), byWeight, fabricStage: d.fabricStage ?? null, confirmStageMismatch: d.confirmStageMismatch === true && opts.canConfirmStage === true, unitCostPerMeter: costPerM, currency: ccy, note: description,
         });
         rollIds.push(made.rollId);
         if (unit === 'kg' && !r.weightKg) throw fail('بند الفاتورة بالكيلو: سجّل وزن كل توب');

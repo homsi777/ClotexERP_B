@@ -24,6 +24,10 @@ export function globalErrorHandler(
     return sendError(reply, 409, error.message, 'CLASSIFICATION_CONFLICT');
   }
 
+  if (pgCode === 'STAGE_MISMATCH') {
+    return sendError(reply, 409, error.message, 'STAGE_MISMATCH');
+  }
+
   const status = error.statusCode ?? 500;
   const message =
     status >= 500 ? ArabicErrors.server : error.message || ArabicErrors.server;

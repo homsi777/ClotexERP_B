@@ -5,6 +5,7 @@ import { authenticateRequest } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { createOperatingWarehouse, disposeOperatingStock, listOperatingMovements, listOperatingStock, listOperatingWarehouses } from '../services/purchaseCatalogService.js';
+import { canTaxonomy } from './fabricTaxonomyRoutes.js';
 import { createReceipt, linkReceiptToInvoice, listReceipts, listReceivingInvoices } from '../services/purchaseReceivingService.js';
 
 const has = (u: { role: string; permissions: string[]; customPerms?: boolean }, codes: string[], roles: string[] = []) =>
@@ -77,7 +78,7 @@ export const purchaseReceivingRoutes: FastifyPluginAsync = async (app) => {
       await client.query('BEGIN');
       const u = req.user!;
       const canOver = u.role === 'admin' || u.role === 'manager';
-      const r = await createReceipt(client, u.companyId, u.sub, req.body, { warehouseScope: u.warehouseIds, canOver });
+      const r = await createReceipt(client, u.companyId, u.sub, req.body, { warehouseScope: u.warehouseIds, canOver, canConfirmStage: canTaxonomy(u, 'edit') });
       await client.query('COMMIT');
       return reply.status(r.duplicate ? 200 : 201).send({ ok: true, data: r });
     } catch (e) {

@@ -3,6 +3,9 @@ import { z } from 'zod';
 import { authenticateRequest } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
+import { getPool } from '../db/pool.js';
+import { resolveEntryStage } from '../utils/fabricStageResolve.js';
+import { canTaxonomy } from './fabricTaxonomyRoutes.js';
 import { resolveFabricClassification } from '../services/fabricClassificationService.js';
 
 const resolveBody = z.object({
@@ -12,6 +15,9 @@ const resolveBody = z.object({
   level4CategoryId: z.string().uuid('معرّف كود اللون غير صالح').optional(),
   widthCm: z.number().positive().nullable().optional(),
   gsm: z.number().positive().nullable().optional(),
+  fabricStage: z.enum(['RAW', 'FINISHED']).nullable().optional(),
+  warehouseId: z.string().uuid().nullable().optional(),
+  confirmStageMismatch: z.boolean().optional(),
 });
 
 export const fabricClassificationRoutes: FastifyPluginAsync = async (app) => {
@@ -24,7 +30,14 @@ export const fabricClassificationRoutes: FastifyPluginAsync = async (app) => {
     if (!parsed.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     const d = parsed.data;
     try {
+      const confirm = d.confirmStageMismatch === true && canTaxonomy(req.user, 'edit');
+      const { stage } = await resolveEntryStage(getPool(), req.user!.companyId, {
+        warehouseId: d.warehouseId ?? null,
+        requested: d.fabricStage ?? null,
+        confirmMismatch: confirm,
+      });
       const data = await resolveFabricClassification({
+        stage,
         companyId: req.user!.companyId,
         level1CategoryId: d.level1CategoryId,
         level2CategoryId: d.level2CategoryId,
