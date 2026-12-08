@@ -9,7 +9,7 @@ export interface ReturnedRollInput {
   warehouseId: string; locationId?: string | null;
   itemId: string; variantId?: string | null;
   colorId?: string | null; colorName?: string; colorCode?: string; fallbackColorId?: string | null;
-  barcode?: string; lengthM: number; weightKg?: number | null; widthCm?: number | string | null; gsm?: number | string | null;
+  barcode?: string; lotNo?: string | null; lengthM: number; weightKg?: number | null; widthCm?: number | string | null; gsm?: number | string | null;
   unitCost?: number | string | null; currency?: string | null;
   defective: boolean; defectReason?: 'DYE_HOUSE' | 'INTERNAL_KNITTING' | 'OTHER'; responsibleParty?: string; notes?: string;
   /** سطر الإرسال الأصل؛ null للاستلام المرحّل من البرنامج القديم (لا إرسالية سابقة). */
@@ -34,9 +34,9 @@ export async function createReturnedRoll(db: Pick<PoolClient, 'query'>, i: Retur
   const calculatedWeight = calcWeight(i.lengthM, width, gsm);
   const roll = (await db.query(
     `INSERT INTO fabric_rolls(company_id,item_id,color_id,supplier_id,warehouse_id,location_id,barcode,
-      length_m,actual_weight_kg,width_cm,gsm,unit_cost,currency_code,status,notes,created_by_user_id,calculated_weight_kg,variant_id)
-     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`,
-    [companyId, i.itemId, colorId, i.supplierId, i.warehouseId, i.locationId || null, barcode, i.lengthM, i.weightKg ?? null, width, gsm, i.unitCost ?? null, i.currency ?? null, status, i.notes || null, i.userId, calculatedWeight, i.variantId ?? null])).rows[0];
+      length_m,actual_weight_kg,width_cm,gsm,unit_cost,currency_code,status,notes,created_by_user_id,calculated_weight_kg,variant_id,lot_no)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING id`,
+    [companyId, i.itemId, colorId, i.supplierId, i.warehouseId, i.locationId || null, barcode, i.lengthM, i.weightKg ?? null, width, gsm, i.unitCost ?? null, i.currency ?? null, status, i.notes || null, i.userId, calculatedWeight, i.variantId ?? null, i.lotNo?.trim() || null])).rows[0];
   await db.query(
     `INSERT INTO inventory_movements(company_id,roll_id,movement_type,to_warehouse_id,to_location_id,new_status,length_delta_m,weight_delta_kg,reference_type,reference_id,reference_no,created_by_user_id)
      VALUES($1,$2,'EXTERNAL_JOB_RETURNED',$3,$4,$5,$6,$7,'EXTERNAL_JOB_RETURN',$8,$9,$10)`,

@@ -183,7 +183,7 @@ test('external manufacturing: supplier services, prices, per-roll services, bill
 
     // ── 9) استلام مصنعية من البرنامج القديم: معطّل افتراضياً، بلا إرسالية ولا حركة خروج ولا خصم ──
     const legacyBody = (extra: Record<string, unknown> = {}) => ({ requestId: randomUUID(), supplierId: s2, serviceIds: [dye.id], supplierReceiptNo: 'OLD-55', legacyDispatchNo: 'OLD-DISP-9', destinationWarehouseId: whFin, billingStatus: 'UNKNOWN',
-      lines: [{ itemId: itA, lengthM: 120, weightKg: 45, colorId: c1 }, { itemId: itB, lengthM: 80, weightKg: 30, colorId: c1 }], ...extra });
+      lines: [{ itemId: itA, lengthM: 120, weightKg: 45, colorId: c1, lotNo: 'LOT-77' }, { itemId: itB, lengthM: 80, weightKg: 30, colorId: c1 }], ...extra });
     assert.equal((await call('POST', `${SE}/legacy-receipt`, legacyBody(), T.keeper)).statusCode, 403, 'معطّل افتراضياً');
     assert.equal((await call('PUT', `${SE}/settings`, { legacyReceiptEnabled: true }, T.keeper)).statusCode, 403);
     assert.equal((await call('PUT', `${SE}/settings`, { legacyReceiptEnabled: true }, T.adm)).statusCode, 200);
@@ -194,6 +194,7 @@ test('external manufacturing: supplier services, prices, per-roll services, bill
     const L = data<{ jobId: string; jobNo: string; batchId: string; duplicate: boolean }>(lr);
     assert.match(L.jobNo, /^LX\d{7}$/);
     assert.equal((await call('POST', `${SE}/legacy-receipt`, body, T.keeper)).json().data.duplicate, true, 'idempotent');
+    assert.deepEqual((await q("SELECT r.lot_no FROM external_job_return_lines l JOIN fabric_rolls r ON r.id=l.result_roll_id WHERE l.job_id=$1 ORDER BY r.length_m DESC", [L.jobId])).map((r) => r.lot_no), ['LOT-77', null], 'اللوط يُحفظ على التوب');
     assert.equal(JSON.stringify(await q("SELECT id, length_m::text, status FROM fabric_rolls WHERE company_id=$1 AND barcode LIKE 'E%' ORDER BY id", [co])), snap, 'لا خصم من المخزون الحالي');
     assert.equal((await q("SELECT count(*)::int AS n FROM external_job_lines WHERE job_id=$1", [L.jobId]))[0].n, 0, 'لا بنود إرسال');
     assert.equal((await q("SELECT count(*)::int AS n FROM inventory_movements im JOIN fabric_rolls r ON r.id=im.roll_id WHERE im.reference_no=$1 AND im.movement_type='EXTERNAL_JOB_SENT'", [L.jobNo]))[0].n, 0, 'لا حركة خروج وهمية');
