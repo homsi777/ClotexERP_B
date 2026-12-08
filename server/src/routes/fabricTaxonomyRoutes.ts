@@ -7,7 +7,7 @@ import { getPool } from '../db/pool.js';
 import { applyRelink, editDefinition, listOperations, mergeDefinitions, previewMerge, previewRelink, undoOperation, withTx } from '../services/fabricTaxonomyService.js';
 import { loadTaxonomyTree, runTaxonomyAudit } from '../services/fabricTaxonomyAuditService.js';
 import { applyDecision, listConflictGroups, previewDecision } from '../services/fabricTaxonomyDecisionService.js';
-import { previewRawWarehouseReclass } from '../services/fabricStageReclassService.js';
+import { applyRawWarehouseReclass, previewRawWarehouseReclass } from '../services/fabricStageReclassService.js';
 import { applyCorrection, planCorrection } from '../services/fabricTaxonomyCorrectionService.js';
 
 export type TaxonomyAction = 'edit' | 'merge' | 'move' | 'delete' | 'audit' | 'audit_imports' | 'approve_bulk' | 'view_log' | 'undo';
@@ -71,6 +71,16 @@ export const fabricTaxonomyRoutes: FastifyPluginAsync = async (app) => {
     if (!b.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     try { return reply.send({ ok: true, data: await previewRelink(getPool() as never, { companyId: req.user!.companyId, ...b.data }) }); }
     catch (e) { return fail(reply, e); }
+  });
+
+  // تنفيذ إعادة تصنيف مستودع خام (بعد اعتماد المعاينة): عمليات مسجَّلة وقابلة للتراجع، لا تمس الباركود/الكمية/التكلفة
+  app.post('/stage-reclass/apply', { preHandler: guard('approve_bulk') }, async (req, reply) => {
+    const b = z.object({ warehouseId: uuid, reason, requestKey: key }).safeParse(req.body);
+    if (!b.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    try {
+      const data = await withTx((c) => applyRawWarehouseReclass(c as never, { companyId: req.user!.companyId, userId: req.user!.sub, ...b.data }));
+      return reply.send({ ok: true, data });
+    } catch (e) { return fail(reply, e); }
   });
 
   app.post('/relink', { preHandler: guard('move') }, async (req, reply) => {

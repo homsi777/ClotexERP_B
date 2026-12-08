@@ -33,6 +33,7 @@ export interface DecisionPreview { target: { name: string; code: string; willCre
 
 export const taxonomyApi = {
   conflicts: (stage?: StageFilter) => get<ConflictGroup[]>(`/conflicts${stageQs(stage)}`),
+  applyReclass: (warehouseId: string, reason: string) => post<{ summary: { items: number; rolls: number; failed: Array<{ name: string; error: string }> } }>('/stage-reclass/apply', { warehouseId, reason, requestKey: reqKey() }),
   previewReclass: (warehouseId: string) => post<ReclassPreview>('/stage-reclass/preview', { warehouseId }),
   previewDecision: (itemId: string, colorIds: string[], target: DecisionTarget) => post<DecisionPreview>('/conflicts/preview', { itemId, colorIds, target }),
   applyDecision: (itemId: string, colorIds: string[], target: DecisionTarget, reason: string) =>

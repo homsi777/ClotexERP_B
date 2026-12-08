@@ -47,7 +47,7 @@ export async function previewRawWarehouseReclass(db: Db, companyId: string, ware
   }
   const sum = (f: (i: any) => number, plans?: ReclassPlan[]) => items.filter((i) => !plans || plans.includes(i.plan)).reduce((s, i) => s + f(i), 0);
   return {
-    warehouse: { id: wh.id, name: wh.name }, applyEnabled: false,
+    warehouse: { id: wh.id, name: wh.name }, applyEnabled: true,
     guarantees: ['لا تتغير الباركودات', 'لا تتغير الكميات (متر/كيلو)', 'لا تتغير التكاليف', 'لا يتغير المستودع أو الحالة', 'تُسجَّل العملية وتقبل التراجع عند التنفيذ بعد الاعتماد'],
     totals: { items: items.length, rolls: sum((i) => i.rollsHere), meters: sum((i) => i.metersHere), kg: sum((i) => i.kgHere) },
     byPlan: (['ALREADY_RAW', 'SET_ITEM_STAGE', 'MOVE_TO_EXISTING_RAW_TWIN', 'MOVE_TO_NEW_RAW_TWIN'] as ReclassPlan[]).map((p) => ({
@@ -56,4 +56,71 @@ export async function previewRawWarehouseReclass(db: Db, companyId: string, ware
     })),
     items,
   };
+}
+
+// ───────── التنفيذ (بعد اعتماد المالك): يعيد الربط فقط عبر العمليات المسجَّلة والقابلة للتراجع ─────────
+import { applyRelink, editDefinition } from './fabricTaxonomyService.js';
+
+type Tx = Db & { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[] }> };
+
+export async function applyRawWarehouseReclass(
+  client: Tx, input: { companyId: string; userId: string | null; warehouseId: string; reason: string; requestKey: string },
+) {
+  if (!input.reason?.trim()) throw Object.assign(new Error('سبب العملية مطلوب'), { code: 'VALIDATION' });
+  const prior = await client.query(`SELECT id, summary FROM taxonomy_operations WHERE company_id=$1 AND request_key=$2`, [input.companyId, `${input.requestKey}:done`]);
+  if (prior.rows[0]) return { duplicate: true, summary: prior.rows[0].summary };
+  const pv = await previewRawWarehouseReclass(client, input.companyId, input.warehouseId);
+  const done: any[] = [], failed: any[] = [];
+  const operations: string[] = [];
+  for (const it of pv.items) {
+    if (it.plan === 'ALREADY_RAW') continue;
+    await client.query('SAVEPOINT reclass_item');
+    try {
+      if (it.plan === 'SET_ITEM_STAGE') {
+        const r = await editDefinition(client as never, {
+          companyId: input.companyId, userId: input.userId, entity: 'item', id: it.itemId, patch: { fabric_stage: 'RAW' },
+          reason: `${input.reason.trim()} — إعادة تصنيف مستودع «${pv.warehouse.name}» كخام`, requestKey: `${input.requestKey}:${it.itemId}`,
+        });
+        operations.push(r.operationId);
+      } else {
+        let twinId = it.twinItemId as string | null;
+        const src = (await client.query(`SELECT * FROM fabric_items WHERE id=$1 AND company_id=$2`, [it.itemId, input.companyId])).rows[0];
+        let createdTwin = false;
+        if (!twinId) {
+          const base = `${src.internal_code}-RAW`;
+          let internal = base;
+          for (let n = 2; (await client.query(`SELECT 1 FROM fabric_items WHERE company_id=$1 AND internal_code=$2`, [input.companyId, internal])).rows.length; n++) internal = `${base}${n}`;
+          twinId = (await client.query(
+            `INSERT INTO fabric_items(company_id, category_id, supplier_id, internal_code, supplier_code, name, fabric_type, unit, notes, season, pattern_id, fabric_stage)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'RAW') RETURNING id`,
+            [input.companyId, src.category_id, src.supplier_id, internal, src.supplier_code, src.name, src.fabric_type, src.unit,
+              'خامة «خام» مقابلة أُنشئت عند إعادة تصنيف مستودع الخام', src.season, src.pattern_id])).rows[0].id;
+          createdTwin = true;
+        }
+        const rollIds = (await client.query(
+          `SELECT id FROM fabric_rolls WHERE company_id=$1 AND item_id=$2 AND warehouse_id=$3 AND status<>'INACTIVE'`,
+          [input.companyId, it.itemId, input.warehouseId])).rows.map((x) => x.id as string);
+        const r = await applyRelink(client as never, {
+          companyId: input.companyId, userId: input.userId, opType: 'RECLASS_RAW_WAREHOUSE', allowStageCrossing: true, rollIds, targetItemId: twinId!, targetColorId: null,
+          reason: `${input.reason.trim()} — نقل أتواب مستودع «${pv.warehouse.name}» إلى الخامة الخام المقابلة${createdTwin ? ' (جديدة)' : ''}`,
+          requestKey: `${input.requestKey}:${it.itemId}`,
+        });
+        operations.push(r.operationId);
+        if (createdTwin) {
+          // التراجع يُعطّل الخامة المقابلة المنشأة (لا حذف)
+          await client.query(`INSERT INTO taxonomy_operation_changes(operation_id,entity_type,entity_id,before_data,after_data) VALUES ($1,'item',$2,'{"is_active":false}','{"is_active":true}')`, [r.operationId, twinId]);
+        }
+      }
+      await client.query('RELEASE SAVEPOINT reclass_item');
+      done.push({ itemId: it.itemId, name: it.name, plan: it.plan, rolls: it.rollsHere });
+    } catch (e) {
+      await client.query('ROLLBACK TO SAVEPOINT reclass_item');
+      failed.push({ itemId: it.itemId, name: it.name, plan: it.plan, error: (e as Error).message });
+    }
+  }
+  const summary = { warehouse: pv.warehouse.name, items: done.length, rolls: done.reduce((s, x) => s + x.rolls, 0), failed, operations };
+  const op = await client.query(
+    `INSERT INTO taxonomy_operations(company_id,op_type,request_key,reason,user_id,summary) VALUES ($1,'RECLASS_RAW_WAREHOUSE_DONE',$2,$3,$4,$5::jsonb) RETURNING id`,
+    [input.companyId, `${input.requestKey}:done`, input.reason.trim(), input.userId, JSON.stringify(summary)]);
+  return { duplicate: false, operationId: op.rows[0].id, summary, done };
 }

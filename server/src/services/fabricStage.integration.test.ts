@@ -61,13 +61,37 @@ test('نوع القماش جزء من الهوية: الخام لا يُدمج �
     const before = JSON.stringify(await snap());
     const stagesBefore = JSON.stringify(await q('SELECT id,fabric_stage FROM fabric_items ORDER BY id'));
     const pv = await previewRawWarehouseReclass(db as never, co, whRaw);
-    assert.equal(pv.applyEnabled, false);
+    assert.equal(pv.applyEnabled, true);
     assert.deepEqual({ rolls: pv.totals.rolls, meters: pv.totals.meters, kg: pv.totals.kg }, { rolls: 2, meters: 100, kg: 30 });
     assert.equal(JSON.stringify(await snap()), before); assert.equal(JSON.stringify(await q('SELECT id,fabric_stage FROM fabric_items ORDER BY id')), stagesBefore);
     await assert.rejects(previewRawWarehouseReclass(db as never, co, whFin), /خام/);
 
     // تعديل النوع صراحةً مسموح، وقيمة خاطئة مرفوضة
     await assert.rejects(editDefinition(db as never, { companyId: co, userId: null, entity: 'item', id: plain.id, patch: { fabric_stage: 'X' }, reason: 'اختبار', requestKey: 'fs-edit-00001' }), /خام أو جاهز/);
+    // ───── التنفيذ + التراجع على مستودع خام مختلط
+    const shared = await ensureItem(db as never, co, null, row('MIXED', '77'), 20);       // خامة بلا نوع تخدم الخام والجاهز معاً
+    await q("UPDATE fabric_items SET fabric_stage='FINISHED' WHERE id=$1", [shared.id]);
+    const m1 = await roll('M-1', shared.id, whRaw, 60), m2 = await roll('M-2', shared.id, whFin, 40);
+    const { applyRawWarehouseReclass } = await import('./fabricStageReclassService.js');
+    const { undoOperation } = await import('./fabricTaxonomyService.js');
+    const preview2 = await previewRawWarehouseReclass(db as never, co, whRaw);
+    assert.equal(preview2.items.find((i: { itemId: string }) => i.itemId === shared.id)!.plan, 'MOVE_TO_NEW_RAW_TWIN');
+    const snapAll = async () => JSON.stringify(await q(`SELECT barcode,length_m::text,unit_cost::text,warehouse_id,status,entry_basis,lot_no FROM fabric_rolls ORDER BY barcode`));
+    const before2 = await snapAll();
+    const res = await applyRawWarehouseReclass(db as never, { companyId: co, userId: null, warehouseId: whRaw, reason: 'إعادة تصنيف', requestKey: 'fs-reclass-0001' });
+    assert.deepEqual(res.summary.failed, []);
+    assert.equal(await snapAll(), before2, 'لا تتغير الباركودات ولا الكميات ولا التكاليف ولا المستودعات ولا الحالة');
+    const rm1 = (await q('SELECT i.fabric_stage, i.id FROM fabric_rolls r JOIN fabric_items i ON i.id=r.item_id WHERE r.id=$1', [m1]))[0];
+    assert.equal(rm1.fabric_stage, 'RAW'); assert.notEqual(rm1.id, shared.id);
+    assert.equal((await q('SELECT item_id FROM fabric_rolls WHERE id=$1', [m2]))[0].item_id, shared.id, 'أتواب الجاهز تبقى على الخامة الجاهزة');
+    assert.equal((await q('SELECT fabric_stage FROM fabric_items WHERE id=$1', [plain.id]))[0].fabric_stage, 'RAW');
+    // idempotent
+    assert.equal((await applyRawWarehouseReclass(db as never, { companyId: co, userId: null, warehouseId: whRaw, reason: 'x', requestKey: 'fs-reclass-0001' })).duplicate, true);
+    // تراجع كل العمليات
+    for (const opId of res.summary.operations) await undoOperation(db as never, co, opId, null);
+    assert.equal(await snapAll(), before2);
+    assert.equal((await q('SELECT item_id FROM fabric_rolls WHERE id=$1', [m1]))[0].item_id, shared.id, 'عاد توب المستودع إلى خامته');
+    assert.equal((await q('SELECT fabric_stage FROM fabric_items WHERE id=$1', [plain.id]))[0].fabric_stage, 'RAW', 'plain كان RAW من الاستيراد قبل العملية');
     void f1; void r2;
     await db.query('ROLLBACK');
   } finally { await db.end(); }

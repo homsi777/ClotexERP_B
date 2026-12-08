@@ -37,6 +37,8 @@ export default function TaxonomyManager() {
   const [rawWhs, setRawWhs] = useState<Array<{ id: string; name: string }>>([]);
   const [reclassWh, setReclassWh] = useState('');
   const [reclass, setReclass] = useState<ReclassPreview | null>(null);
+  const [reclassReason, setReclassReason] = useState('');
+  const canApplyReclass = true; // الخادم يتحقق من صلاحية الاعتماد
   const [tree, setTree] = useState<TreeRow[]>([]);
   const [findings, setFindings] = useState<Finding[]>([]);
   const [ops, setOps] = useState<Operation[]>([]);
@@ -312,6 +314,15 @@ export default function TaxonomyManager() {
               <div className="rounded border bg-slate-50 p-2">
                 {reclass.warehouse.name}: {reclass.totals.items} خامة · {reclass.totals.rolls} توب · {fmt(reclass.totals.meters)} متر · {fmt(reclass.totals.kg)} كغ
               </div>
+              {canApplyReclass && (
+                <div className="flex flex-wrap items-center gap-2 rounded border border-amber-300 bg-amber-50 p-2">
+                  <input className="w-64 rounded border px-2 py-1" placeholder="سبب العملية (مطلوب)" value={reclassReason} onChange={(e) => setReclassReason(e.target.value)} />
+                  <button type="button" disabled={busy || reclassReason.trim().length < 3} className="rounded bg-amber-600 px-3 py-1 text-white disabled:opacity-50"
+                    onClick={() => { if (!window.confirm(`تنفيذ إعادة التصنيف لمستودع «${reclass.warehouse.name}»؟ (قابلة للتراجع من سجل العمليات)`)) return;
+                      void guard(async () => { const r = await taxonomyApi.applyReclass(reclassWh, reclassReason.trim()); setMsg({ ok: r.summary.failed.length === 0, text: `تم: ${r.summary.items} خامة، ${r.summary.rolls} توب${r.summary.failed.length ? ` — تعذّر ${r.summary.failed.length}: ${r.summary.failed.map((f) => f.name).join('، ')}` : ''}` }); setReclass(await taxonomyApi.previewReclass(reclassWh)); void loadTree(); }); }}>
+                    اعتماد وتنفيذ</button>
+                </div>
+              )}
               <ul className="list-disc pr-5 text-slate-600">{reclass.guarantees.map((g) => <li key={g}>{g}</li>)}</ul>
               <table className="w-full"><thead><tr className="border-b text-right text-slate-500"><th>الإجراء المقترح</th><th>خامات</th><th>أتواب</th><th>متر</th><th>كغ</th></tr></thead>
                 <tbody>{reclass.byPlan.map((p) => (
