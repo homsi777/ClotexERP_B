@@ -844,17 +844,16 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     return { printInput, rollId: roll.id };
   };
 
+  // اللوط يبقى كما هو بين الأتواب إلى أن يغيّره المستخدم (لا يُفرَّغ بعد الإضافة)
   const resetEntryFieldsForNextRoll = () => {
     if (retainEntryFields) {
       setLength('');
       setWeight('');
-      setLotNumber('');
       setBarcode('');
       void generateBarcode();
     } else {
       setLength('');
       setWeight('');
-      setLotNumber('');
       setBarcode('');
       setCatL1Id('');
       setCatL2Id('');

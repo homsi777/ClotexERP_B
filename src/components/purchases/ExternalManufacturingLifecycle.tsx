@@ -13,8 +13,8 @@ import { renderExternalManufacturingBatch } from '../../lib/printing/renderExter
 import { openDocumentPrintWindow } from '../../lib/printing/documentPrint';
 import { listSupplierServicesApi, type SupplierServiceLink } from '../../lib/api/externalMfgApi';
 
-type Row = { serviceIds: string[] | null; extraServiceIds: string[]; itemId: string; targetKey: string; lengthM: string; weightKg: string; barcode: string; colorName: string; colorCode: string; widthCm: string; gsm: string; defective: boolean; defectReason: 'DYE_HOUSE' | 'INTERNAL_KNITTING' | 'OTHER'; responsibleParty: string; notes: string };
-const blank = (defaults: { widthCm?: string | null; gsm?: string | null } = {}): Row => ({ serviceIds: null, extraServiceIds: [], itemId: '', targetKey: '', lengthM: '', weightKg: '', barcode: '', colorName: '', colorCode: '', widthCm: defaults.widthCm ?? '', gsm: defaults.gsm ?? '', defective: false, defectReason: 'DYE_HOUSE', responsibleParty: '', notes: '' });
+type Row = { serviceIds: string[] | null; extraServiceIds: string[]; itemId: string; targetKey: string; lengthM: string; weightKg: string; barcode: string; lotNo: string; colorName: string; colorCode: string; widthCm: string; gsm: string; defective: boolean; defectReason: 'DYE_HOUSE' | 'INTERNAL_KNITTING' | 'OTHER'; responsibleParty: string; notes: string };
+const blank = (defaults: { widthCm?: string | null; gsm?: string | null; lotNo?: string } = {}): Row => ({ lotNo: defaults.lotNo ?? '', serviceIds: null, extraServiceIds: [], itemId: '', targetKey: '', lengthM: '', weightKg: '', barcode: '', colorName: '', colorCode: '', widthCm: defaults.widthCm ?? '', gsm: defaults.gsm ?? '', defective: false, defectReason: 'DYE_HOUSE', responsibleParty: '', notes: '' });
 const inputClass = 'border rounded p-2 w-full text-sm';
 const remaining = (l: { sent_length_m: string; returned_m: string; shortage_m: string; excess_m: string }) => Math.max(0, Math.round((Number(l.sent_length_m) + Number(l.excess_m) - Number(l.returned_m) - Number(l.shortage_m)) * 1000) / 1000);
 
@@ -82,13 +82,13 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
     const payload = { destinationWarehouseId: warehouseId, destinationLocationId: locationId || null, dyePaperNo: paper.trim(), notes: notes.trim() || undefined,
       attachments: attachments.split('\n').map(v => v.trim()).filter(Boolean), completedServiceIds: completed,
       extraServices: extraSel.map(e => ({ serviceId: e.serviceId, reason: e.reason.trim() })),
-      lines: rows.map(r => ({ serviceIds: r.serviceIds ?? undefined, extraServiceIds: r.extraServiceIds.length ? r.extraServiceIds : undefined, itemId: r.itemId || undefined, targetRef: targetRefOf(r.targetKey), lengthM: Number(r.lengthM), weightKg: r.weightKg === '' ? null : Number(r.weightKg),
+      lines: rows.map(r => ({ serviceIds: r.serviceIds ?? undefined, extraServiceIds: r.extraServiceIds.length ? r.extraServiceIds : undefined, itemId: r.itemId || undefined, targetRef: targetRefOf(r.targetKey), lengthM: Number(r.lengthM), lotNo: r.lotNo.trim() || undefined, weightKg: r.weightKg === '' ? null : Number(r.weightKg),
         barcode: r.barcode.trim() || undefined, colorName: r.colorName.trim() || undefined, colorCode: r.colorCode.trim() || undefined, widthCm: r.widthCm === '' ? null : Number(r.widthCm), gsm: r.gsm === '' ? null : Number(r.gsm),
         defective: r.defective, defectReason: r.defective ? r.defectReason : undefined, responsibleParty: r.defective ? r.responsibleParty.trim() : undefined, notes: r.notes.trim() || undefined })) };
     const signature = JSON.stringify(payload);
     if (!retry.current || retry.current.payload !== signature) retry.current = { payload: signature, id: crypto.randomUUID() };
     await manufacturingAction(jobId, 'returns', { ...payload, requestId: retry.current.id });
-    retry.current = null; setRows([blank()]); setPaper(''); setNotes(''); setAttachments(''); setCompleted([]); setExtraSel([]); setReceiveStep(1); setTab('quality');
+    retry.current = null; setRows([blank({ lotNo: rows[rows.length - 1]?.lotNo })]); setPaper(''); setNotes(''); setAttachments(''); setCompleted([]); setExtraSel([]); setReceiveStep(1); setTab('quality');
   }, lifecycleT('lifecycle.returnSaved'));
   if (!response) return <section className="p-4 border rounded">{error || lifecycleT('lifecycle.loading')}</section>;
   const { data, canPrice, canManage, canReceive } = response;
@@ -195,6 +195,7 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
                   <th className="p-2 text-right">{lifecycleT('lifecycle.actualMeters')}</th>
                   <th className="p-2 text-right">{lifecycleT('lifecycle.actualWeight')}</th>
                   <th className="p-2 text-right">{lifecycleT('lifecycle.newBarcode')}</th>
+                  <th className="p-2 text-right">اللوط</th>
                   <th className="p-2 text-right">{lifecycleT('lifecycle.width')}</th>
                   <th className="p-2 text-right">{lifecycleT('lifecycle.gsm')}</th>
                   <th className="p-2 text-right min-w-[140px]">{lifecycleT('lifecycle.returnedColor')}</th>
@@ -212,6 +213,7 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
                       <td className="p-2"><input aria-label={lifecycleT('lifecycle.actualMeters')} className={inputClass} type="number" min="0" step="0.001" value={r.lengthM} onChange={e=>patch(i,{lengthM:e.target.value})}/></td>
                       <td className="p-2"><input aria-label={lifecycleT('lifecycle.actualWeight')} className={inputClass} type="number" min="0" step="0.001" value={r.weightKg} onChange={e=>patch(i,{weightKg:e.target.value})}/></td>
                       <td className="p-2"><input aria-label={lifecycleT('lifecycle.newBarcode')} className={inputClass} value={r.barcode} onChange={e=>patch(i,{barcode:e.target.value})}/></td>
+                      <td className="p-2"><input aria-label="اللوط" className={inputClass} value={r.lotNo} onChange={e=>patch(i,{lotNo:e.target.value})}/></td>
                       <td className="p-2"><input aria-label={lifecycleT('lifecycle.width')} className={inputClass} type="number" min="0" step="0.001" value={r.widthCm} onChange={e=>patch(i,{widthCm:e.target.value})}/></td>
                       <td className="p-2"><input aria-label={lifecycleT('lifecycle.gsm')} className={inputClass} type="number" min="0" step="0.001" value={r.gsm} onChange={e=>patch(i,{gsm:e.target.value})}/></td>
                       <td className="p-2 space-y-1">
@@ -258,7 +260,7 @@ export function ExternalManufacturingLifecycle({ jobId, receiving = false, initi
               </tfoot>
             </table>
           </div>
-          <button type="button" onClick={()=>setRows(a=>[...a,blank(jobDefaults)])} className="text-indigo-700 font-bold">+ {lifecycleT('lifecycle.addRoll')}</button>
+          <button type="button" onClick={()=>setRows(a=>[...a,blank({...jobDefaults,lotNo:a[a.length-1]?.lotNo})])} className="text-indigo-700 font-bold">+ {lifecycleT('lifecycle.addRoll')}</button>
 
           {(() => {
             const jobSvcIds = new Set(data.services.map(s => (s as unknown as { service_id?: string | null }).service_id));
