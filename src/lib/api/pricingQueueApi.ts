@@ -16,9 +16,11 @@ export async function fetchPricingQueue(): Promise<Queue> {
     apiFetch<{ ok: boolean; data: Queue }>('/api/sales-invoices/pricing-queue'),
     apiFetch<{ ok: boolean; data: Queue }>('/api/purchase-invoices/pricing-queue'),
   ]);
+  // كلا المسارين يعيدان القائمة المجمّعة نفسها (بيع + شراء + مصنعية)؛ ندمج بلا تكرار حتى لا يظهر البند مرتين
+  const seen = new Set<string>();
   const items = [
     ...(s.status === 'fulfilled' ? s.value.data.items : []),
     ...(p.status === 'fulfilled' ? p.value.data.items : []),
-  ];
+  ].filter((it) => { const k = `${it.kind}:${it.id}`; if (seen.has(k)) return false; seen.add(k); return true; });
   return { total: items.length, items };
 }
