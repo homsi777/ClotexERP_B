@@ -24,6 +24,8 @@ const KIND_LABEL: Record<string, string> = {
   ITEM_FORMAT_ONLY_CODE: 'اختلاف تنسيق الكود فقط', ITEM_SIMILAR_NAME: 'أسماء متقاربة', COLOR_MULTI_CODES: 'لون بعدة أكواد',
   CODE_MULTI_COLORS: 'كود لعدة ألوان', UNUSED_ITEM: 'خامة بلا أتواب', UNUSED_COLOR: 'لون بلا أتواب',
 };
+import { exportPrintHtmlToPdf } from '../../lib/printing/documentPrint';
+import { renderTaxonomyTreeA4Html } from '../../lib/printing/renderTaxonomyTreeA4';
 const fmt = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 });
 const itemCode = (r: TreeRow) => displayItemCode(r.internal_code, r.supplier_code) || '—'; // الكود التجاري فقط؛ المعرّف التقني لا يُعرض
 
@@ -106,6 +108,18 @@ export default function TaxonomyManager() {
     return [...m.values()].filter((g) => (showHidden || g.state === 'ACTIVE') && (!q || `${g.row.item_name} ${itemCode(g.row)}`.toLowerCase().includes(q)
       || g.colors.some((c) => `${c.name_ar ?? ''} ${c.color_code ?? ''}`.toLowerCase().includes(q))));
   }, [tree, search, showHidden]);
+  const exportTreePdf = () => guard(async () => {
+    const stageLabel = stage === 'RAW' ? 'الخام' : stage === 'FINISHED' ? 'الجاهز' : 'الكل';
+    const stLabel: Record<string, string> = { ACTIVE: 'فعّالة', EMPTY: 'فارغة', MERGED: 'مدمجة', ARCHIVED: 'مؤرشفة' };
+    const html = renderTaxonomyTreeA4Html({
+      withColors: true,
+      filterLabel: `النوع: ${stageLabel}${search.trim() ? ` — بحث: ${search.trim()}` : ''}${showHidden ? ' — مع الفارغة والمدمجة والمؤرشفة' : ''}`,
+      items: items.map((g) => ({ name: g.row.item_name, code: itemCode(g.row), stage: g.row.fabric_stage === 'RAW' ? 'خام' : g.row.fabric_stage === 'FINISHED' ? 'جاهز' : '—', state: stLabel[g.state] ?? g.state,
+        rolls: g.rolls, meters: g.meters, kg: g.kg, reserved: g.reserved,
+        colors: g.colors.map((c) => ({ name: c.name_ar || c.name_tr || '', code: c.color_code || c.supplier_color_code || '', rolls: c.rolls, meters: c.meters, kg: c.kg, reserved: c.reserved ?? 0 })) })),
+    });
+    await exportPrintHtmlToPdf(html, 'شجرة_تصنيفات_الخامات');
+  });
   const hiddenCount = useMemo(() => {
     const act = new Map<string, boolean>();
     for (const r of tree) act.set(r.item_id, (act.get(r.item_id) ?? false) || (r.rolls > 0 && r.item_active !== false));
@@ -311,6 +325,7 @@ export default function TaxonomyManager() {
           <div className="flex flex-wrap items-center gap-3">
             <input className="w-72 rounded border px-2 py-1 text-sm" placeholder="بحث بالاسم أو الكود" value={search} onChange={(e) => setSearch(e.target.value)} />
             <label className="text-xs text-slate-600"><input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} /> إظهار الفارغة والمدمجة والمؤرشفة ({hiddenCount} مخفية)</label>
+            <button type="button" className="rounded border bg-white px-3 py-1 text-xs font-bold hover:bg-slate-50" onClick={() => void exportTreePdf()}>تصدير PDF</button>
           </div>
           <table className="w-full text-sm">
             <thead><tr className="border-b text-right text-slate-500"><th>الخامة / اللون</th><th>الكود التجاري</th><th>النوع</th><th>أتواب</th><th>متر</th><th>كغ</th><th>محجوز</th><th>إجراءات</th></tr></thead>
