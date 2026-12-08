@@ -1,4 +1,5 @@
 import { displayImportedColorCode, displayImportedColorName, displayItemCode } from '../lib/importDisplay';
+import { EntryTotals } from '../components/inventory/EntryTotals';
 import { DateInput } from '../components/common/DateInput';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useCurrencyWithBranchDefault } from '../hooks/useDefaultCurrency';
@@ -1167,6 +1168,12 @@ export const ReturnInvoices = () => {
               </div>
             )}
 
+            {linkMode === 'linked' && sourceLines.length > 0 && (() => {
+              const rows = sourceLines.map((ln) => ({ ln, q: Number(lineReturns[ln.id]?.qty ?? 0) })).filter((x) => x.q > 0);
+              const meters = rows.reduce((n, x) => n + (x.ln.unit === 'yard' ? x.q * 0.9144 : x.q), 0);
+              const kg = rows.reduce((n, x) => n + (Number(x.ln.roll_weight_kg) > 0 && Number(x.ln.quantity) > 0 ? Number(x.ln.roll_weight_kg) * Math.min(1, x.q / Number(x.ln.quantity)) : 0), 0);
+              return <EntryTotals rolls={rows.length} meters={meters} kg={kg} label="مجموع المرتجَع" />;
+            })()}
             {linkMode === 'linked' && sourceLines.length > 0 && (
               <div className="border rounded-lg overflow-x-auto">
                 <table className="w-full text-xs min-w-[640px]">
@@ -1261,6 +1268,8 @@ export const ReturnInvoices = () => {
                   />
                   <p className="text-xs text-amber-800">{t('formModal.externalInvoiceHint')}</p>
                 </div>
+                <EntryTotals rolls={unlinkedLines.filter((r) => Number(r.qty) > 0).length}
+                  meters={unlinkedLines.reduce((n, r) => n + (Number(r.qty) > 0 ? (r.unit === 'yard' ? Number(r.qty) * 0.9144 : Number(r.qty)) : 0), 0)} kg={0} label="مجموع المرتجَع" />
                 {unlinkedLines.map((row, idx) => (
                   <div key={row.id} className="grid grid-cols-12 gap-2 items-end border-b pb-2">
                     <div className="col-span-4">

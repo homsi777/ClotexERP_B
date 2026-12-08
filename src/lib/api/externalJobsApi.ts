@@ -115,6 +115,7 @@ export interface ExternalJobLine {
   roll_weight_kg?: string | number | null;
   item_name?: string | null;
   item_internal_code?: string | null;
+  item_supplier_code?: string | null;
 }
 
 export interface ExternalJobDetail extends ExternalJob {

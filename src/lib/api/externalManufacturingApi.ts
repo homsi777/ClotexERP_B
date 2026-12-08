@@ -16,4 +16,4 @@ export interface ManufacturingOverview {
 export interface ManufacturingResponse { ok: boolean; data: ManufacturingOverview; canPrice: boolean; canManage: boolean; canReceive: boolean }
 export const getManufacturing = (id: string) => apiFetch<ManufacturingResponse>(`/api/external-jobs/${id}/lifecycle`);
 export const manufacturingAction = (id: string, action: 'returns' | 'services' | 'settlements' | 'resolve-defect' | 'service-pricing' | 'cost-allocation' | 'close' | 'inventory-complete' | 'inventory-reopen', body: unknown) =>
-  apiFetch<{ ok: boolean; data?: { id: string; duplicate?: boolean } }>(`/api/external-jobs/${id}/lifecycle/${action}`, { method: 'POST', body: JSON.stringify(body) });
+  apiFetch<{ ok: boolean; data?: { id: string; duplicate?: boolean; rollIds?: string[] } }>(`/api/external-jobs/${id}/lifecycle/${action}`, { method: 'POST', body: JSON.stringify(body) });

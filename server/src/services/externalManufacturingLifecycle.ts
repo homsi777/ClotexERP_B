@@ -326,7 +326,7 @@ export async function receiveManufacturingBatch(db: Db, companyId: string, userI
     VALUES($1,NULL,$2,$3,$4,'EXTERNAL',$5,$6,$7) RETURNING id`, [companyId, jobId, batch.id, slipNo, input.destinationWarehouseId, job.supplier_id, userId])).rows[0];
   for (const rollId of newRollIds) await db.query('INSERT INTO intake_dispatch_slip_lines(slip_id,fabric_roll_id) VALUES($1,$2)', [slip.id, rollId]);
   await syncManufacturingSourceBalances(db, companyId, userId, jobId);
-  return { id: batch.id, duplicate: false };
+  return { id: batch.id, duplicate: false, rollIds: newRollIds };
 }
 
 export async function settleManufacturingShortage(db: Db, companyId: string, userId: string, jobId: string, raw: unknown) {

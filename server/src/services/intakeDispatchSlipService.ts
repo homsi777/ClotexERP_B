@@ -44,6 +44,10 @@ export type IntakeDispatchSlipLineRow = {
   gsm?: string | null;
   /** الخدمات المنفَّذة على هذا التوب (استلام مصنعية). */
   services?: string | null;
+  /** كود الخامة التجاري (بلا المعرّف التقني). */
+  item_code?: string | null;
+  /** كمية التسعير اليدوية (م أو كغ بحسب أساس التسعير)؛ NULL = الفعلي. */
+  billable_qty?: string | null;
 };
 
 /**
@@ -151,7 +155,7 @@ export async function getDispatchSlipWithLines(
   pool: Pool,
   companyId: string,
   id: string,
-): Promise<{ slip: IntakeDispatchSlipRow; lines: IntakeDispatchSlipLineRow[] } | null> {
+): Promise<{ slip: IntakeDispatchSlipRow; lines: IntakeDispatchSlipLineRow[]; suggestedPrices?: Array<{ pricingUnit: 'METER' | 'KG'; unitPrice: number; currency: string; services: string[] }> } | null> {
   const slipRes = await pool.query<IntakeDispatchSlipRow>(
     `SELECT s.*, w.name AS warehouse_name, sup.name AS supplier_name, COALESCE(io.order_no, 'مصنعية ' || ej.job_no, 'إنشاء مادة') AS order_no,
             COALESCE(io.status, 'COMPLETED') AS operation_status,
@@ -169,7 +173,8 @@ export async function getDispatchSlipWithLines(
   if (!slip) return null;
 
   const linesRes = await pool.query<IntakeDispatchSlipLineRow>(
-    `SELECT l.id, l.slip_id, l.fabric_roll_id, l.unit_price, l.line_total, l.price_basis,
+    `SELECT l.id, l.slip_id, l.fabric_roll_id, l.unit_price, l.line_total, l.price_basis, l.billable_qty,
+            COALESCE(NULLIF(fi.supplier_code,''), CASE WHEN fi.internal_code ~* '^(IMP|AUTO)-' THEN '' ELSE fi.internal_code END) AS item_code,
             COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg) AS weight_kg, fr.entry_basis,
             fr.barcode, fr.length_m, fi.name AS item_name, fc.name_ar AS color_name_ar, fc.color_code AS color_code,
             NULLIF(COALESCE(fr.lot_no, CASE WHEN fr.import_batch_id IS NULL THEN fr.batch_no END), '') AS lot_no,
@@ -186,7 +191,31 @@ export async function getDispatchSlipWithLines(
      ORDER BY fr.barcode`,
     [id],
   );
-  return { slip, lines: linesRes.rows };
+  return { slip, lines: linesRes.rows, suggestedPrices: await suggestSlipPrices(pool, companyId, slip.supplier_id, id) };
+}
+
+/** سعر مقترح لكل متر/كيلو = مجموع أسعار الخدمات المنفَّذة على الإرسالية كما هي مسعّرة عند هذه المصبغة (للاقتراح فقط؛ يُعدَّل يدوياً). */
+async function suggestSlipPrices(pool: Pool, companyId: string, supplierId: string | null, slipId: string) {
+  if (!supplierId) return [] as Array<{ pricingUnit: 'METER' | 'KG'; unitPrice: number; currency: string; services: string[] }>;
+  const svc = await pool.query<{ service_id: string; name: string }>(
+    `SELECT DISTINCT js.service_id, js.name FROM intake_dispatch_slip_lines l
+       JOIN external_job_return_lines rl ON rl.result_roll_id = l.fabric_roll_id
+       JOIN external_job_return_line_services rls ON rls.return_line_id = rl.id
+       JOIN external_job_services js ON js.id = rls.service_id
+      WHERE l.slip_id=$1 AND js.service_id IS NOT NULL`, [slipId]);
+  const out = new Map<string, { pricingUnit: 'METER' | 'KG'; unitPrice: number; currency: string; services: string[] }>();
+  for (const sv of svc.rows) {
+    const pr = (await pool.query<{ unit_price: string; currency_code: string; pricing_unit: string }>(
+      `SELECT unit_price::text, currency_code, pricing_unit FROM supplier_service_prices
+        WHERE company_id=$1 AND supplier_id=$2 AND service_id=$3 AND fabric_item_id IS NULL AND effective_from <= current_date
+        ORDER BY effective_from DESC, created_at DESC LIMIT 1`, [companyId, supplierId, sv.service_id])).rows[0];
+    if (!pr || (pr.pricing_unit !== 'METER' && pr.pricing_unit !== 'KG')) continue;
+    const k = `${pr.pricing_unit}|${pr.currency_code}`;
+    const cur = out.get(k) ?? { pricingUnit: pr.pricing_unit as 'METER' | 'KG', unitPrice: 0, currency: pr.currency_code, services: [] };
+    cur.unitPrice = Math.round((cur.unitPrice + Number(pr.unit_price)) * 10000) / 10000; cur.services.push(sv.name);
+    out.set(k, cur);
+  }
+  return [...out.values()];
 }
 
 const priceLinesSchema = z.object({
@@ -195,6 +224,8 @@ const priceLinesSchema = z.object({
     unitPrice: z.number().min(0),
     /** METER: السعر للمتر (الافتراضي)؛ KG: السعر للكيلو والإجمالي = السعر × وزن التوب. */
     basis: z.enum(['METER', 'KG']).optional(),
+    /** كمية التسعير اليدوية (المتر/الكيلو الناتج بعد المصنعية)؛ null = العودة للفعلي. غيابها = إبقاء القيمة السابقة. */
+    billableQty: z.number().min(0).nullable().optional(),
   })).min(1),
 });
 
@@ -224,11 +255,13 @@ export async function updateDispatchSlipLinePrices(
     await pool.query(
       `UPDATE intake_dispatch_slip_lines l
        SET unit_price = $1, price_basis = $4,
-           line_total = ROUND($1 * CASE WHEN $4 = 'KG' THEN COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg) ELSE fr.length_m END, 2),
+           billable_qty = CASE WHEN $5::boolean THEN $6::numeric ELSE l.billable_qty END,
+           line_total = ROUND($1 * COALESCE(CASE WHEN $5::boolean THEN $6::numeric ELSE l.billable_qty END,
+                                            CASE WHEN $4 = 'KG' THEN COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg) ELSE fr.length_m END), 2),
            updated_at = now()
        FROM fabric_rolls fr
        WHERE l.id = $2 AND l.slip_id = $3 AND fr.id = l.fabric_roll_id`,
-      [line.unitPrice, line.lineId, slipId, basis],
+      [line.unitPrice, line.lineId, slipId, basis, line.billableQty !== undefined, line.billableQty ?? null],
     );
   }
 }

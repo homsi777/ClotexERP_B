@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { EntryTotals } from '../../components/inventory/EntryTotals';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Eye, Loader2, Plus, Printer, Trash2, Wand2, X } from 'lucide-react';
 import * as api from '../../lib/api/purchaseReceivingApi';
@@ -256,7 +257,9 @@ function NewCategoryDialog({ level, parent, onClose, onCreated }: { level: Level
 function RollsTable({ rolls, unit, onDelete }: { rolls: RollRow[]; unit: string; onDelete?: (i: number) => void }) {
   const byWeight = unit === 'kg';
   const th = 'p-2 text-right whitespace-nowrap';
-  return <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-sm">
+  const totM = byWeight ? 0 : rolls.reduce((n, r) => n + (unit === 'yard' ? r.qty * 0.9144 : r.qty), 0);
+  const totKg = rolls.reduce((n, r) => n + (byWeight ? r.qty : Number(r.weight) || 0), 0);
+  return <div className="overflow-x-auto"><EntryTotals rolls={rolls.length} meters={totM} kg={totKg} /><table className="w-full min-w-[760px] text-sm">
     <thead className="bg-slate-50 text-xs text-slate-600"><tr><th className={th}>#</th><th className={th}>الباركود</th><th className={th}>الخامة</th><th className={th}>كود الخامة</th><th className={th}>اللون</th><th className={th}>كود اللون</th><th className="p-2 text-center">المتر</th><th className="p-2 text-center">الوزن (كغ)</th><th className="p-2 text-center">الوحدة</th>{onDelete && <th className="p-2" />}</tr></thead>
     <tbody>{rolls.map((r, i) => <tr key={i} className="border-t">
       <td className="p-2">{i + 1}</td><td className="p-2 font-mono" dir="ltr">{r.barcode || '—'}</td><td className="p-2 font-bold">{r.material || '—'}</td><td className="p-2 font-mono" dir="ltr">{r.designCode || '—'}</td><td className="p-2">{r.colorName || '—'}</td><td className="p-2 font-mono" dir="ltr">{r.colorCode || '—'}</td>

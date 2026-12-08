@@ -43,6 +43,7 @@ export type SourceInvoiceLineRow = {
   fabric_roll_id: string | null;
   fabric_item_id: string | null;
   barcode: string | null;
+  roll_weight_kg?: string | null;
   item_name: string | null;
   internal_code: string | null;
   color_name_ar: string | null;
@@ -181,6 +182,7 @@ export async function getSourceSalesInvoiceForReturn(
     fabric_roll_id: string | null;
     fabric_item_id: string | null;
     barcode: string | null;
+    roll_weight_kg: string | null;
     item_name: string | null;
     internal_code: string | null;
     color_name_ar: string | null;
@@ -188,7 +190,7 @@ export async function getSourceSalesInvoiceForReturn(
     `SELECT sil.id, sil.line_no, sil.description, sil.quantity::text, sil.unit,
             sil.unit_price::text, sil.line_total::text,
             sil.fabric_roll_id, sil.fabric_item_id,
-            fr.barcode,
+            fr.barcode, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::text AS roll_weight_kg,
             fi.name AS item_name, fi.internal_code,
             fc.name_ar AS color_name_ar
      FROM sales_invoice_lines sil
@@ -228,6 +230,7 @@ export async function getSourceSalesInvoiceForReturn(
       fabric_roll_id: ln.fabric_roll_id,
       fabric_item_id: ln.fabric_item_id,
       barcode: ln.barcode,
+      roll_weight_kg: ln.roll_weight_kg ?? null,
       item_name: ln.item_name,
       internal_code: ln.internal_code,
       color_name_ar: ln.color_name_ar,
@@ -268,6 +271,7 @@ export async function getSourcePurchaseInvoiceForReturn(
     fabric_roll_id: string | null;
     fabric_item_id: string | null;
     barcode: string | null;
+    roll_weight_kg: string | null;
     item_name: string | null;
     internal_code: string | null;
     color_name_ar: string | null;
@@ -275,7 +279,7 @@ export async function getSourcePurchaseInvoiceForReturn(
     `SELECT pil.id, pil.line_no, pil.description, pil.quantity::text, pil.unit,
             pil.unit_cost::text AS unit_price, pil.line_total::text,
             pil.fabric_roll_id, pil.fabric_item_id,
-            fr.barcode,
+            fr.barcode, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::text AS roll_weight_kg,
             fi.name AS item_name, fi.internal_code,
             fc.name_ar AS color_name_ar
      FROM purchase_invoice_lines pil
@@ -315,6 +319,7 @@ export async function getSourcePurchaseInvoiceForReturn(
       fabric_roll_id: ln.fabric_roll_id,
       fabric_item_id: ln.fabric_item_id,
       barcode: ln.barcode,
+      roll_weight_kg: ln.roll_weight_kg ?? null,
       item_name: ln.item_name,
       internal_code: ln.internal_code,
       color_name_ar: ln.color_name_ar,

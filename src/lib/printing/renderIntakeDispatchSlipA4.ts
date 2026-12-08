@@ -49,11 +49,14 @@ export function renderIntakeDispatchSlipA4Html(opts: {
     <tr>
       <td class="cell center">${index + 1}</td>
       <td class="cell">${escapeHtml(line.item_name)}</td>
+      <td class="cell center mono">${escapeHtml(line.item_code || '—')}</td>
       <td class="cell center">${escapeHtml(line.color_name_ar || '—')}</td>
       <td class="cell center mono">${escapeHtml(line.color_code || '—')}</td>
       <td class="cell center mono">${escapeHtml(line.lot_no || '—')}</td>
       <td class="cell center mono">${escapeHtml(line.barcode)}</td>
       <td class="cell center num">${byW(line) ? `${formatNum(kgOf(line))} كغ` : formatNum(line.length_m)}</td>
+      <td class="cell center num">${kgOf(line) > 0 ? formatNum(kgOf(line)) : '—'}</td>
+      <td class="cell center num">${line.billable_qty != null ? formatNum(line.billable_qty) : '—'}</td>
       <td class="cell center num">${line.unit_price != null ? `${formatNum(line.unit_price, 4)}${line.price_basis === 'KG' ? ' /كغ' : ''}` : '—'}</td>
       <td class="cell center num">${line.line_total != null ? formatNum(line.line_total) : '—'}</td>
     </tr>`,
@@ -121,11 +124,14 @@ export function renderIntakeDispatchSlipA4Html(opts: {
         <tr>
           <th>#</th>
           <th>${t('colItem')}</th>
+          <th>كود الخامة</th>
           <th>${t('colColor')}</th>
           <th>كود اللون</th>
           <th>اللوط</th>
           <th>${t('colBarcode')}</th>
           <th>${anyWeight && !anyLength ? 'الوزن (كغ)' : anyWeight ? `${t('print.colLength')} / الوزن` : t('print.colLength')}</th>
+          <th>الوزن (كغ)</th>
+          <th>الكمية المسعّرة</th>
           <th>${t('colUnitPrice')}</th>
           <th>${t('print.colLineTotal')}</th>
         </tr>
@@ -133,9 +139,10 @@ export function renderIntakeDispatchSlipA4Html(opts: {
       <tbody>${rowsHtml}</tbody>
       <tfoot>
         <tr>
-          <td colspan="6">${t('print.totalsLabel', { count: totalRolls })}</td>
+          <td colspan="7">${t('print.totalsLabel', { count: totalRolls })}</td>
           <td class="num">${[anyLength ? formatNum(totalM) : '', anyWeight ? `${formatNum(totalKg)} كغ` : ''].filter(Boolean).join(' + ')}</td>
-          <td colspan="2" class="num">${anyPriced ? formatNum(totalValue) : '—'}</td>
+          <td class="num">${formatNum(lines.reduce((a, l) => a + kgOf(l), 0))}</td>
+          <td colspan="3" class="num">${anyPriced ? formatNum(totalValue) : '—'}</td>
         </tr>
       </tfoot>
     </table>

@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readFile, readdir } from 'node:fs/promises';
+import { test } from 'node:test';
+import pg from 'pg';
+
+test('dispatch slip: item code, manual billable qty (meter/kg), supplier-price suggestion', {
+  skip: process.env.CLOTEX_MANUFACTURING_LOCAL_TESTS !== '1',
+}, async () => {
+  const url = new URL(process.env.CLOTEX_MANUFACTURING_TEST_DATABASE_URL ?? '');
+  assert.equal(url.port, '55483');
+  const db = new pg.Client({ connectionString: url.href });
+  await db.connect();
+  try {
+    await db.query('BEGIN');
+    const schema = 'ds_' + randomUUID().replaceAll('-', '');
+    await db.query(`CREATE SCHEMA ${schema}`);
+    await db.query(`SET LOCAL search_path TO ${schema},public`);
+    const dir = new URL('../db/migrations/', import.meta.url);
+    for (const f of (await readdir(dir)).filter((x) => x.endsWith('.sql')).sort()) await db.query(await readFile(new URL(f, dir), 'utf8'));
+    const { getDispatchSlipWithLines, updateDispatchSlipLinePrices } = await import('./intakeDispatchSlipService.js');
+    const q = async (s: string, p: unknown[] = []) => (await db.query(s, p)).rows;
+    const co = randomUUID();
+    await q("INSERT INTO companies(id,code,name) VALUES ($1,'DS','a')", [co]);
+    const wh = (await q("INSERT INTO warehouses(company_id,code,name) VALUES ($1,'W','w') RETURNING id", [co]))[0].id;
+    const sup = (await q("INSERT INTO suppliers(company_id,code,name) VALUES ($1,'S1','مصبغة حصني') RETURNING id", [co]))[0].id;
+    const item = (await q("INSERT INTO fabric_items(company_id,internal_code,supplier_code,name) VALUES ($1,'IMP-AUTO-1','262950','POPLIN STRIPE') RETURNING id", [co]))[0].id;
+    const roll = async (bc: string, len: number, kg: number) => (await q(
+      "INSERT INTO fabric_rolls(company_id,barcode,item_id,warehouse_id,length_m,actual_weight_kg,unit_cost,currency_code,status) VALUES ($1,$2,$3,$4,$5,$6,0,'USD','AVAILABLE') RETURNING id", [co, bc, item, wh, len, kg]))[0].id as string;
+    const r1 = await roll('B1', 49, 20), r2 = await roll('B2', 56, 25);
+    const job = (await q("INSERT INTO external_jobs(company_id,job_no,supplier_id,sent_date,document_status,job_kind) VALUES ($1,'J1',$2,current_date,'CONFIRMED','LEGACY_RECEIPT') RETURNING id", [co, sup]))[0];
+    const slip = (await q("INSERT INTO intake_dispatch_slips(company_id,slip_no,slip_type,warehouse_id,supplier_id,external_job_id) VALUES ($1,'DS1','EXTERNAL',$2,$3,$4) RETURNING id", [co, wh, sup, job.id]))[0].id;
+    const l1 = (await q("INSERT INTO intake_dispatch_slip_lines(slip_id,fabric_roll_id) VALUES ($1,$2) RETURNING id", [slip, r1]))[0].id;
+    const l2 = (await q("INSERT INTO intake_dispatch_slip_lines(slip_id,fabric_roll_id) VALUES ($1,$2) RETURNING id", [slip, r2]))[0].id;
+    const got = await getDispatchSlipWithLines(db as never, co, slip);
+    assert.equal(got!.lines[0].item_code, '262950', 'commercial item code returned');
+
+    // سعر بالمتر: الإجمالي = السعر × طول التوب افتراضياً، وبالكمية اليدوية إن حُدِّدت
+    await updateDispatchSlipLinePrices(db as never, co, slip, { lines: [{ lineId: l1, unitPrice: 2, basis: 'METER' }, { lineId: l2, unitPrice: 2, basis: 'METER', billableQty: 50.5 }] });
+    const t = async () => Object.fromEntries((await q('SELECT id, line_total::float t, billable_qty::float b FROM intake_dispatch_slip_lines WHERE slip_id=$1', [slip])).map((x) => [x.id, x]));
+    let m = await t();
+    assert.equal(m[l1].t, 98); assert.equal(m[l1].b, null);
+    assert.equal(m[l2].t, 101); assert.equal(m[l2].b, 50.5);
+    // بالكيلو مع كمية يدوية مختلفة عن وزن التوب (يذهب بوزن ويعود بآخر)
+    await updateDispatchSlipLinePrices(db as never, co, slip, { lines: [{ lineId: l1, unitPrice: 3, basis: 'KG', billableQty: 18.4 }, { lineId: l2, unitPrice: 3, basis: 'KG', billableQty: null }] });
+    m = await t();
+    assert.equal(m[l1].t, 55.2); assert.equal(m[l2].t, 75); assert.equal(m[l2].b, null, 'null clears override');
+    await assert.rejects(updateDispatchSlipLinePrices(db as never, co, slip, { lines: [{ lineId: l1, unitPrice: 1, billableQty: -1 }] }));
+    // الأتواب لم تتغير
+    assert.deepEqual((await q('SELECT barcode,length_m::float l,actual_weight_kg::float k FROM fabric_rolls ORDER BY barcode')), [{ barcode: 'B1', l: 49, k: 20 }, { barcode: 'B2', l: 56, k: 25 }]);
+
+    // اقتراح السعر من أسعار الخدمات عند هذه المصبغة (بالمتر)
+    const svc = (await q("INSERT INTO external_job_preparation_types(company_id,name,sort_order) VALUES ($1,'رام عرض 150',1) RETURNING id", [co]))[0].id;
+    await q("INSERT INTO supplier_external_services(company_id,supplier_id,service_id) VALUES ($1,$2,$3)", [co, sup, svc]);
+    await q("INSERT INTO supplier_service_prices(company_id,supplier_id,service_id,unit_price,currency_code,pricing_unit) VALUES ($1,$2,$3,0.35,'USD','METER')", [co, sup, svc]);
+    {
+      const js = (await q("INSERT INTO external_job_services(company_id,job_id,name,quantity,basis,service_id) VALUES ($1,$2,'رام عرض 150',105,'METER',$3) RETURNING id", [co, job.id, svc]))[0].id;
+      const batch = (await q("INSERT INTO external_job_return_batches(company_id,job_id,request_id,request_hash,dye_paper_no) VALUES ($1,$2,gen_random_uuid(),'h','D1') RETURNING id", [co, job.id]))[0].id;
+      const rl = (await q("INSERT INTO external_job_return_lines(company_id,batch_id,job_id,result_roll_id,length_m,original_barcode) VALUES ($1,$2,$3,$4,49,'B1') RETURNING id", [co, batch, job.id, r1]))[0];
+      {
+        await q("INSERT INTO external_job_return_line_services(return_line_id,service_id) VALUES ($1,$2)", [rl.id, js]);
+        const g2 = await getDispatchSlipWithLines(db as never, co, slip);
+        assert.deepEqual(g2!.suggestedPrices!.map((x) => [x.pricingUnit, x.unitPrice, x.currency]), [['METER', 0.35, 'USD']]);
+      }
+    }
+    await db.query('ROLLBACK');
+  } finally { await db.end(); }
+});

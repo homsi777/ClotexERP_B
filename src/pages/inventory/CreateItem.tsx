@@ -1,4 +1,7 @@
 import { useDefaultCurrency } from '../../hooks/useDefaultCurrency';
+import { previewRollLabels } from '../../lib/api/labelsApi';
+import { printRollLabels } from '../../lib/printing/printRollLabels';
+import { EntryTotals } from '../../components/inventory/EntryTotals';
 import { createItemCreationSlip } from '../../lib/api/intakeDispatchSlipsApi';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
 import { canPriceUser } from '../../lib/priceAccess';
@@ -319,6 +322,16 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   const [successMessage, setSuccessMessage] = useState('');
   /** كل الأتواب التي حُفظت في هذه الجلسة — لزر طباعة ستيكراتها دفعة واحدة بعد الانتهاء. */
   const [sessionRollIds, setSessionRollIds] = useState<string[]>([]);
+  // خيار طباعة الستيكرات تلقائياً بعد حفظ الاستلام (يُحفظ باختيار المستخدم)
+  const [autoStickers, setAutoStickers] = useState<boolean>(() => { try { return localStorage.getItem('clotex.autoStickers') === '1'; } catch { return false; } });
+  const toggleAutoStickers = (v: boolean) => { setAutoStickers(v); try { localStorage.setItem('clotex.autoStickers', v ? '1' : '0'); } catch { /* ignore */ } };
+  const autoPrintRollStickers = async (ids: string[]) => {
+    if (!autoStickers || !ids.length) return;
+    try {
+      const pv = await previewRollLabels(ids);
+      if (pv.data.length) await printRollLabels(pv.data, { template: pv.template });
+    } catch { /* الشريط اليدوي يبقى متاحاً */ }
+  };
   const [printWarning, setPrintWarning] = useState('');
   const [draftRolls, setDraftRolls] = useState<DraftRoll[]>([]);
   draftRollsRef.current = draftRolls;
@@ -1118,6 +1131,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
           // لا انتقال تلقائي: يبقى شريط طباعة الستيكرات ظاهراً حتى يضغط المستخدم «العودة لملف المورد»
           setSessionRollIds(r.data.rollIds ?? []);
           setLegacyDoneSupplier(legacySupplierId);
+          void autoPrintRollStickers(r.data.rollIds ?? []);
         } catch (error) {
           setSaveError((error as { message?: string }).message ?? t('errors.saveFailedGeneric'));
         } finally {
@@ -1141,11 +1155,14 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       const signature = JSON.stringify(payload);
       if (!retryRef.current || retryRef.current.payload !== signature) retryRef.current = { payload: signature, id: crypto.randomUUID() };
       try {
-        await manufacturingAction(receiptJobId, 'returns', { ...payload, requestId: retryRef.current.id });
+        const rr = await manufacturingAction(receiptJobId, 'returns', { ...payload, requestId: retryRef.current.id });
         retryRef.current = null;
         setDraftRolls([]);
         setSuccessMessage(tj('lifecycle.returnSaved'));
-        setTimeout(() => navigate(`/purchases/external-jobs/${receiptJobId}`), 900);
+        const savedIds = rr.data?.rollIds ?? [];
+        setSessionRollIds(savedIds);
+        if (autoStickers && savedIds.length) { await autoPrintRollStickers(savedIds); setTimeout(() => navigate(`/purchases/external-jobs/${receiptJobId}`), 2500); }
+        else if (!savedIds.length) setTimeout(() => navigate(`/purchases/external-jobs/${receiptJobId}`), 900);
       } catch (error) {
         setSaveError((error as { message?: string }).message ?? t('errors.saveFailedGeneric'));
       } finally {
@@ -1371,6 +1388,12 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
           >
             {t('page.cancel')}
           </button>
+          {(isLegacy || isReceipt) && (
+            <label className="flex items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm font-bold text-indigo-900">
+              <input type="checkbox" checked={autoStickers} onChange={(e) => toggleAutoStickers(e.target.checked)} />
+              طباعة الستيكرات تلقائياً بعد الحفظ
+            </label>
+          )}
           <button
             onClick={isEditMode ? handleSave : handleFinalSave}
             disabled={saving || finalizing || (!isEditMode && draftRolls.length === 0)}
@@ -2152,6 +2175,9 @@ const DraftRollsPanel = ({
         <h3 className="font-bold text-slate-800 text-base">
           {t('draftList.title', { count: draftRolls.length })}
         </h3>
+        <EntryTotals rolls={draftRolls.length}
+          meters={draftRolls.reduce((n, d) => n + (d.byWeight ? 0 : (d.lengthType === 'meter' ? Number(d.length) : Number(d.length) * 0.9144) || 0), 0)}
+          kg={draftRolls.reduce((n, d) => n + (Number(d.weight) || 0), 0)} />
         {draftRolls.length > 1 && (
           <div className="flex items-center gap-1.5">
             <span className="text-xs font-bold text-slate-500 ml-1">{t('draftList.sortLabel')}</span>

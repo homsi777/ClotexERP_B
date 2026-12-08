@@ -141,6 +141,7 @@ export interface SourceInvoiceLineForReturn {
   fabric_roll_id: string | null;
   fabric_item_id: string | null;
   barcode: string | null;
+  roll_weight_kg?: string | null;
   item_name: string | null;
   internal_code: string | null;
   color_name_ar: string | null;

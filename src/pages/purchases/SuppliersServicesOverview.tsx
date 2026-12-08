@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  addSupplierPriceApi, BASIS_LABEL, listCatalogServices, listSuppliersOverview, putSupplierServices, UNIT_LABEL,
+  addSupplierPriceApi, BASIS_LABEL, listCatalogServices, listSuppliersOverview, putSupplierServices, saveCatalogService, UNIT_LABEL,
   type BillingBasis, type CatalogService, type PricingUnit, type SupplierOverview,
 } from '../../lib/api/externalMfgApi';
 
@@ -19,6 +19,20 @@ export const SuppliersServicesOverview = () => {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [open, setOpen] = useState<string | null>(null);
   const [pick, setPick] = useState<Record<string, string>>({});
+  const [typed, setTyped] = useState<Record<string, string>>({});
+  /** خدمة جديدة بالكتابة: تُقيَّد في دليل الخدمات (أو تُستعمل إن وُجدت بالاسم) وتُربط بهذه المصبغة فقط. */
+  const addTyped = async (supplierId: string) => {
+    const name = (typed[supplierId] ?? '').trim();
+    if (!name) return;
+    let all = await listCatalogServices();
+    let svc = all.find((x) => x.name.trim().toLowerCase() === name.toLowerCase());
+    if (svc && svc.domain === 'YARN') throw new Error(`الخدمة «${name}» خاصة بالخيوط`);
+    if (!svc) { await saveCatalogService({ name, code: null, domain: 'FABRIC' }); all = await listCatalogServices(); svc = all.find((x) => x.name.trim().toLowerCase() === name.toLowerCase()); }
+    if (!svc) throw new Error('تعذّر قيد الخدمة في الدليل');
+    if (!svc.is_active) await saveCatalogService({ id: svc.id, isActive: true });
+    await putSupplierServices(supplierId, [{ serviceId: svc.id, isActive: true }]);
+    setTyped((p) => ({ ...p, [supplierId]: '' }));
+  };
   const [err, setErr] = useState(''); const [ok, setOk] = useState('');
   const load = useCallback(async () => { try { const [r, c] = await Promise.all([listSuppliersOverview(), listCatalogServices()]); setRows(r); setCatalog(c.filter((x) => x.is_active && x.domain !== 'YARN')); } catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر التحميل'); } }, []);
   useEffect(() => { void load(); }, [load]);
@@ -29,7 +43,7 @@ export const SuppliersServicesOverview = () => {
   return (
     <section className="rounded-xl border bg-white p-4" dir="rtl" data-testid="suppliers-services-overview">
       <h2 className="mb-1 font-black">المصابغ وخدماتها وأسعارها</h2>
-      <p className="mb-3 text-xs text-slate-500">لكل مصبغة خدماتها وأسعارها الخاصة؛ قد تختلف أسعار نفس الخدمة بين مصبغتين. الإيقاف لا يحذف شيئاً من العمليات السابقة.</p>
+      <p className="mb-3 text-xs text-slate-500">لكل مصبغة خدماتها وأسعارها الخاصة؛ قد تختلف أسعار نفس الخدمة بين مصبغتين. السعر هو قيمة تحضير/مصنعية المتر (أو الكيلو) وليس قيمة القماش. الإيقاف لا يحذف شيئاً من العمليات السابقة.</p>
       {err && <div role="alert" className="mb-2 rounded-lg bg-rose-50 p-2 text-sm font-bold text-rose-700">{err}</div>}
       {ok && <div role="status" className="mb-2 rounded-lg bg-emerald-50 p-2 text-sm font-bold text-emerald-700">{ok}</div>}
       {!rows.length && <p className="text-sm text-slate-500">لا توجد مصابغ مسجّلة كجهات تجهيز.</p>}
@@ -79,6 +93,9 @@ export const SuppliersServicesOverview = () => {
                     </select>
                     <button type="button" disabled={!pick[s.id]} className="rounded bg-emerald-700 px-3 py-1 text-xs font-bold text-white disabled:opacity-40"
                       onClick={() => void act(async () => { await putSupplierServices(s.id, [{ serviceId: pick[s.id], isActive: true }]); setPick((p) => ({ ...p, [s.id]: '' })); }, 'أُضيفت الخدمة للمصبغة')}>إضافة للمصبغة</button>
+                    <input className="w-44 rounded border p-1 text-sm" placeholder="أو اكتب خدمة جديدة يدوياً" value={typed[s.id] ?? ''} onChange={(e) => setTyped((p) => ({ ...p, [s.id]: e.target.value }))} />
+                    <button type="button" disabled={!(typed[s.id] ?? '').trim()} className="rounded bg-indigo-700 px-3 py-1 text-xs font-bold text-white disabled:opacity-40"
+                      onClick={() => void act(() => addTyped(s.id), 'قُيّدت الخدمة في دليل الخدمات وربطت بهذه المصبغة')}>قيد وربط</button>
                     <Link className="text-xs underline" to={`/suppliers/${s.id}/external`}>ملف المورد</Link>
                   </div>
                 </div>

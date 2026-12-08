@@ -38,7 +38,11 @@ export interface ApiIntakeDispatchSlipLine {
   width_cm?: string | null;
   gsm?: string | null;
   services?: string | null;
+  item_code?: string | null;
+  billable_qty?: string | null;
 }
+
+export interface SuggestedSlipPrice { pricingUnit: 'METER' | 'KG'; unitPrice: number; currency: string; services: string[] }
 
 export async function listIntakeDispatchSlips(): Promise<ApiIntakeDispatchSlip[]> {
   const res = await apiFetch<{ ok: boolean; data: ApiIntakeDispatchSlip[] }>('/api/intake-dispatch-slips');
@@ -47,8 +51,8 @@ export async function listIntakeDispatchSlips(): Promise<ApiIntakeDispatchSlip[]
 
 export async function getIntakeDispatchSlip(
   id: string,
-): Promise<{ slip: ApiIntakeDispatchSlip; lines: ApiIntakeDispatchSlipLine[] }> {
-  const res = await apiFetch<{ ok: boolean; data: { slip: ApiIntakeDispatchSlip; lines: ApiIntakeDispatchSlipLine[] } }>(
+): Promise<{ slip: ApiIntakeDispatchSlip; lines: ApiIntakeDispatchSlipLine[]; suggestedPrices?: SuggestedSlipPrice[] }> {
+  const res = await apiFetch<{ ok: boolean; data: { slip: ApiIntakeDispatchSlip; lines: ApiIntakeDispatchSlipLine[]; suggestedPrices?: SuggestedSlipPrice[] } }>(
     `/api/intake-dispatch-slips/${id}`,
   );
   return res.data;
@@ -56,7 +60,7 @@ export async function getIntakeDispatchSlip(
 
 export async function updateIntakeDispatchSlipLinePrices(
   id: string,
-  lines: { lineId: string; unitPrice: number; basis?: 'METER' | 'KG' }[],
+  lines: { lineId: string; unitPrice: number; basis?: 'METER' | 'KG'; billableQty?: number | null }[],
 ): Promise<void> {
   await apiFetch(`/api/intake-dispatch-slips/${id}/lines`, {
     method: 'PATCH',

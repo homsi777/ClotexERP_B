@@ -1,4 +1,5 @@
 import { useDefaultCurrency } from '../../hooks/useDefaultCurrency';
+import { displayItemCode } from '../../lib/importDisplay';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams,useSearchParams } from 'react-router-dom';
@@ -410,7 +411,9 @@ export const ExternalJobReceipt = () => {
                 <tr>
                   <th className="px-4 py-2">{t('lines.colBarcode')}</th>
                   <th className="px-4 py-2">{t('lines.colItem')}</th>
+                  <th className="px-4 py-2">كود الخامة</th>
                   <th className="px-4 py-2">{t('lines.colSentColor')}</th>
+                  <th className="px-4 py-2">كود اللون</th>
                   <th className="px-4 py-2">{t('processingNew.colLength')}</th>
                   <th className="px-4 py-2">{t('processingNew.colWeight')}</th>
                 </tr>
@@ -420,7 +423,9 @@ export const ExternalJobReceipt = () => {
                   <tr key={line.id}>
                     <td className="px-4 py-2 font-mono text-xs text-slate-600">{line.sent_barcode || line.current_barcode}</td>
                     <td className="px-4 py-2 font-medium text-slate-800">{line.item_name}</td>
+                    <td className="px-4 py-2 font-mono text-xs text-slate-600">{displayItemCode(line.item_internal_code, line.item_supplier_code) || '—'}</td>
                     <td className="px-4 py-2 text-slate-500">{line.sent_color_name_ar || '—'}</td>
+                    <td className="px-4 py-2 font-mono text-xs text-slate-600">{line.sent_color_code || '—'}</td>
                     <td className="px-4 py-2 text-slate-600 font-mono">{Number(line.sent_length_m).toFixed(2)}</td>
                     <td className="px-4 py-2 text-slate-600 font-mono">{line.roll_weight_kg != null ? Number(line.roll_weight_kg).toFixed(2) : '—'}</td>
                   </tr>
@@ -594,8 +599,10 @@ export const ExternalJobReceipt = () => {
                     <tr>
                       <th className="px-4 py-2">{t('lines.colBarcode')}</th>
                       <th className="px-4 py-2">{t('lines.colItem')}</th>
+                      <th className="px-4 py-2">كود الخامة</th>
                       <th className="px-4 py-2">{t('lines.colSentColor')}</th>
                       <th className="px-4 py-2">{t('lines.colNewColor')}</th>
+                      <th className="px-4 py-2">كود اللون</th>
                       <th className="px-4 py-2">{t('lines.colLength')}</th>
                       <th className="px-4 py-2">{t('lines.colReceivedAt')}</th>
                     </tr>
@@ -605,8 +612,10 @@ export const ExternalJobReceipt = () => {
                       <tr key={line.id}>
                         <td className="px-4 py-2 font-mono text-xs text-slate-600">{line.new_barcode || line.current_barcode}</td>
                         <td className="px-4 py-2 font-medium text-slate-800">{line.item_name}</td>
+                        <td className="px-4 py-2 font-mono text-xs text-slate-600">{displayItemCode(line.item_internal_code, line.item_supplier_code) || '—'}</td>
                         <td className="px-4 py-2 text-slate-500">{line.sent_color_name_ar || '—'}</td>
                         <td className="px-4 py-2 text-emerald-700 font-medium">{line.new_color_name_ar || '—'}</td>
+                        <td className="px-4 py-2 font-mono text-xs text-slate-600">{line.new_color_code || line.sent_color_code || '—'}</td>
                         <td className="px-4 py-2 text-slate-600">{line.new_length_m ?? line.sent_length_m}</td>
                         <td className="px-4 py-2 text-slate-500 text-xs">{line.received_at ? new Date(line.received_at).toLocaleString() : '—'}</td>
                       </tr>

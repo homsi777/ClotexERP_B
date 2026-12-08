@@ -10,6 +10,7 @@ import {
   updateIntakeDispatchSlipLinePrices,
   voidIntakeDispatchSlip,
   type ApiIntakeDispatchSlip,
+  type SuggestedSlipPrice,
   type ApiIntakeDispatchSlipLine,
 } from '../../lib/api/intakeDispatchSlipsApi';
 import { ApiRequestError } from '../../lib/api/client';
@@ -41,6 +42,9 @@ export const IntakeDispatchSlips: React.FC = () => {
   /** أساس السعر لكل خامة: للمتر أو للكيلو (الخامة المُدخلة بالوزن تُسعَّر بالكيلو). */
   const [basis, setBasis] = useState<Record<string, 'METER' | 'KG'>>({});
   const [colorOpen, setColorOpen] = useState<Record<string, boolean>>({});
+  const [qtyOverride, setQtyOverride] = useState<Record<string, string>>({}); // كمية التسعير اليدوية لكل سطر
+  const [qtyOpen, setQtyOpen] = useState<Record<string, boolean>>({});
+  const [suggested, setSuggested] = useState<SuggestedSlipPrice[]>([]);
   const [detailLoading, setDetailLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [printingId, setPrintingId] = useState<string | null>(null);
@@ -93,8 +97,11 @@ export const IntakeDispatchSlips: React.FC = () => {
     setOpenSlipId(slipId);
     setDetailLoading(true);
     try {
-      const { lines: ls } = await getIntakeDispatchSlip(slipId);
+      const { lines: ls, suggestedPrices } = await getIntakeDispatchSlip(slipId);
       setLines(ls);
+      setSuggested(suggestedPrices ?? []);
+      setQtyOverride(Object.fromEntries(ls.filter((l) => l.billable_qty != null).map((l) => [l.id, String(Number(l.billable_qty))])));
+      setQtyOpen({});
       setPrices(Object.fromEntries(ls.map((l) => [l.id, l.unit_price ?? ''])));
       // قيمة موحّدة موجودة مسبقاً لكل خامة تُعرض كسعر الخامة
       const seed: Record<string, string> = {};
@@ -123,7 +130,8 @@ export const IntakeDispatchSlips: React.FC = () => {
     };
     const payload = lines
       .filter((l) => effective(l) !== '')
-      .map((l) => ({ lineId: l.id, unitPrice: Number(effective(l)) || 0, basis: basis[l.item_name] ?? 'METER' }));
+      .map((l) => ({ lineId: l.id, unitPrice: Number(effective(l)) || 0, basis: basis[l.item_name] ?? 'METER',
+        billableQty: qtyOverride[l.id] !== undefined && qtyOverride[l.id] !== '' && Number(qtyOverride[l.id]) >= 0 ? Number(qtyOverride[l.id]) : null }));
     if (payload.length === 0) {
       showToast({ type: 'warning', message: t('enterAtLeastOnePrice') });
       return;
@@ -337,7 +345,20 @@ export const IntakeDispatchSlips: React.FC = () => {
                 <div className="text-center text-slate-500 py-6"><Loader2 className="w-5 h-5 animate-spin inline ml-2" />{t('loading')}</div>
               ) : (
                 <div className="space-y-3">
-                  <p className="text-xs text-slate-500">سعر واحد لكل خامة، وتسعير حسب اللون اختياري عند اختلاف الألوان.</p>
+                  <p className="text-xs text-slate-500">سعر واحد لكل خامة، وتسعير حسب اللون اختياري عند اختلاف الألوان. سعر الخدمة هو قيمة تحضير/مصنعية المتر (أو الكيلو) وليس قيمة القماش.</p>
+                  {suggested.length > 0 && (
+                    <div className="rounded-lg border border-indigo-200 bg-indigo-50 p-2 text-xs text-indigo-900">
+                      {suggested.map((sg) => (
+                        <div key={`${sg.pricingUnit}${sg.currency}`} className="flex flex-wrap items-center gap-2">
+                          <span>سعر المصبغة المقترح ({sg.services.join(' + ')}): <b>{sg.unitPrice} {sg.currency} / {sg.pricingUnit === 'KG' ? 'كغ' : 'متر'}</b></span>
+                          <button type="button" className="rounded border border-indigo-300 bg-white px-2 py-0.5 font-bold"
+                            onClick={() => { const names = [...new Set(lines.map((l) => l.item_name))];
+                              setBasis((p) => ({ ...p, ...Object.fromEntries(names.map((n) => [n, sg.pricingUnit])) }));
+                              setItemPrice((p) => ({ ...p, ...Object.fromEntries(names.map((n) => [n, String(sg.unitPrice)])) })); }}>تطبيق على كل الخامات</button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   {[...new Set(lines.map((l) => l.item_name))].map((g) => {
                     const gl = lines.filter((l) => l.item_name === g);
                     const colors = [...new Set(gl.map((l) => l.color_name_ar ?? ''))];
@@ -345,7 +366,11 @@ export const IntakeDispatchSlips: React.FC = () => {
                     const kgTotal = gl.reduce((a, l) => a + (Number(l.weight_kg) || 0), 0);
                     const b = basis[g] ?? 'METER';
                     const price = Number(itemPrice[g]) || 0;
-                    const estimate = price * (b === 'KG' ? kgTotal : meters);
+                    const actualOf = (l: ApiIntakeDispatchSlipLine) => (b === 'KG' ? Number(l.weight_kg) || 0 : l.entry_basis === 'WEIGHT' ? 0 : Number(l.length_m) || 0);
+                    const qtyOf = (l: ApiIntakeDispatchSlipLine) => (qtyOverride[l.id] !== undefined && qtyOverride[l.id] !== '' ? Number(qtyOverride[l.id]) || 0 : actualOf(l));
+                    const billTotal = gl.reduce((a, l) => a + qtyOf(l), 0);
+                    const overridden = gl.some((l) => qtyOverride[l.id] !== undefined && qtyOverride[l.id] !== '');
+                    const estimate = price * billTotal;
                     return (
                       <div key={g} className="rounded-xl border border-slate-200 p-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -358,8 +383,25 @@ export const IntakeDispatchSlips: React.FC = () => {
                             <input type="number" min={0} step="0.01" value={itemPrice[g] ?? ''} onChange={(e) => setItemPrice((p) => ({ ...p, [g]: e.target.value }))} className="w-24 rounded border border-slate-200 px-2 py-1 text-sm font-mono" dir="ltr" />
                           </label>
                         </div>
+                        <div className="mt-2">
+                          <button type="button" className="text-xs font-bold text-indigo-700" onClick={() => setQtyOpen((o) => ({ ...o, [g]: !o[g] }))}>
+                            {qtyOpen[g] ? 'إخفاء' : `الكمية المسعّرة لكل توب (${b === 'KG' ? 'كغ' : 'م'}) — الناتج بعد المصنعية، قابل للتعديل${overridden ? ' ●' : ''}`}
+                          </button>
+                          {qtyOpen[g] && (
+                            <div className="mt-2 max-h-52 overflow-auto rounded-lg border border-slate-200">
+                              <p className="bg-slate-50 p-2 text-xs text-slate-600">البضاعة تذهب بوزن/طول وتعود بآخر: القيمة الافتراضية هي {b === 'KG' ? 'الوزن' : 'الطول'} الناتج المسجَّل للتوب، ويمكنك كتابة كمية مختلفة للتسعير فقط (لا تغيّر الطول أو الوزن الفعلي للتوب).</p>
+                              <table className="w-full text-xs"><thead><tr className="border-b text-right text-slate-500"><th className="p-1">الباركود</th><th>الفعلي</th><th>الكمية المسعّرة</th></tr></thead>
+                                <tbody>{gl.map((l) => (
+                                  <tr key={l.id} className="border-b">
+                                    <td className="p-1 font-mono">{l.barcode}</td><td className="font-mono">{actualOf(l).toFixed(2)}</td>
+                                    <td><input type="number" min={0} step="0.01" dir="ltr" placeholder={actualOf(l).toFixed(2)} value={qtyOverride[l.id] ?? ''}
+                                      onChange={(e) => setQtyOverride((p) => ({ ...p, [l.id]: e.target.value }))} className="w-24 rounded border border-slate-200 px-1 py-0.5 font-mono" /></td>
+                                  </tr>))}</tbody></table>
+                            </div>
+                          )}
+                        </div>
                         {b === 'KG'
-                          ? <p className="mt-2 rounded-lg bg-emerald-50 p-2 text-xs font-bold text-emerald-800">انتبه: السعر هنا للكيلوغرام الواحد (وليس للمتر)؛ الإجمالي = السعر × الوزن{price > 0 ? ` ≈ ${estimate.toLocaleString('en', { maximumFractionDigits: 2 })}` : ''}.</p>
+                          ? <p className="mt-2 rounded-lg bg-emerald-50 p-2 text-xs font-bold text-emerald-800">انتبه: السعر هنا للكيلوغرام الواحد (وليس للمتر)؛ الإجمالي = السعر × الكمية المسعّرة ({billTotal.toFixed(2)} كغ){price > 0 ? ` ≈ ${estimate.toLocaleString('en', { maximumFractionDigits: 2 })}` : ''}.</p>
                           : kgTotal > 0 && <p className="mt-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-800">السعر للمتر الواحد. إن كانت الخامة مُدخلة بالوزن فاختر «سعر الكيلو».</p>}
                         {colors.length > 1 && (
                           <div className="mt-2">

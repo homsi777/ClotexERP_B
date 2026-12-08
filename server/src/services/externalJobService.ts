@@ -258,7 +258,7 @@ const LINE_SELECT = `
   fr.barcode AS current_barcode, fr.status AS roll_status, fr.length_m AS current_length_m,
   fr.width_cm AS roll_width_cm, fr.gsm AS roll_gsm,
   COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg) AS roll_weight_kg,
-  fi.name AS item_name, fi.internal_code AS item_internal_code,
+  fi.name AS item_name, fi.internal_code AS item_internal_code, fi.supplier_code AS item_supplier_code,
   fc.name_ar AS current_color_name_ar, fc.color_code AS current_color_code,
   nc.name_ar AS new_color_name_ar, nc.color_code AS new_color_code,
   sc.name_ar AS sent_color_name_ar, sc.color_code AS sent_color_code
