@@ -40,6 +40,7 @@ export const IntakeOperationNew: React.FC = () => {
   const [warehouseId, setWarehouseId] = useState('');
   const [actionType, setActionType] = useState<IntakeActionType>('STOCK');
   const [customerId, setCustomerId] = useState('');
+  const [customerSearch, setCustomerSearch] = useState('');
   const [returnSource, setReturnSource] = useState<'invoice' | 'external'>('invoice');
   const [salesInvoiceId, setSalesInvoiceId] = useState('');
   const [externalInvoiceNo, setExternalInvoiceNo] = useState('');
@@ -96,6 +97,11 @@ export const IntakeOperationNew: React.FC = () => {
 
   // عام لكل الموردين — الفحص الدقيق (هل هو جهة تجهيز فعلاً عند اختيار
   // مصنعية) يبقى على الخادم عند الحفظ.
+  const filteredCustomers = useMemo(() => {
+    const q = customerSearch.trim().toLocaleLowerCase();
+    // يبقى العميل المختار ظاهراً دائماً حتى لا يختفي أثناء الكتابة
+    return !q ? customers : customers.filter((c) => c.id === customerId || c.name.toLocaleLowerCase().includes(q) || String((c as { phone?: string | null }).phone ?? '').includes(q));
+  }, [customers, customerSearch, customerId]);
   const filteredSuppliers = useMemo(() => {
     const q = supplierSearch.trim().toLocaleLowerCase();
     if (!q) return suppliers;
@@ -241,13 +247,20 @@ export const IntakeOperationNew: React.FC = () => {
         {actionType === 'RETURN' && (
           <label className="space-y-1 block">
             <span className="text-xs font-bold text-slate-600">{t('customerLabel')}</span>
+            <input
+              type="text"
+              value={customerSearch}
+              onChange={(e) => setCustomerSearch(e.target.value)}
+              placeholder={t('customerSearchPlaceholder')}
+              className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs bg-slate-50 mb-1"
+            />
             <select
               value={customerId}
               onChange={(e) => setCustomerId(e.target.value)}
               className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
             >
               <option value="">{t('chooseCustomer')}</option>
-              {customers.map((c) => (
+              {filteredCustomers.map((c) => (
                 <option key={c.id} value={c.id}>{c.name}</option>
               ))}
             </select>

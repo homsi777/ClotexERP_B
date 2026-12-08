@@ -8,6 +8,7 @@
   "chooseSupplier": "— اختر الجهة —",
   "noProcessingSuppliers": "لا يوجد مورّد مُحدَّد كـ«جهة تجهيز» — فعّل الخيار بنموذج المورّد أولاً",
   "supplierSearchPlaceholder": "بحث باسم الجهة...",
+  "customerSearchPlaceholder": "بحث باسم العميل أو رقم هاتفه...",
   "noSuppliersAtAll": "لا يوجد أي مورّد مُسجَّل بعد.",
   "warehouseLabel": "المستودع",
   "chooseWarehouse": "— اختر المستودع —",

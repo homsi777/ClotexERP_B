@@ -8,6 +8,7 @@
   "chooseSupplier": "— Tedarikçi seçin —",
   "noProcessingSuppliers": "«Fason firma» olarak işaretli tedarikçi yok — önce tedarikçi formunda etkinleştirin",
   "supplierSearchPlaceholder": "Firma adıyla ara...",
+  "customerSearchPlaceholder": "Müşteri adı veya telefonla ara...",
   "noSuppliersAtAll": "Henüz kayıtlı tedarikçi yok.",
   "warehouseLabel": "Depo",
   "chooseWarehouse": "— Depo seçin —",
