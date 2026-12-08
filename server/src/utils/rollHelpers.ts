@@ -36,6 +36,10 @@ export function calcWeight(
  * أي توب فعّال (أو غير صفري) يبقى محجوزاً لباركوده.
  */
 export async function claimBarcodeIfFree(db: DbQuery, companyId: string, barcode: string): Promise<boolean> {
+  // تزامن بين أجهزة/معاملات: قفل استشاري على هذا الباركود تحديداً يدوم حتى نهاية المعاملة (لا يحجب غيره من الباركودات).
+  // من يطلب الباركود نفسه أثناء بقاء الأولى مفتوحة يفشل القفل فينتقل للرقم التالي بدل أن يصطدم بقيد التفرّد عند الحفظ.
+  const lock = await db.query<{ ok: boolean }>(`SELECT pg_try_advisory_xact_lock(hashtextextended($1::text, 0)) AS ok`, [`roll-barcode:${companyId}:${barcode}`]);
+  if (lock.rows[0] && lock.rows[0].ok === false) return false;
   const { rows } = await db.query<{ id: string; status: string; length_m: string | null }>(
     'SELECT id, status, length_m FROM fabric_rolls WHERE company_id=$1 AND barcode=$2',
     [companyId, barcode],
