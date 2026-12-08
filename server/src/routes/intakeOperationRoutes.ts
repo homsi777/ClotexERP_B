@@ -1,6 +1,6 @@
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { getPool } from '../db/pool.js';
-import { authenticateRequest } from '../middleware/auth.js';
+import { authenticateRequest, canPrice } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
 import {
   createIntakeOperation,
@@ -57,7 +57,7 @@ export const intakeOperationRoutes: FastifyPluginAsync = async (app) => {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      const result = await finalizeIntakeOperation(client, companyId, userId, id, req.body);
+      const result = await finalizeIntakeOperation(client, companyId, userId, id, req.body, canPrice(req.user, 'sales.invoices'));
       await client.query('COMMIT');
       return reply.send({ ok: true, data: result });
     } catch (e: unknown) {

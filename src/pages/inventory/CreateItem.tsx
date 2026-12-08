@@ -12,6 +12,7 @@ import { useStore } from '../../store/useStore';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { getIntakeOperation, finalizeIntakeOperation, type ApiIntakeOperation } from '../../lib/api/intakeOperationsApi';
 import { listCustomers, type ApiCustomer } from '../../lib/api/customersApi';
+import { createDraftSaleFromRolls } from '../../lib/api/salesInvoicesApi';
 import { autoPrintLabel } from '../../lib/printing/autoPrintLabel';
 import { PrintRollsBar } from '../../components/inventory/PrintRollsBar';
 import { useElectronSettings } from '../../lib/electron/useElectronSettings';
@@ -202,6 +203,8 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   const [saveError, setSaveError] = useState('');
   const [lastSavedPrintInput, setLastSavedPrintInput] = useState<AdHocLabelInput | null>(null);
   const [intakeOperation, setIntakeOperation] = useState<ApiIntakeOperation | null>(null);
+  /** هل تدعم هذه الشاشة «بيع جماعي»؟ كل شاشات الإدخال عدا المرتجع والإرسال للمصنعية */
+  const saleCapable = intakeOperationId ? (!!intakeOperation && ['STOCK', 'PURCHASE'].includes(intakeOperation.action_type)) : true;
   const [finalizing, setFinalizing] = useState(false);
   const [saleCustomers, setSaleCustomers] = useState<ApiCustomer[]>([]);
   const [saleCustomerId, setSaleCustomerId] = useState('');
@@ -469,6 +472,13 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     };
   }, []);
 
+  // البيع الجماعي متاح بكل شاشات الإدخال (مخزون/شراء/استلام مصنعية/مصنعية قديمة/إنشاء مادة) عدا المرتجع والإرسال للمصنعية
+  useEffect(() => {
+    let cancelled = false;
+    listCustomers({ status: 'active', pageSize: 500 }).then((res) => { if (!cancelled) setSaleCustomers(res.data); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
   // سياق عملية الإدخال (إن وُجد): يُحمَّل مرة واحدة ويُقفل اختيار المستودع
   // على مستودع العملية — لا يمكن تغييره بينما نحن ضمن هذا السياق.
   useEffect(() => {
@@ -479,11 +489,6 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
         if (cancelled) return;
         setIntakeOperation(op);
         setWarehouseId(op.warehouse_id);
-        if (op.action_type === 'STOCK') {
-          listCustomers({ status: 'active', pageSize: 500 })
-            .then((res) => { if (!cancelled) setSaleCustomers(res.data); })
-            .catch(() => {});
-        }
       })
       .catch(() => {
         if (!cancelled) setSaveError(t('intakeContext.loadFailed'));
@@ -1064,6 +1069,15 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     resetEntryFieldsForNextRoll();
   };
 
+  /** بيع جماعي بعد الحفظ (شاشات بلا إنهاء عملية إدخال): مسودة فاتورة بيع للعميل بالأتواب المحدَّدة بانتظار التسعير والاعتماد. */
+  const createSaleDraftFor = async (rollIds: string[], drafts: DraftRoll[]): Promise<string | null> => {
+    const idx = drafts.map((d, i) => (d.forSale ? i : -1)).filter((i) => i >= 0);
+    if (!idx.length || !saleCustomerId) return null;
+    if (rollIds.length !== drafts.length) throw new Error('حُفظت الأتواب لكن تعذّر مطابقة الأتواب المباعة؛ أنشئ فاتورة البيع يدوياً');
+    const r = await createDraftSaleFromRolls({ customerId: saleCustomerId, rolls: idx.map((i) => ({ rollId: rollIds[i], unitPrice: Number(drafts[i].sellingPrice) || 0 })) });
+    return r.invoiceNo;
+  };
+
   /** "حفظ كل الأتواب" — يحوّل كل سطور المسودة لسجلات فعلية بالخادم بالتتابع. */
   const handleFinalSave = async () => {
     if (saving) return;
@@ -1072,6 +1086,10 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
 
     if (draftRolls.length === 0) {
       setSaveError(t('errors.noDraftRolls'));
+      return;
+    }
+    if (saleCapable && draftRolls.some((d) => d.forSale) && !saleCustomerId) {
+      setSaveError(t('intakeContext.saleCustomerRequired'));
       return;
     }
     if (!getApiBaseUrl() || !getStoredToken()) {
@@ -1125,8 +1143,9 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
         try {
           const r = await createLegacyReceiptApi({ ...legacyPayload, requestId: retryRef.current.id });
           retryRef.current = null;
+          const soldInv = await createSaleDraftFor(r.data.rollIds ?? [], draftRolls).catch((e) => { setSaveError((e as Error).message); return null; });
           setDraftRolls([]);
-          setSuccessMessage(`تم الاستلام — المرجع الداخلي ${r.data.jobNo}`);
+          setSuccessMessage(`تم الاستلام — المرجع الداخلي ${r.data.jobNo}${soldInv ? ` — مسودة بيع ${soldInv} بانتظار التسعير` : ''}`);
           // لا انتقال تلقائي: يبقى شريط طباعة الستيكرات ظاهراً حتى يضغط المستخدم «العودة لملف المورد»
           setSessionRollIds(r.data.rollIds ?? []);
           setLegacyDoneSupplier(legacySupplierId);
@@ -1156,9 +1175,10 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       try {
         const rr = await manufacturingAction(receiptJobId, 'returns', { ...payload, requestId: retryRef.current.id });
         retryRef.current = null;
-        setDraftRolls([]);
-        setSuccessMessage(tj('lifecycle.returnSaved'));
         const savedIds = rr.data?.rollIds ?? [];
+        const soldInv = await createSaleDraftFor(savedIds, draftRolls).catch((e) => { setSaveError((e as Error).message); return null; });
+        setDraftRolls([]);
+        setSuccessMessage(tj('lifecycle.returnSaved') + (soldInv ? ` — مسودة بيع ${soldInv} بانتظار التسعير` : ''));
         setSessionRollIds(savedIds);
         if (autoStickers && savedIds.length) { await autoPrintRollStickers(savedIds); setTimeout(() => navigate(`/purchases/external-jobs/${receiptJobId}`), 2500); }
         else if (!savedIds.length) setTimeout(() => navigate(`/purchases/external-jobs/${receiptJobId}`), 900);
@@ -1171,7 +1191,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     }
 
     const rollsForSale = draftRolls.filter((d) => d.forSale);
-    if (intakeOperation?.action_type === 'STOCK' && rollsForSale.length > 0 && !saleCustomerId) {
+    if (saleCapable && rollsForSale.length > 0 && !saleCustomerId) {
       setSaveError(t('intakeContext.saleCustomerRequired'));
       return;
     }
@@ -1240,7 +1260,18 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     // إنشاء مادة جديدة (بلا عملية إدخال ولا استلام مصنعية): ينتهي المسار بإرسالية قابلة للطباعة بالأتواب المضافة.
     if (!intakeOperationId && !isReceipt && savedRollIds.length > 0) {
       try {
-        const slip = await createItemCreationSlip(savedRollIds);
+        let soldInv: string | null = null;
+        if (soldLines.length > 0 && saleCustomerId) {
+          soldInv = (await createDraftSaleFromRolls({ customerId: saleCustomerId, rolls: soldLines })).invoiceNo;
+        }
+        const soldIdSet = new Set(soldLines.map((l) => l.rollId));
+        const slipRollIds = savedRollIds.filter((id) => !soldIdSet.has(id));
+        if (!slipRollIds.length) {
+          setSuccessMessage(`تم إنشاء الأتواب — مسودة بيع ${soldInv} بانتظار التسعير والاعتماد`);
+          setTimeout(() => navigate('/invoices/sales'), 1500);
+          return;
+        }
+        const slip = await createItemCreationSlip(slipRollIds);
         setSuccessMessage(t('toast.itemCreationSlip', { defaultValue: 'تم إنشاء الأتواب — إرسالية {{slipNo}} جاهزة للطباعة', slipNo: slip.slipNo }));
         setTimeout(() => navigate(`/inventory/intake-dispatch-slips?print=${slip.id}`), 1200);
       } catch {
@@ -1422,7 +1453,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
         </div>
       )}
 
-      {intakeOperation?.action_type === 'STOCK' && draftRolls.some((d) => d.forSale) && (
+      {saleCapable && draftRolls.some((d) => d.forSale) && (
         <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 space-y-2">
           <p className="text-sm font-bold text-emerald-900">{t('intakeContext.saleSectionTitle')}</p>
           <label className="block max-w-sm">
@@ -2099,7 +2130,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
             categoryApiTree={categoryApiTree}
             onEdit={handleEditDraft}
             onDelete={handleDeleteDraft}
-            showForSale={intakeOperation?.action_type === 'STOCK'}
+            showForSale={saleCapable}
             onToggleForSale={handleToggleForSale}
             onToggleAllForSale={handleToggleAllForSale}
           />

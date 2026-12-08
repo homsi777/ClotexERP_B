@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { createDraftSalesInvoiceForRolls } from './draftSaleFromRollsService.js';
 import { z } from 'zod';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import { createProcessingExternalJob } from './externalJobService.js';
@@ -29,7 +30,7 @@ const finalizeStockSaleSchema = z.object({
   customerId: z.string().uuid(),
   lines: z.array(z.object({
     rollId: z.string().uuid(),
-    unitPrice: z.coerce.number().nonnegative(),
+    unitPrice: z.coerce.number().nonnegative().default(0),
   })).min(1),
 });
 
@@ -254,6 +255,7 @@ export async function finalizeIntakeOperation(
   userId: string | null,
   intakeOperationId: string,
   rawSale?: unknown,
+  salePricesAllowed = true,
 ): Promise<FinalizeResult> {
   const opRes = await client.query<IntakeOperationRow>(
     `SELECT * FROM intake_operations WHERE id=$1 AND company_id=$2 FOR UPDATE`,
@@ -300,7 +302,7 @@ export async function finalizeIntakeOperation(
     let soldRollIds = new Set<string>();
     let saleInput: z.infer<typeof finalizeStockSaleSchema> | null = null;
     const hasSalePayload =
-      op.action_type === 'STOCK'
+      (op.action_type === 'STOCK' || op.action_type === 'PURCHASE')
       && rawSale != null
       && typeof rawSale === 'object'
       && Array.isArray((rawSale as { lines?: unknown }).lines)
@@ -317,36 +319,13 @@ export async function finalizeIntakeOperation(
     const soldRolls = rolls.filter((r) => soldRollIds.has(r.id));
 
     if (saleInput && soldRolls.length > 0) {
-      const priceByRoll = new Map(saleInput.lines.map((l) => [l.rollId, l.unitPrice]));
-      const saleLines = soldRolls.map((r) => {
-        const qty = Number(r.length_m) || 0;
-        const unitPrice = priceByRoll.get(r.id) ?? 0;
-        return {
-          fabricRollId: r.id,
-          quantity: qty,
-          unit: 'meter' as const,
-          unitPrice,
-          lineTotal: Math.round(qty * unitPrice * 100) / 100,
-        };
-      });
-      const subtotal = Math.round(saleLines.reduce((sum, l) => sum + l.lineTotal, 0) * 100) / 100;
-      const invoiceResult = await createSalesInvoice(client, companyId, userId, {
-        invoiceNo: 'AUTO',
-        invoiceDate: todayYmd(),
+      // فاتورة بيع مسودة للعميل (بلا اعتماد ولا قيد): تنتقل لمن لديه صلاحية الفوترة والتسعير عبر إشعارات التسعير
+      const draft = await createDraftSalesInvoiceForRolls(client, companyId, userId, {
         customerId: saleInput.customerId,
-        warehouseId: op.warehouse_id,
-        currencyCode: 'USD',
-        subtotal,
-        discountTotal: 0,
-        taxTotal: 0,
-        totalAmount: subtotal,
-        paidAmount: 0,
-        remainingAmount: subtotal,
-        notes: `مُنشأة تلقائياً من عملية إدخال خامة رقم ${op.order_no}`,
-        lines: saleLines,
-        confirm: true,
+        rolls: saleInput.lines.map((l) => ({ rollId: l.rollId, unitPrice: salePricesAllowed ? l.unitPrice : 0 })),
+        notes: `مسودة مُنشأة من عملية إدخال خامة رقم ${op.order_no} — بيع جماعي بانتظار التسعير والاعتماد`,
       });
-      result.salesInvoice = { id: invoiceResult.id, invoiceNo: invoiceResult.invoiceNo };
+      result.salesInvoice = { id: draft.id, invoiceNo: draft.invoiceNo };
     }
 
     let slipId: string | null = null;

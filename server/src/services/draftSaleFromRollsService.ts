@@ -1,0 +1,46 @@
+import type { PoolClient } from 'pg';
+import { createSalesInvoice } from './salesInvoiceService.js';
+import { todayYmd } from '../utils/businessDate.js';
+import { effectiveDefaultCurrency } from '../utils/defaultCurrency.js';
+
+const fail = (message: string, code = 'VALIDATION'): never => { throw Object.assign(new Error(message), { code }); };
+
+/**
+ * «بيع جماعي» من أي شاشة إدخال: ينشئ فاتورة بيع **مسودة** (غير مُرحَّلة) للعميل المختار بالأتواب المحدَّدة.
+ * الأسعار اختيارية (0 = بانتظار التسعير): تظهر المسودة تلقائياً في إشعارات «فواتير بحاجة إلى تسعير» لمن لديه صلاحية الفوترة والتسعير،
+ * ويحجز النظام الأتواب للمسودة. لا قيد محاسبي ولا اعتماد هنا؛ التسعير والاعتماد من المحاسب/المدير.
+ * الأتواب المُدخلة بالوزن تُباع بالكيلو (قماش بالكيلو)، وغيرها بالمتر.
+ */
+export async function createDraftSalesInvoiceForRolls(
+  client: PoolClient, companyId: string, userId: string | null,
+  input: { customerId: string; rolls: Array<{ rollId: string; unitPrice?: number }>; notes: string },
+): Promise<{ id: string; invoiceNo: string }> {
+  if (!input.rolls.length) fail('لا أتواب للبيع');
+  if (new Set(input.rolls.map((r) => r.rollId)).size !== input.rolls.length) fail('توب مكرر في البيع');
+  const cust = await client.query('SELECT 1 FROM customers WHERE id=$1 AND company_id=$2', [input.customerId, companyId]);
+  if (!cust.rows.length) fail('العميل غير موجود', 'NOT_FOUND');
+  const rows = (await client.query(
+    `SELECT id, barcode, status, warehouse_id, entry_basis, length_m::float AS length_m, COALESCE(actual_weight_kg, calculated_weight_kg)::float AS kg
+       FROM fabric_rolls WHERE company_id=$1 AND id = ANY($2::uuid[]) FOR UPDATE`, [companyId, input.rolls.map((r) => r.rollId)])).rows;
+  if (rows.length !== input.rolls.length) fail('أحد الأتواب غير موجود', 'NOT_FOUND');
+  const price = new Map(input.rolls.map((r) => [r.rollId, Math.max(0, Number(r.unitPrice) || 0)]));
+  const lines = input.rolls.map((x) => {
+    const r = rows.find((y) => y.id === x.rollId)!;
+    if (r.status !== 'AVAILABLE') fail(`التوب ${r.barcode} غير متاح للبيع (الحالة: ${r.status})`, 'INVALID_STATE');
+    const kg = r.entry_basis === 'WEIGHT';
+    const quantity = kg ? Number(r.kg) || 0 : Number(r.length_m) || 0;
+    const unitPrice = price.get(r.id) ?? 0;
+    return {
+      fabricRollId: r.id, quantity, unit: (kg ? 'kg' : 'meter') as 'kg' | 'meter', ...(kg ? { commodityType: 'FABRIC' as const } : {}),
+      unitPrice, lineTotal: Math.round(quantity * unitPrice * 100) / 100,
+    };
+  });
+  const subtotal = Math.round(lines.reduce((a, l) => a + l.lineTotal, 0) * 100) / 100;
+  const cur = effectiveDefaultCurrency((await client.query('SELECT default_currency_code FROM companies WHERE id=$1', [companyId])).rows[0]?.default_currency_code);
+  const inv = await createSalesInvoice(client, companyId, userId, {
+    invoiceNo: 'AUTO', invoiceDate: todayYmd(), customerId: input.customerId, warehouseId: rows[0].warehouse_id, currencyCode: cur,
+    subtotal, discountTotal: 0, taxTotal: 0, totalAmount: subtotal, paidAmount: 0, remainingAmount: subtotal,
+    notes: input.notes, lines, confirm: false,
+  });
+  return { id: inv.id, invoiceNo: inv.invoiceNo };
+}

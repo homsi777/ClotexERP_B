@@ -142,3 +142,9 @@ export async function confirmSalesInvoice(
 export async function voidSalesInvoice(id: string): Promise<{ ok: boolean }> {
   return apiFetch(`/api/sales-invoices/${id}/void`, { method: 'POST', body: JSON.stringify({}) });
 }
+
+/** بيع جماعي من شاشات الإدخال: مسودة فاتورة بيع للعميل بالأتواب المحدَّدة (الأسعار اختيارية؛ التسعير والاعتماد لاحقاً). */
+export async function createDraftSaleFromRolls(body: { customerId: string; rolls: { rollId: string; unitPrice?: number }[]; notes?: string }): Promise<{ id: string; invoiceNo: string }> {
+  const res = await apiFetch<{ ok: boolean; data: { id: string; invoiceNo: string } }>('/api/sales-invoices/draft-from-rolls', { method: 'POST', body: JSON.stringify(body) });
+  return res.data;
+}

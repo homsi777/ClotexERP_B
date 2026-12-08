@@ -1,5 +1,6 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
+import { createDraftSalesInvoiceForRolls } from '../services/draftSaleFromRollsService.js';
 import { getPool } from '../db/pool.js';
 import { canPrice, requireEditOrGrant } from '../middleware/auth.js';
 import { listPricingQueue, maskMoneyRow, unpricedInvoiceBody } from '../services/pricingQueueService.js';
@@ -83,6 +84,32 @@ export const salesInvoiceRoutes: FastifyPluginAsync = async (app) => {
     if (!data) return sendError(reply, 404, 'فاتورة المبيعات غير موجودة', 'NOT_FOUND');
     if (!canPrice(req.user, 'sales.invoices')) return reply.send({ ok: true, data: { header: maskMoneyRow(data.header, 'header'), lines: data.lines.map((l) => maskMoneyRow(l, 'line')) } });
     return reply.send({ ok: true, data });
+  });
+
+  // بيع جماعي من شاشات الإدخال: مسودة بيع للعميل بالأتواب المحدَّدة، بانتظار التسعير والاعتماد (بلا قيد)
+  app.post('/draft-from-rolls', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId, sub: userId } = req.user!;
+    const b = z.object({
+      customerId: z.string().uuid(), notes: z.string().trim().max(500).default('مسودة بيع جماعي من شاشة إدخال'),
+      rolls: z.array(z.object({ rollId: z.string().uuid(), unitPrice: z.coerce.number().nonnegative().optional() })).min(1).max(500),
+    }).parse(req.body);
+    const priced = canPrice(req.user, 'sales.invoices');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const r = await createDraftSalesInvoiceForRolls(client, companyId, userId, { customerId: b.customerId, notes: b.notes, rolls: b.rolls.map((x) => ({ rollId: x.rollId, unitPrice: priced ? x.unitPrice : 0 })) });
+      await client.query('COMMIT');
+      return reply.status(201).send({ ok: true, data: r });
+    } catch (e: unknown) {
+      await client.query('ROLLBACK');
+      const err = e as { code?: string; message?: string };
+      if (err.code === 'NOT_FOUND') return sendError(reply, 404, err.message || 'غير موجود', 'NOT_FOUND');
+      if (err.code === 'INVALID_STATE') return sendError(reply, 409, err.message || 'حالة غير صالحة', 'INVALID_STATE');
+      if (err.code === 'VALIDATION') return sendError(reply, 400, err.message || ArabicErrors.validation, 'VALIDATION');
+      throw e;
+    } finally {
+      client.release();
+    }
   });
 
   app.post('/', { preHandler: [authenticateRequest, invoiceBodyScopeGuard] }, async (req, reply) => {
