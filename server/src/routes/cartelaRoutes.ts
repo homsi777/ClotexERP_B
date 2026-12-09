@@ -235,13 +235,21 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
       `SELECT cl.id AS cartela_id, cl.title, cl.art_code, cl.design_no, cl.serial_no,
               fi.id AS item_id, fi.name AS item_name, fi.internal_code,
               (SELECT count(*)::int FROM fabric_rolls fr
-                WHERE fr.company_id = fi.company_id AND fr.item_id = fi.id AND fr.status IN ('AVAILABLE','RESERVED')) AS rolls_in_stock
+                WHERE fr.company_id = fi.company_id AND fr.item_id = fi.id AND fr.status IN ('AVAILABLE','RESERVED')) AS rolls_in_stock,
+              -- ألوان الصنف الفعّالة (شجرة التصنيف + المخزون) — هذا ما يهم عند الربط لا عدد الأتواب
+              (SELECT count(*)::int FROM (
+                 SELECT v.color_id FROM fabric_item_variants v WHERE v.company_id = fi.company_id AND v.item_id = fi.id AND v.is_active
+                 UNION
+                 SELECT r.color_id FROM fabric_rolls r WHERE r.company_id = fi.company_id AND r.item_id = fi.id AND r.color_id IS NOT NULL AND r.status IN ('AVAILABLE','RESERVED')
+               ) x JOIN fabric_colors fc ON fc.id = x.color_id AND fc.is_active) AS colors_count,
+              (SELECT count(DISTINCT r.color_id)::int FROM fabric_rolls r JOIN fabric_colors fc ON fc.id = r.color_id AND fc.is_active
+                WHERE r.company_id = fi.company_id AND r.item_id = fi.id AND r.status IN ('AVAILABLE','RESERVED')) AS colors_in_stock
          FROM cartela_labels cl
          JOIN fabric_items fi ON fi.company_id = cl.company_id
           AND COALESCE(fi.is_active, true)
           AND (lower(btrim(fi.internal_code)) = lower(btrim(cl.art_code)) OR lower(btrim(fi.name)) = lower(btrim(cl.art_code)))
         WHERE cl.company_id = $1 AND cl.fabric_item_id IS NULL AND btrim(cl.art_code) <> ''
-        ORDER BY rolls_in_stock DESC, cl.updated_at DESC
+        ORDER BY colors_count DESC, rolls_in_stock DESC, cl.updated_at DESC
         LIMIT 100`,
       [companyId],
     );

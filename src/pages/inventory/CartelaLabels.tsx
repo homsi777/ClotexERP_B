@@ -622,6 +622,25 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
     }
   };
 
+  /** من تنبيه الربط: يربط الكارتيلة الخارجية بصنفها ثم يعرض اقتراح الألوان الفرعية نفسه الذي يظهر بعد التوليد أول مرة. */
+  const linkAndReviewColors = async (sug: CartelaLinkSuggestion) => {
+    try {
+      const row = await getCartelaLabel(sug.cartela_id);
+      const linked = await updateCartelaLabel(sug.cartela_id, { ...cartelaDtoToPayload(row), fabricItemId: sug.item_id, fabricColorId: null });
+      await loadOne(linked.id);
+      await loadList();
+      setLinkSuggestions((cur) => cur.filter((x) => x.cartela_id !== sug.cartela_id));
+      const sib = await listSiblingColors(linked.id);
+      if (sib.candidates.length > 0) {
+        setSiblingPrompt({ cartelaId: linked.id, data: sib, picked: new Set(sib.candidates.map((c) => `${c.itemId}|${c.colorId}`)) });
+      } else {
+        showToast({ type: 'info', message: 'رُبطت الكارتيلة بالصنف — لا ألوان جديدة لإضافتها' });
+      }
+    } catch (e) {
+      showToast({ type: 'error', message: e instanceof Error ? e.message : t('toast.generateFailed') });
+    }
+  };
+
   const confirmSiblings = async () => {
     if (!siblingPrompt || siblingPrompt.picked.size === 0) return;
     setSiblingBusy(true);
@@ -848,16 +867,16 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
     <div className="max-w-[1400px] mx-auto space-y-6" dir="rtl">
       {linkSuggestions.length > 0 && (
         <div className="rounded-xl border border-amber-300 bg-amber-50 p-4" role="alert">
-          <p className="font-black text-amber-900">تنبيه: {linkSuggestions.length} كارتيلة خارجية لها صنف مطابق في المخزون ولم تُربط به — اربطها لسهولة المتابعة</p>
+          <p className="font-black text-amber-900">تنبيه: {linkSuggestions.length} كارتيلة خارجية لها صنف مطابق بألوانه في شجرة التصنيف/المخزون ولم تُربط به — اربطها لتُقترح عليك ألوانها كألوان فرعية</p>
           <ul className="mt-2 space-y-1.5 text-sm">
             {linkSuggestions.slice(0, 8).map((s) => (
               <li key={`${s.cartela_id}-${s.item_id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white/70 px-3 py-1.5">
-                <span><b>{s.art_code}</b>{s.design_no ? ` · ${s.design_no}` : ''} ⟷ صنف المخزون <b>{s.item_name}</b>{s.internal_code ? ` (${s.internal_code})` : ''} · {s.rolls_in_stock} توب متاح</span>
+                <span><b>{s.art_code}</b>{s.design_no ? ` · ${s.design_no}` : ''} ⟷ صنف المخزون <b>{s.item_name}</b>{s.internal_code ? ` (${s.internal_code})` : ''} · {s.colors_count ?? 0} لون ({s.colors_in_stock ?? 0} بالمخزون · {Math.max(0, (s.colors_count ?? 0) - (s.colors_in_stock ?? 0))} من الشجرة)</span>
                 <button
                   type="button"
-                  onClick={() => { void loadOne(s.cartela_id).then(() => setItemQuery(s.internal_code || s.item_name)); }}
+                  onClick={() => { void linkAndReviewColors(s); }}
                   className="rounded-lg bg-amber-600 px-3 py-1 text-xs font-black text-white hover:bg-amber-700"
-                >فتح للربط</button>
+                >ربط واقتراح الألوان</button>
               </li>
             ))}
           </ul>

@@ -108,6 +108,8 @@ export async function listCartelaLabels(search = '', warehouseIds: string[] = []
 export interface CartelaLinkSuggestion {
   cartela_id: string; title: string; art_code: string; design_no: string; serial_no: string;
   item_id: string; item_name: string; internal_code: string | null; rolls_in_stock: number;
+  /** ألوان الصنف الفعّالة (شجرة + مخزون) وأيّها بالمخزون */
+  colors_count?: number; colors_in_stock?: number;
 }
 
 /** كارتيلات خارجية غير مربوطة لها صنف مطابق في المخزون (للتنبيه بالربط). */
