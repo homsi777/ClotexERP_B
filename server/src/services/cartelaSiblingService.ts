@@ -51,7 +51,8 @@ async function computeCandidates(db: Db, companyId: string, source: Record<strin
   const items = await db.query(
     `SELECT id, name FROM fabric_items
       WHERE company_id = $1 AND is_active
-        AND (id = $2 OR ($3 <> '' AND lower(trim(design_code)) = lower($3)))`,
+        AND (id = $2 OR ($3 <> '' AND lower(trim(design_code)) = lower($3)
+                        AND fabric_stage IS NOT DISTINCT FROM (SELECT s.fabric_stage FROM fabric_items s WHERE s.id = $2)))`,
     [companyId, source.fabric_item_id, designCode],
   );
   const itemIds = items.rows.map((i) => i.id as string);

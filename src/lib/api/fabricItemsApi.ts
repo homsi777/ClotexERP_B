@@ -72,6 +72,8 @@ export interface FabricItemsListParams {
   search?: string;
   /** فقط الخامات التي لها أتواب متوفرة بالمخزون */
   inStock?: boolean;
+  /** شاشة الكارتيلات: مخزون مستودعات الكارتيلات المربوطة فقط (استبعاد الخام) */
+  cartelaWh?: boolean;
   status?: 'active' | 'inactive';
   categoryId?: string;
   supplierId?: string;
@@ -95,6 +97,7 @@ export async function listFabricItems(params: FabricItemsListParams = {}): Promi
   const q = new URLSearchParams();
   if (params.search) q.set('search', params.search);
   if (params.inStock) q.set('inStock', '1');
+  if (params.cartelaWh) q.set('cartelaWh', '1');
   if (params.status) q.set('status', params.status);
   if (params.categoryId) q.set('categoryId', params.categoryId);
   if (params.supplierId) q.set('supplierId', params.supplierId);

@@ -338,7 +338,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
     }
     setItemSearching(true);
     const timer = window.setTimeout(() => {
-      listFabricItems({ search: q, status: 'active', pageSize: 20, inStock: true })
+      listFabricItems({ search: q, status: 'active', pageSize: 20, inStock: true, cartelaWh: true })
         .then((res) => setItemResults(res.data))
         .catch(() => setItemResults([]))
         .finally(() => setItemSearching(false));
@@ -1280,6 +1280,8 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                           <div className="font-bold text-slate-900">{item.name}</div>
                           <div className="text-xs text-slate-500" dir="ltr">
                             {displayItemCode(item.internal_code, (item as { supplier_code?: string | null }).supplier_code)}
+                            {(item as { fabric_stage?: string | null }).fabric_stage === 'RAW' && <span className="ms-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">خام</span>}
+                            {(item as { fabric_stage?: string | null }).fabric_stage === 'FINISHED' && <span className="ms-2 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">جاهز</span>}
                           </div>
                         </button>
                       ))}

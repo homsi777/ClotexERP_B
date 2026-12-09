@@ -91,13 +91,19 @@ export const fabricItemRoutes: FastifyPluginAsync = async (app) => {
     else if (patternId) { conditions.push(`fi.pattern_id=$${p}::uuid`); params.push(patternId); p++; }
 
     // inStock=1: الخامات التي لها أتواب متوفرة فعلاً بالمخزون فقط (تجنّب عرض أسماء فارغة في الاختيار)
-    if (q.inStock === '1') conditions.push(`EXISTS (SELECT 1 FROM fabric_rolls fr WHERE fr.item_id=fi.id AND fr.company_id=fi.company_id AND fr.status IN ('AVAILABLE','RESERVED'))`);
+    // cartelaWh=1 (شاشة الكارتيلات): الكارتيلة للجاهز — مخزون مستودعات الكارتيلات المربوطة فقط؛ وإن لم يُربط شيء فتُستبعد مستودعات الخام
+    const cartelaWhScope = q.cartelaWh === '1'
+      ? ` AND (CASE WHEN EXISTS (SELECT 1 FROM cartela_warehouses cw0 WHERE cw0.company_id=fi.company_id)
+                   THEN fr.warehouse_id IN (SELECT cw.warehouse_id FROM cartela_warehouses cw WHERE cw.company_id=fi.company_id)
+                   ELSE NOT EXISTS (SELECT 1 FROM warehouses w0 WHERE w0.id=fr.warehouse_id AND w0.fabric_stage='RAW') END)`
+      : '';
+    if (q.inStock === '1') conditions.push(`EXISTS (SELECT 1 FROM fabric_rolls fr WHERE fr.item_id=fi.id AND fr.company_id=fi.company_id AND fr.status IN ('AVAILABLE','RESERVED')${cartelaWhScope})`);
     const where = conditions.join(' AND ');
     const pool = getPool();
     const [rows, countRow] = await Promise.all([
       pool.query(
         `SELECT fi.id,fi.internal_code,fi.supplier_code,fi.name,fi.fabric_type,fi.unit,fi.notes,
-                fi.is_active,fi.category_id,fi.supplier_id,fi.design_code,fi.design_no,fi.season,fi.pattern_id,fp.name AS pattern_name,
+                fi.is_active,fi.category_id,fi.supplier_id,fi.design_code,fi.design_no,fi.season,fi.pattern_id,fp.name AS pattern_name,fi.fabric_stage,
                 fc.name AS category_name, s.name AS supplier_name,
                 fi.created_at,fi.updated_at
          FROM fabric_items fi
