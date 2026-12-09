@@ -66,10 +66,10 @@ function mapLineToInvoiceItem(l: Record<string, unknown>): InvoiceItem {
         : undefined;
   const meta = parseMetadata(l.metadata);
   const description = String(l.description ?? '');
-  const materialName = stringFromMeta(meta, ['materialName', 'fabricName'], description);
+  const materialName = stringFromMeta(meta, ['materialName', 'fabricName'], description || String(l.roll_item_name ?? '').trim());
   // اللوط: من بيانات السطر إن وُجد، وإلا من التوب نفسه (يصل من الخادم كـ roll_lot_no)
   const rollNo = stringFromMeta(meta, ['rollNo', 'rollNumber']) || String(l.roll_lot_no ?? '').trim();
-  const supplierBarcode = stringFromMeta(meta, ['supplierBarcode', 'barcode']);
+  const supplierBarcode = stringFromMeta(meta, ['supplierBarcode', 'barcode']) || String(l.roll_barcode ?? '').trim();
   const printBarcode = stringFromMeta(meta, ['printBarcode']);
   const rawQrPayload = stringFromMeta(meta, ['rawQrPayload']) || undefined;
   const storedDesignCode = stringFromMeta(meta, ['designCode', 'dsamNumber']);
@@ -94,16 +94,16 @@ function mapLineToInvoiceItem(l: Record<string, unknown>): InvoiceItem {
     }),
     rollNumber: rollNo,
     rollNo,
-    colorCode: stringFromMeta(meta, ['colorCode']),
-    colorName: stringFromMeta(meta, ['colorName']),
+    colorCode: (stringFromMeta(meta, ['colorCode']) || String(l.roll_color_code ?? '').trim()),
+    colorName: (stringFromMeta(meta, ['colorName']) || String(l.roll_color_name ?? '').trim()),
     barcode: supplierBarcode,
     supplierBarcode,
     printBarcode,
     rollsCount: optionalNumFromDb(meta.rolls ?? meta.rollsCount),
-    weightKg: optionalNumFromDb(meta.weightKg ?? meta.weight),
-    weight: optionalNumFromDb(meta.weight ?? meta.weightKg),
-    widthCm: optionalNumFromDb(meta.widthCm),
-    gsm: optionalNumFromDb(meta.gsm),
+    weightKg: optionalNumFromDb(meta.weightKg ?? meta.weight ?? l.roll_weight_kg),
+    weight: optionalNumFromDb(meta.weight ?? meta.weightKg ?? l.roll_weight_kg),
+    widthCm: optionalNumFromDb(meta.widthCm ?? l.roll_width_cm),
+    gsm: optionalNumFromDb(meta.gsm ?? l.roll_gsm),
     internalRollId: rollId,
     rawQrPayload,
     rawBarcodePayload: stringFromMeta(meta, ['rawBarcodePayload']) || undefined,
@@ -161,9 +161,9 @@ export function buildInvoiceFormLineDraftsFromDbLines(lines: Record<string, unkn
   return lines.map((l) => {
     const meta = parseMetadata(l.metadata);
     const description = String(l.description ?? '');
-    const materialName = stringFromMeta(meta, ['materialName', 'fabricName'], description);
+    const materialName = stringFromMeta(meta, ['materialName', 'fabricName'], description || String(l.roll_item_name ?? '').trim());
     const rollNo = stringFromMeta(meta, ['rollNo', 'rollNumber']) || String(l.roll_lot_no ?? '').trim();
-    const supplierBarcode = stringFromMeta(meta, ['supplierBarcode', 'barcode']);
+    const supplierBarcode = stringFromMeta(meta, ['supplierBarcode', 'barcode']) || String(l.roll_barcode ?? '').trim();
     const printBarcode = stringFromMeta(meta, ['printBarcode']);
     const isYarnLine = l.unit === 'kg';
     const rollId = isYarnLine
@@ -181,14 +181,14 @@ export function buildInvoiceFormLineDraftsFromDbLines(lines: Record<string, unkn
       materialName,
       dsamNumber: stringFromMeta(meta, ['designCode', 'dsamNumber']),
       rollNo,
-      colorCode: stringFromMeta(meta, ['colorCode']),
-      colorName: stringFromMeta(meta, ['colorName']),
+      colorCode: (stringFromMeta(meta, ['colorCode']) || String(l.roll_color_code ?? '').trim()),
+      colorName: (stringFromMeta(meta, ['colorName']) || String(l.roll_color_name ?? '').trim()),
       length: lengthM > 0 ? String(lengthM) : '',
-      widthCm: optionalNumFromDb(meta.widthCm) != null ? String(meta.widthCm) : '',
-      gsm: optionalNumFromDb(meta.gsm) != null ? String(meta.gsm) : '',
+      widthCm: optionalNumFromDb(meta.widthCm ?? l.roll_width_cm) != null ? String(meta.widthCm ?? l.roll_width_cm) : '',
+      gsm: optionalNumFromDb(meta.gsm ?? l.roll_gsm) != null ? String(meta.gsm ?? l.roll_gsm) : '',
       weight:
-        optionalNumFromDb(meta.weightKg ?? meta.weight) != null
-          ? String(optionalNumFromDb(meta.weightKg ?? meta.weight))
+        optionalNumFromDb(meta.weightKg ?? meta.weight ?? l.roll_weight_kg) != null
+          ? String(optionalNumFromDb(meta.weightKg ?? meta.weight ?? l.roll_weight_kg))
           : '',
       price: priceNum > 0 ? String(priceNum) : '',
       note: stringFromMeta(meta, ['note']) || '',

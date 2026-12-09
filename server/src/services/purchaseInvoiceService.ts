@@ -531,10 +531,14 @@ export async function getPurchaseInvoiceById(
             fi.internal_code AS item_internal_code,
             fi.supplier_code AS item_supplier_code,
             COALESCE(NULLIF(fr.lot_no, ''), CASE WHEN fr.import_batch_id IS NULL THEN NULLIF(fr.batch_no, '') END) AS roll_lot_no,
+            fr.barcode AS roll_barcode, fr.width_cm AS roll_width_cm, fr.gsm AS roll_gsm,
+            COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg) AS roll_weight_kg,
+            fi.name AS roll_item_name, rfc.name_ar AS roll_color_name, rfc.color_code AS roll_color_code,
             COALESCE(ret.returned_qty, 0) AS returned_quantity
      FROM purchase_invoice_lines pil
      LEFT JOIN fabric_rolls fr ON fr.id = pil.fabric_roll_id AND fr.company_id = pil.company_id
      LEFT JOIN fabric_items fi ON fi.id = COALESCE(pil.fabric_item_id, fr.item_id) AND fi.company_id = pil.company_id
+     LEFT JOIN fabric_colors rfc ON rfc.id = fr.color_id
      LEFT JOIN (
        SELECT ril.original_purchase_invoice_line_id AS line_id,
               SUM(CASE WHEN ril.unit = 'yard' THEN ril.quantity * 0.9144 ELSE ril.quantity END) AS returned_qty

@@ -52,6 +52,10 @@ test('bulk sale from entry screens: creates a DRAFT unpriced sales invoice (no v
     const { getSalesInvoiceById } = await import('./salesInvoiceService.js');
     const full = await getSalesInvoiceById(client, co, r1.salesInvoice!.id);
     assert.ok(full!.lines.some((l) => l.roll_lot_no === 'LOT7'), 'roll_lot_no في سطر البيع');
+    // بيانات الكشف الأساسية (اسم الخامة/الباركود) تصل من التوب نفسه لأن المسودة لا تحمل metadata
+    const ln = full!.lines.find((l) => l.roll_lot_no === 'LOT7')!;
+    assert.ok(String(ln.roll_barcode ?? '').length > 0, 'roll_barcode');
+    assert.ok(String(ln.roll_item_name ?? '').length > 0, 'roll_item_name');
     const queue = await listPricingQueue(client, co);
     assert.ok(queue.items.some((i) => i.kind === 'SALES' && i.id === r1.salesInvoice!.id), 'تظهر في قائمة التسعير للمحاسب');
     // PURCHASE: يدعم البيع الجماعي أيضاً
