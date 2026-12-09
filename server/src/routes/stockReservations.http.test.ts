@@ -67,13 +67,13 @@ test('stock reservations via real routes: warehouse vs accounting separation, no
     // المحاسب لا ينشئ/يعدّل حجوزات المخزن
     assert.equal((await acc('POST', '/api/stock-reservations', { customerId: cust, rollIds: [r2], confirm: true })).statusCode, 403);
     // تجاوز الأوردر: المخزن لا يملك صلاحية التجاوز حتى لو طلبه (150 مطلوب)
-    const over = await wkc('PATCH', `/api/stock-reservations/${id}/rolls`, { add: [r2, r3], allowOverOrder: true });
+    const over = await wkc('PATCH', `/api/stock-reservations/rolls/${id}`, { add: [r2, r3], allowOverOrder: true });
     assert.equal(over.statusCode, 409, over.body);
     assert.equal(over.json().code, 'OVER_ORDER');
     assert.equal((await q('SELECT status FROM fabric_rolls WHERE id=$1', [r2]))[0].status, 'AVAILABLE', 'فشل الإضافة لا يترك حجزاً جزئياً');
     // المدير يملك التجاوز
-    assert.equal((await adm('PATCH', `/api/stock-reservations/${id}/rolls`, { add: [r2, r3], allowOverOrder: true })).statusCode, 200);
-    await wkc('PATCH', `/api/stock-reservations/${id}/rolls`, { remove: [r3] });
+    assert.equal((await adm('PATCH', `/api/stock-reservations/rolls/${id}`, { add: [r2, r3], allowOverOrder: true })).statusCode, 200);
+    await wkc('PATCH', `/api/stock-reservations/rolls/${id}`, { remove: [r3] });
 
     // المخزن لا يرى أي سعر في القائمة/التفاصيل ولا يدخل جانب المحاسبة
     const list = await wkc('GET', '/api/stock-reservations');
@@ -87,7 +87,7 @@ test('stock reservations via real routes: warehouse vs accounting separation, no
     // الإرسال للمحاسبة: لا يظهر للمحاسب قبله، ويظهر بعده مع إشعار
     assert.equal((await acc('GET', '/api/stock-reservations/accounting/queue')).json().data.items.length, 0);
     assert.equal((await acc('GET', '/api/stock-reservations/notifications')).json().data.unread, 0);
-    const sent = await wkc('POST', `/api/stock-reservations/${id}/send-to-accounting`, {});
+    const sent = await wkc('POST', `/api/stock-reservations/send/${id}`, {});
     assert.equal(sent.statusCode, 200, sent.body);
     const q1 = (await acc('GET', '/api/stock-reservations/accounting/queue')).json().data;
     assert.equal(q1.items.length, 1); assert.equal(q1.items[0].status, 'PENDING_PRICING');
@@ -98,7 +98,7 @@ test('stock reservations via real routes: warehouse vs accounting separation, no
     assert.ok(adet.finance && adet.finance.invoiceNo, 'المحاسب يرى مسودة الفاتورة');
     assert.equal((await acc('POST', `/api/stock-reservations/accounting/${id}/start`, {})).statusCode, 200);
     // المخزن لا يعدّل أثناء المعالجة
-    assert.equal((await wkc('PATCH', `/api/stock-reservations/${id}/rolls`, { remove: [r2] })).statusCode, 409);
+    assert.equal((await wkc('PATCH', `/api/stock-reservations/rolls/${id}`, { remove: [r2] })).statusCode, 409);
     // إعادة للمخزن بسبب، ثم يصل إشعار للمخزن
     assert.equal((await acc('POST', `/api/stock-reservations/accounting/${id}/send-back`, {})).statusCode, 400, 'السبب مطلوب');
     assert.equal((await acc('POST', `/api/stock-reservations/accounting/${id}/send-back`, { reason: 'راجع الكمية' })).statusCode, 200);

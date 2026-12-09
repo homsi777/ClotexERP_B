@@ -77,12 +77,12 @@ export const createReservation = (body: {
 }) => apiFetch<{ ok: boolean; data: { id: string; reservationNo: string; status: string; overOrder: boolean } }>(B, json(body)).then((r) => r.data);
 export const updateReservation = (id: string, body: Record<string, unknown>) => apiFetch<{ ok: boolean }>(`${B}/${id}`, patch(body));
 export const changeRolls = (id: string, body: { add?: string[]; remove?: string[]; orderLineId?: string | null; allowOverOrder?: boolean }) =>
-  apiFetch<{ ok: boolean; data: { overOrder: boolean } }>(`${B}/${id}/rolls`, patch(body)).then((r) => r.data);
+  apiFetch<{ ok: boolean; data: { overOrder: boolean } }>(`${B}/rolls/${id}`, patch(body)).then((r) => r.data);
 export const linkOrder = (id: string, orderId: string | null, allowOverOrder = false) =>
-  apiFetch<{ ok: boolean; data: { overOrder: boolean } }>(`${B}/${id}/order`, patch({ orderId, allowOverOrder })).then((r) => r.data);
-export const extendReservation = (id: string, expiresOn: string, reason?: string) => apiFetch<{ ok: boolean }>(`${B}/${id}/expiry`, patch({ expiresOn, reason }));
+  apiFetch<{ ok: boolean; data: { overOrder: boolean } }>(`${B}/order-link/${id}`, patch({ orderId, allowOverOrder })).then((r) => r.data);
+export const extendReservation = (id: string, expiresOn: string, reason?: string) => apiFetch<{ ok: boolean }>(`${B}/extend/${id}`, patch({ expiresOn, reason }));
 export const cancelReservation = (id: string, reason: string) => apiFetch<{ ok: boolean }>(`${B}/${id}/cancel`, json({ reason }));
-export const sendToAccounting = (id: string) => apiFetch<{ ok: boolean; data: { invoiceId: string | null; invoiceNo: string | null } }>(`${B}/${id}/send-to-accounting`, json({})).then((r) => r.data);
+export const sendToAccounting = (id: string) => apiFetch<{ ok: boolean; data: { invoiceId: string | null; invoiceNo: string | null } }>(`${B}/send/${id}`, json({})).then((r) => r.data);
 export const addReservationNote = (id: string, body: string, accounting = false) => apiFetch<{ ok: boolean }>(`${B}${accounting ? '/accounting' : ''}/${id}/notes`, json({ body }));
 export const startProcessing = (id: string) => apiFetch<{ ok: boolean }>(`${B}/accounting/${id}/start`, json({}));
 export const sendBack = (id: string, reason: string) => apiFetch<{ ok: boolean }>(`${B}/accounting/${id}/send-back`, json({ reason }));

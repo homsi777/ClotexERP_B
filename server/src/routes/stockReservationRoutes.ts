@@ -168,7 +168,7 @@ export const stockReservationRoutes: FastifyPluginAsync = async (app) => {
   });
 
   // ───────── جانب المخزن ─────────
-  app.post('/:id/send-to-accounting', async (req, reply) => {
+  app.post('/send/:id', async (req, reply) => {
     const { companyId, sub } = req.user!;
     try { return { ok: true, data: await tx((c) => sendToAccounting(c, companyId, sub, (req.params as { id: string }).id)) }; } catch (e) { return handle(reply, e); }
   });
@@ -206,7 +206,7 @@ export const stockReservationRoutes: FastifyPluginAsync = async (app) => {
   });
 
   // إضافة/إزالة أتواب (صلاحية «تعديل»): الإضافة تحجز فوراً، والإزالة تحرّر المحدد فقط
-  app.patch('/:id/rolls', async (req, reply) => {
+  app.patch('/rolls/:id', async (req, reply) => {
     const { companyId, sub } = req.user!;
     const body = z.object({ add: z.array(uuid).max(500).default([]), remove: z.array(uuid).max(500).default([]), orderLineId: uuid.nullish(), allowOverOrder: z.boolean().default(false) }).strict().safeParse(req.body);
     if (!body.success || (!body.data.add.length && !body.data.remove.length)) return sendError(reply, 400, 'حدد أتواباً للإضافة أو الإزالة', 'VALIDATION');
@@ -221,7 +221,7 @@ export const stockReservationRoutes: FastifyPluginAsync = async (app) => {
   });
 
   // ربط/تغيير/فك ارتباط الأوردر (orderId=null يفك)
-  app.patch('/:id/order', async (req, reply) => {
+  app.patch('/order-link/:id', async (req, reply) => {
     const { companyId, sub } = req.user!;
     const body = z.object({ orderId: uuid.nullable(), allowOverOrder: z.boolean().default(false) }).strict().safeParse(req.body);
     if (!body.success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
@@ -229,7 +229,7 @@ export const stockReservationRoutes: FastifyPluginAsync = async (app) => {
     catch (e) { return handle(reply, e); }
   });
 
-  app.patch('/:id/expiry', async (req, reply) => {
+  app.patch('/extend/:id', async (req, reply) => {
     const { companyId, sub } = req.user!;
     const body = z.object({ expiresOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), reason: z.string().trim().max(300).optional() }).strict().safeParse(req.body);
     if (!body.success) return sendError(reply, 400, 'تاريخ غير صالح', 'VALIDATION');
