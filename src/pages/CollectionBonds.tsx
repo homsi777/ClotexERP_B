@@ -1,3 +1,4 @@
+import { listPartnerAccounts, type PartnerAccount } from '../lib/api/partnerAccountsApi';
 import { DateInput } from '../components/common/DateInput';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useCurrencyWithBranchDefault } from '../hooks/useDefaultCurrency';
@@ -24,7 +25,7 @@ import {
 } from '../lib/voucherPurpose';
 import { todayYmd } from '../lib/businessDate';
 
-type PartyKind = 'CUSTOMER' | 'SUPPLIER' | 'OTHER';
+type PartyKind = 'CUSTOMER' | 'SUPPLIER' | 'PARTNER' | 'OTHER';
 
 type SplitLine = { localId: string; cashboxId: string; amount: string; transactionRef: string; transactionDate: string; check: CheckDraft };
 
@@ -58,6 +59,11 @@ export const CollectionBonds = () => {
   const [voucherDate, setVoucherDate] = useState(() => todayYmd());
   const [cashboxId, setCashboxId] = useState('');
   const [partyKind, setPartyKind] = useState<PartyKind>('CUSTOMER');
+  const [partnerAccounts, setPartnerAccounts] = useState<PartnerAccount[]>([]);
+  useEffect(() => {
+    // قد لا يملك المستخدم صلاحية الشركاء: يبقى الخيار فارغاً بلا إزعاج
+    void listPartnerAccounts({ active: 'true' }).then((r) => setPartnerAccounts(r.data)).catch(() => setPartnerAccounts([]));
+  }, []);
   const [partyId, setPartyId] = useState('');
   const [customerOrderNo,setCustomerOrderNo]=useState('');
   useEffect(()=>setCustomerOrderNo(''),[partyId,partyKind]);
@@ -183,6 +189,14 @@ export const CollectionBonds = () => {
         partyType: partyId ? ('SUPPLIER' as const) : ('OTHER' as const),
         partyId: partyId || null,
         partyName: sup?.name || partyName.trim() || t('defaultPartyName'),
+      };
+    }
+    if (partyKind === 'PARTNER') {
+      const pa = partnerAccounts.find((x) => x.id === partyId);
+      return {
+        partyType: partyId ? ('PARTNER' as const) : ('OTHER' as const),
+        partyId: partyId || null,
+        partyName: pa?.name || partyName.trim() || t('defaultPartyName'),
       };
     }
     return {
@@ -551,6 +565,7 @@ export const CollectionBonds = () => {
                     >
                       <option value="CUSTOMER">{t('partyTypeCustomer')}</option>
                       <option value="SUPPLIER">{t('partyTypeSupplier')}</option>
+                      <option value="PARTNER">الشركاء والتمويل (حساب جاري)</option>
                       <option value="OTHER">{t('partyTypeOther')}</option>
                     </select>
                   </div>
@@ -584,6 +599,22 @@ export const CollectionBonds = () => {
                     {customers.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : null}
+
+                {partyKind === 'PARTNER' ? (
+                  <select
+                    value={partyId}
+                    onChange={(e) => setPartyId(e.target.value)}
+                    onKeyDown={focusNextFormControl}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-lg"
+                  >
+                    <option value="">اختر حساب الشريك / الإدارة / الممول</option>
+                    {partnerAccounts.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.code})
                       </option>
                     ))}
                   </select>

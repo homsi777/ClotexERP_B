@@ -119,6 +119,7 @@ export const PERMISSION_MODULES: PermissionModule[] = [
   { code: 'treasury.checks', name: 'خزينة الشيكات', group: 'treasury', financial: true, actions: ['view', 'create', 'edit', 'approve', 'print', 'export'], prefixes: ['/api/checks'], needsView: ['treasury.cashboxes'] },
   { code: 'treasury.check_images', name: 'صور الشيكات', group: 'treasury', financial: true, actions: ['view', 'create', 'edit', 'delete'], prefixes: ['/api/check-images'], needsView: ['treasury.checks'] },
   { code: 'treasury.exchange', name: 'أسعار الصرف', group: 'treasury', financial: true, actions: ['view', 'edit'], prefixes: ['/api/exchange-rates'], openRead: true },
+  { code: 'treasury.partners', name: 'الشركاء والتمويل (حسابات جارية)', group: 'treasury', financial: true, actions: ['view', 'create', 'edit', 'delete', 'approve', 'print', 'export'], prefixes: ['/api/partner-accounts'], needsView: ['treasury.cashboxes', 'treasury.vouchers'] },
   { code: 'finance.expenses', name: 'المصاريف التشغيلية', group: 'treasury', financial: true, actions: ['view', 'create', 'edit', 'delete', 'approve', 'print', 'export'], prefixes: ['/api/expenses'], needsView: ['treasury.cashboxes'] },
   { code: 'finance.ledger', name: 'القيود المحاسبية والتدقيق المالي', group: 'treasury', financial: true, actions: ['view', 'create', 'approve', 'print', 'export'], prefixes: ['/api/finance', '/api/financial-audit', '/api/reports/financial'] },
 

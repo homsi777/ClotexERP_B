@@ -27,8 +27,9 @@ import {
   type VoucherPurpose,
 } from '../utils/voucherPurpose.js';
 import { todayYmd } from '../utils/businessDate.js';
+import { assertActivePartnerForVoucher } from '../services/partnerAccountsService.js';
 
-const partyTypeSchema = z.enum(['CUSTOMER', 'SUPPLIER', 'EMPLOYEE', 'OTHER']).optional().nullable();
+const partyTypeSchema = z.enum(['CUSTOMER', 'SUPPLIER', 'EMPLOYEE', 'OTHER', 'PARTNER']).optional().nullable();
 const paymentMethodSchema = z.enum(['CASH', 'BANK', 'TRANSFER', 'OTHER']);
 const purposeSchema = z.enum(VOUCHER_PURPOSES).default('INVOICE_PAYMENT');
 
@@ -302,7 +303,7 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
       params.push(cashboxId);
       p++;
     }
-    if (partyType && ['CUSTOMER', 'SUPPLIER', 'EMPLOYEE', 'OTHER'].includes(partyType)) {
+    if (partyType && ['CUSTOMER', 'SUPPLIER', 'EMPLOYEE', 'OTHER', 'PARTNER'].includes(partyType)) {
       conditions.push(`v.party_type = $${p}`);
       params.push(partyType);
       p++;
@@ -410,6 +411,7 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
     try {
       await client.query('BEGIN');
       await validateCustomerOrderVoucherLink(client,companyId,d);
+      if (d.partyType === 'PARTNER') d.partyName = (await assertActivePartnerForVoucher(client, companyId, d.partyId)).name;
       const voucherNo = await generateSequentialDocumentNo(
         client,
         companyId,
@@ -506,6 +508,7 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
       }
 
       await validateCustomerOrderVoucherLink(client,companyId,d);
+      if (d.partyType === 'PARTNER') d.partyName = (await assertActivePartnerForVoucher(client, companyId, d.partyId)).name;
       const vd = d.voucherDate ? d.voucherDate : todayYmd();
       const currencyCode = String(d.currencyCode || 'USD').trim().toUpperCase();
 

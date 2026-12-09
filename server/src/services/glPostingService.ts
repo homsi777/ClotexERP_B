@@ -8,6 +8,15 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+/** حساب GL الخاص بحساب شريك/إدارة/تمويل (يُحدَّد عند إنشاء الحساب حسب طبيعته). */
+async function partnerGlAccountId(client: PoolClient, companyId: string, partnerId: string | null): Promise<string> {
+  if (!partnerId) throw Object.assign(new Error('حساب الشريك مطلوب'), { code: 'VALIDATION' });
+  const r = await client.query<{ gl_account_id: string }>(
+    `SELECT gl_account_id FROM partner_accounts WHERE id=$1 AND company_id=$2`, [partnerId, companyId]);
+  if (!r.rows.length) throw Object.assign(new Error('حساب الشريك غير موجود'), { code: 'VALIDATION' });
+  return r.rows[0].gl_account_id;
+}
+
 export async function postVoucherToGl(
   client: PoolClient,
   input: {
@@ -92,7 +101,17 @@ export async function postVoucherToGl(
         cashboxId: tl.cashboxId,
       });
     }
-    if (pt === 'CUSTOMER') {
+    if (pt === 'PARTNER') {
+      lines.push({
+        glAccountId: await partnerGlAccountId(client, input.companyId, pid),
+        debit: 0,
+        credit: amt,
+        currencyCode: ccy,
+        description: `إيداع/تحصيل شريك — ${input.voucherNo}`,
+        partyType: 'PARTNER',
+        partyId: pid,
+      });
+    } else if (pt === 'CUSTOMER') {
       lines.push({
         glAccountId: arId,
         debit: 0,
@@ -122,7 +141,17 @@ export async function postVoucherToGl(
       });
     }
   } else {
-    if (pt === 'SUPPLIER') {
+    if (pt === 'PARTNER') {
+      lines.push({
+        glAccountId: await partnerGlAccountId(client, input.companyId, pid),
+        debit: amt,
+        credit: 0,
+        currencyCode: ccy,
+        description: `صرف/سحب شريك — ${input.voucherNo}`,
+        partyType: 'PARTNER',
+        partyId: pid,
+      });
+    } else if (pt === 'SUPPLIER') {
       lines.push({
         glAccountId: apId,
         debit: amt,
@@ -1420,6 +1449,44 @@ export async function reverseExternalCompensationGl(
     reversalSourceType: 'EXTERNAL_COMPENSATION_REVERSAL',
     reversalSourceId: input.compensationId,
     description: `عكس تعويض مصبغة ${input.compNo}`,
+    userId: input.userId,
+  });
+}
+
+
+/** ترحيل حركة شريك بلا خزينة (قيد واحد متوازن لكل عملة) — يُستدعى عند اعتماد الحركة فقط. */
+export async function postPartnerTxnToGl(
+  client: PoolClient,
+  input: { companyId: string; txnId: string; txnNo: string; entryDate: string; description: string; userId: string | null; lines: ManualJournalLineInput[] },
+): Promise<string> {
+  const exist = await client.query<{ id: string }>(
+    `SELECT id FROM journal_entries WHERE company_id=$1 AND source_type='PARTNER_TXN' AND source_id=$2`, [input.companyId, input.txnId]);
+  if (exist.rows.length) return exist.rows[0].id;
+  return insertBalancedJournal(client, {
+    companyId: input.companyId,
+    entryDate: input.entryDate.slice(0, 10),
+    description: input.description,
+    sourceType: 'PARTNER_TXN',
+    sourceId: input.txnId,
+    userId: input.userId,
+    lines: input.lines.map((l) => ({
+      glAccountId: l.glAccountId, debit: l.debit, credit: l.credit, currencyCode: l.currencyCode ?? 'USD',
+      description: l.description ?? input.description, cashboxId: l.cashboxId ?? null, partyType: l.partyType ?? null, partyId: l.partyId ?? null,
+    })),
+  });
+}
+
+export async function reversePartnerTxnGl(
+  client: PoolClient,
+  input: { companyId: string; txnId: string; txnNo: string; userId: string | null },
+): Promise<void> {
+  await reverseJournalBySource(client, {
+    companyId: input.companyId,
+    originalSourceType: 'PARTNER_TXN',
+    originalSourceId: input.txnId,
+    reversalSourceType: 'PARTNER_TXN_REVERSAL',
+    reversalSourceId: input.txnId,
+    description: `عكس حركة شريك ${input.txnNo}`,
     userId: input.userId,
   });
 }

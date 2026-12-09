@@ -52,7 +52,7 @@ const PATH_MODULES: [string, string[]][] = [
   ['/expenses', ['finance.expenses']],
   ['/hr', ['hr.payroll', 'hr.attendance']],
   ['/salaries', ['hr.payroll']],
-  ['/partners', ['partners']],
+  ['/partners', ['treasury.partners']],
   ['/reports', ['reports']],
   ['/chart-of-accounts', ['finance.ledger']],
   ['/journal', ['finance.ledger']],

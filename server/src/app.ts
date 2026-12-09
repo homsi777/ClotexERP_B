@@ -67,6 +67,7 @@ import { financialAuditRoutes } from './routes/financialAuditRoutes.js';
 import { documentPdfRoutes } from './routes/documentPdfRoutes.js';
 import { customerDiscountRoutes } from './routes/customerDiscountRoutes.js';
 import { operatingExpenseRoutes } from './routes/operatingExpenseRoutes.js';
+import { partnerAccountRoutes } from './routes/partnerAccountRoutes.js';
 import { aiRoutes } from './routes/aiRoutes.js';
 import { manufacturingReferenceRoutes } from './routes/manufacturingReferenceRoutes.js';
 import { specCardRoutes } from './routes/specCardRoutes.js';
@@ -223,6 +224,7 @@ export async function buildApp() {
   await app.register(documentPdfRoutes, { prefix: '/api/documents' });
   await app.register(customerDiscountRoutes, { prefix: '/api/customer-discounts' });
   await app.register(operatingExpenseRoutes, { prefix: '/api/expenses' });
+  await app.register(partnerAccountRoutes, { prefix: '/api/partner-accounts' });
   await app.register(aiRoutes, { prefix: '/api/ai' });
   await app.register(aiRoutes, { prefix: '/api/v1/ai' });
   await app.register(manufacturingItemSpecificationRoutes, {prefix:'/api/manufacturing'});

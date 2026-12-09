@@ -18,6 +18,7 @@ function partyTypeLabel(t: ReturnType<typeof useTranslation>['t'], partyType: st
   if (partyType === 'CUSTOMER') return t('partyType.customer');
   if (partyType === 'SUPPLIER') return t('partyType.supplier');
   if (partyType === 'EMPLOYEE') return t('partyType.employee');
+  if (partyType === 'PARTNER') return 'الشركاء والتمويل';
   if (partyType === 'OTHER') return t('partyType.other');
   return partyType || '—';
 }

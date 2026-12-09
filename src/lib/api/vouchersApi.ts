@@ -107,7 +107,7 @@ export async function createVoucher(payload: {
   voucherType: VoucherType;
   voucherDate?: string;
   cashboxId?: string | null;
-  partyType?: 'CUSTOMER' | 'SUPPLIER' | 'EMPLOYEE' | 'OTHER' | null;
+  partyType?: 'CUSTOMER' | 'SUPPLIER' | 'EMPLOYEE' | 'PARTNER' | 'OTHER' | null;
   partyId?: string | null;
   partyName: string;
   amount: number;

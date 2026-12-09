@@ -37,6 +37,14 @@ export const GL_KEYS = {
    * (خسارة) حسب صافي الفروقات — لا تُرحَّل إليه كل عملية تحويل تلقائياً،
    * فقط الفروقات المُحقَّقة فعلياً وقت التسوية حسب القاعدة المعتمدة. */
   FX_GAIN_LOSS: 'GL_FX_GAIN_LOSS',
+  /** جاري الشركاء (حقوق ملكية) — حساب تجميعي؛ كل شريك برصيده عبر party_id. منفصل عن رأس المال. */
+  PARTNER_CURRENT: 'GL_PARTNER_CURRENT',
+  /** أرباح موزعة/مستحقة للشركاء — مدين عند تسجيل التوزيع بقرار معتمد. */
+  PARTNER_DISTRIBUTIONS: 'GL_PARTNER_DISTRIBUTIONS',
+  /** جاري الإدارة (حسابات شخصية للمديرين) — خصوم، قد يكون رصيده مديناً. */
+  MANAGEMENT_CURRENT: 'GL_MANAGEMENT_CURRENT',
+  /** تمويلات وقروض من جهات تمويل أو شركاء بصفة قرض — خصوم لا حقوق ملكية. */
+  FINANCING_LOANS: 'GL_FINANCING_LOANS',
 } as const;
 
 /** يُحدِّد مفتاح GL المناسب حسب نوع حساب الخزينة — CASH يبقى على GL_CASH الموحّد
@@ -421,4 +429,39 @@ export async function ensureCompanyOpeningBalanceGlAccount(client: PoolClient, c
      WHERE NOT EXISTS (SELECT 1 FROM gl_accounts g WHERE g.company_id = $1 AND g.system_key = $2)`,
     [companyId, GL_KEYS.OPENING_BALANCE_EQUITY],
   );
+}
+
+
+/** ينشئ حساباً نظامياً إن لم يوجد (بحسب system_key) بأول كود حر بدءاً من الكود المقترح — لا يمسّ أي حساب قائم. */
+async function ensureSystemAccount(
+  client: PoolClient,
+  companyId: string,
+  a: { key: string; code: string; name: string; type: 'ASSET' | 'LIABILITY' | 'EQUITY'; parentCode: string; sort: number },
+): Promise<string> {
+  const ex = await client.query<{ id: string }>(`SELECT id FROM gl_accounts WHERE company_id=$1 AND system_key=$2`, [companyId, a.key]);
+  if (ex.rows.length) return ex.rows[0].id;
+  let code = a.code;
+  for (let i = 0; i < 50; i++) {
+    const taken = await client.query(`SELECT 1 FROM gl_accounts WHERE company_id=$1 AND code=$2`, [companyId, code]);
+    if (!taken.rows.length) break;
+    code = String(Number(a.code) + i + 1);
+  }
+  const ins = await client.query<{ id: string }>(
+    `INSERT INTO gl_accounts (company_id, code, name, account_type, parent_id, is_posting, system_key, sort_order)
+     VALUES ($1,$2,$3,$4,(SELECT id FROM gl_accounts p WHERE p.company_id=$1 AND p.code=$5 LIMIT 1),true,$6,$7) RETURNING id`,
+    [companyId, code, a.name, a.type, a.parentCode, a.key, a.sort],
+  );
+  return ins.rows[0].id;
+}
+
+/** حسابات الشركاء والتمويل (تجميعية لكل نوع) — idempotent، إضافية فقط. */
+export async function ensureCompanyPartnerCoa(client: PoolClient, companyId: string): Promise<{
+  partnerCurrent: string; distributions: string; managementCurrent: string; financingLoans: string;
+}> {
+  await ensureCompanyOpeningBalanceGlAccount(client, companyId); // يضمن '3' (حقوق الملكية) وفروقات الافتتاحي
+  const partnerCurrent = await ensureSystemAccount(client, companyId, { key: GL_KEYS.PARTNER_CURRENT, code: '3201', name: 'جاري الشركاء (حقوق ملكية)', type: 'EQUITY', parentCode: '3', sort: 117 });
+  const distributions = await ensureSystemAccount(client, companyId, { key: GL_KEYS.PARTNER_DISTRIBUTIONS, code: '3301', name: 'أرباح موزعة للشركاء', type: 'EQUITY', parentCode: '3', sort: 118 });
+  const managementCurrent = await ensureSystemAccount(client, companyId, { key: GL_KEYS.MANAGEMENT_CURRENT, code: '2302', name: 'جاري الإدارة (حسابات شخصية)', type: 'LIABILITY', parentCode: '21', sort: 86 });
+  const financingLoans = await ensureSystemAccount(client, companyId, { key: GL_KEYS.FINANCING_LOANS, code: '2301', name: 'تمويلات وقروض (جهات تمويل)', type: 'LIABILITY', parentCode: '21', sort: 87 });
+  return { partnerCurrent, distributions, managementCurrent, financingLoans };
 }

@@ -14,7 +14,7 @@ import { voucherPurposeAr, VOUCHER_PURPOSES, type VoucherPurpose } from '../lib/
 type TypeFilter = '' | VoucherType;
 type StatusFilter = '' | VoucherStatus;
 type PurposeFilter = '' | VoucherPurpose;
-type PartyFilter = '' | 'CUSTOMER' | 'SUPPLIER' | 'OTHER';
+type PartyFilter = '' | 'CUSTOMER' | 'SUPPLIER' | 'PARTNER' | 'OTHER';
 
 function formatVoucherDate(value: string) {
   if (!value) return '—';
@@ -198,6 +198,7 @@ export const BondRecords = () => {
                 <option value="">{t('filters.all')}</option>
                 <option value="CUSTOMER">{t('filters.partyCustomer')}</option>
                 <option value="SUPPLIER">{t('filters.partySupplier')}</option>
+                <option value="PARTNER">الشركاء والتمويل</option>
                 <option value="OTHER">{t('filters.partyOther')}</option>
               </select>
             </div>
