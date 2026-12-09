@@ -4,7 +4,8 @@ import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import { todayYmd } from '../utils/businessDate.js';
 import { releaseRollReservation, reserveRoll } from './rollReservationService.js';
 import { createDraftSalesInvoiceForRolls } from './draftSaleFromRollsService.js';
-import { deleteSalesInvoiceDraft } from './salesInvoiceService.js';
+import { getOrderLineFulfilledMeters } from './customerOrderFulfillmentService.js';
+import { deleteSalesInvoiceDraft, reconcileDraftInvoiceWithRolls } from './salesInvoiceService.js';
 import { notifyReservation } from './stockReservationInvoiceHooks.js';
 
 /**
@@ -66,6 +67,59 @@ const QTY_SQL = {
 };
 
 // ───────────────────────── ملخص الأوردر (الطلب / المحجوز / المباع / المتبقي) ─────────────────────────
+/** أسطر الأوردر المطابقة لتوب: نفس الخامة/الدسم/اللون ونفس الوحدة (كيلو ↔ توب وزن، متر/ياردة ↔ توب متر). */
+async function matchingOrderLines(db: PoolClient, company: string, orderId: string, rollId: string): Promise<Array<{ id: string; line_no: number }>> {
+  return (await db.query(
+    `SELECT l.id,l.line_no FROM customer_order_lines l, fabric_rolls r
+       JOIN fabric_items f ON f.id=r.item_id AND f.company_id=r.company_id
+       LEFT JOIN fabric_colors c ON c.id=r.color_id
+      WHERE l.company_id=$1 AND l.order_id=$2 AND r.company_id=$1 AND r.id=$3
+        AND ((l.unit_type='kg')=(r.entry_basis='WEIGHT'))
+        AND ((NULLIF(l.roll_no,'') IS NOT NULL AND f.internal_code=l.roll_no) OR (NULLIF(l.dsam_number,'') IS NOT NULL AND f.internal_code=l.dsam_number)
+             OR (COALESCE(l.roll_no,'')='' AND COALESCE(l.dsam_number,'')='' AND f.name=l.material_name))
+        AND ((NULLIF(l.color_code,'') IS NOT NULL AND c.color_code=l.color_code) OR (COALESCE(l.color_code,'')='' AND NULLIF(l.color_name,'') IS NOT NULL AND c.name_ar=l.color_name)
+             OR (COALESCE(l.color_code,'')='' AND COALESCE(l.color_name,'')='' AND r.color_id IS NULL))
+      ORDER BY l.line_no`, [company, orderId, rollId])).rows;
+}
+
+/** يُسند أتواب الحجز غير المسندة لأسطر الأوردر المطابقة (الأول ذو النقص؛ لا إسناد عند عدم المطابقة). التوب يُحسب على سطر واحد فقط. */
+async function autoAssignRollsToOrderLines(db: PoolClient, company: string, res: Record<string, any>) {
+  if (!res.customer_order_id) return 0;
+  const rolls = (await db.query('SELECT roll_id FROM stock_reservation_rolls WHERE reservation_id=$1 AND removed_at IS NULL AND sold_at IS NULL AND order_line_id IS NULL ORDER BY seq', [res.id])).rows;
+  let n = 0;
+  for (const r of rolls) {
+    const m = await matchingOrderLines(db, company, res.customer_order_id, r.roll_id);
+    if (!m.length) continue;
+    let pick = m[0].id;
+    if (m.length > 1) {
+      const sum = await getOrderReservationSummary(db, company, res.customer_order_id);
+      pick = (sum.perLine.find((l: any) => m.some((x) => x.id === l.id) && l.remaining > 0.0005) ?? sum.perLine.find((l: any) => m.some((x) => x.id === l.id)))!.id;
+    }
+    await db.query('UPDATE stock_reservation_rolls SET order_line_id=$3 WHERE reservation_id=$1 AND roll_id=$2 AND removed_at IS NULL', [res.id, r.roll_id, pick]);
+    n++;
+  }
+  return n;
+}
+
+/** ربط/تغيير سطر الأوردر لتوب داخل الحجز يدوياً (null = بلا سطر). يشترط تطابق الخامة/اللون/الوحدة. */
+export async function assignRollToOrderLine(db: PoolClient, company: string, user: string | null, id: string, rollId: string, orderLineId: string | null) {
+  const res = await loadForUpdate(db, company, id);
+  if (!ACTIVE.includes(res.status)) fail('الحجز منتهٍ ولا يُعدَّل', 'INVALID_STATE');
+  if (!res.customer_order_id) fail('الحجز غير مرتبط بأوردر');
+  const row = (await db.query('SELECT id,sold_at,order_line_id FROM stock_reservation_rolls WHERE reservation_id=$1 AND roll_id=$2 AND removed_at IS NULL', [id, rollId])).rows[0];
+  if (!row) fail('التوب ليس ضمن هذا الحجز', 'NOT_FOUND');
+  if (row.sold_at) fail('التوب مباع؛ لا يُغيَّر ربطه');
+  if (orderLineId) {
+    const m = await matchingOrderLines(db, company, res.customer_order_id, rollId);
+    if (!m.some((x) => x.id === orderLineId)) fail('التوب لا يطابق سطر الأوردر (الخامة/الدسم/اللون/الوحدة)');
+  }
+  await db.query('UPDATE stock_reservation_rolls SET order_line_id=$2 WHERE id=$1', [row.id, orderLineId]);
+  if (res.sales_invoice_id) await db.query(`UPDATE sales_invoice_lines SET customer_order_line_id=$4 WHERE company_id=$1 AND invoice_id=$2 AND fabric_roll_id=$3 AND EXISTS(SELECT 1 FROM sales_invoices si WHERE si.id=$2 AND si.document_status='DRAFT')`, [company, res.sales_invoice_id, rollId, orderLineId]);
+  await logEvent(db, company, user, id, 'ROLL_LINE_ASSIGNED', { rollId, before: row.order_line_id, after: orderLineId });
+  const ov = await checkOverOrder(db, company, res.customer_order_id, true);
+  return { overOrder: ov.over };
+}
+
 export async function getOrderReservationSummary(db: PoolClient, company: string, orderId: string) {
   const order = (await db.query(`SELECT o.id,o.order_no,o.status,o.customer_id,c.name AS customer_name FROM customer_orders o JOIN customers c ON c.id=o.customer_id WHERE o.company_id=$1 AND o.id=$2`, [company, orderId])).rows[0];
   if (!order) fail('الأوردر غير موجود', 'NOT_FOUND');
@@ -90,12 +144,38 @@ export async function getOrderReservationSummary(db: PoolClient, company: string
        FROM inventory_roll_reservations ir JOIN customer_order_lines l ON l.id=ir.reference_id AND l.company_id=ir.company_id
        JOIN fabric_rolls fr ON fr.id=ir.roll_id
       WHERE ir.company_id=$1 AND ir.reference_type='CUSTOMER_ORDER_LINE' AND ir.released_at IS NULL AND l.order_id=$2`, [company, orderId])).rows[0];
+  // تفصيل لكل سطر: مطلوب/محجوز/مباع/متبقٍ (التوب يُحسب على سطر واحد؛ الحجوزات القديمة لسطر الأوردر تُضاف)
+  const heldRows = (await db.query(
+    `SELECT line_id, SUM(m)::float AS m, SUM(k)::float AS k, COUNT(*)::int AS rolls FROM (
+       SELECT rr.order_line_id AS line_id, ${QTY_SQL.meters} AS m, ${QTY_SQL.kg} AS k
+         FROM stock_reservation_rolls rr JOIN stock_reservations sr ON sr.id=rr.reservation_id JOIN fabric_rolls fr ON fr.id=rr.roll_id
+        WHERE sr.company_id=$1 AND sr.customer_order_id=$2 AND sr.status<>'CANCELLED' AND rr.removed_at IS NULL AND rr.sold_at IS NULL AND rr.order_line_id IS NOT NULL
+       UNION ALL
+       SELECT ir.reference_id, ${QTY_SQL.meters}, ${QTY_SQL.kg}
+         FROM inventory_roll_reservations ir JOIN customer_order_lines l ON l.id=ir.reference_id AND l.company_id=ir.company_id JOIN fabric_rolls fr ON fr.id=ir.roll_id
+        WHERE ir.company_id=$1 AND ir.reference_type='CUSTOMER_ORDER_LINE' AND ir.released_at IS NULL AND l.order_id=$2) u GROUP BY line_id`, [company, orderId])).rows;
+  const unassigned = (await db.query(
+    `SELECT COUNT(*)::int AS rolls, COALESCE(SUM(${QTY_SQL.meters}),0)::float AS m, COALESCE(SUM(${QTY_SQL.kg}),0)::float AS k
+       FROM stock_reservation_rolls rr JOIN stock_reservations sr ON sr.id=rr.reservation_id JOIN fabric_rolls fr ON fr.id=rr.roll_id
+      WHERE sr.company_id=$1 AND sr.customer_order_id=$2 AND sr.status<>'CANCELLED' AND rr.removed_at IS NULL AND rr.sold_at IS NULL AND rr.order_line_id IS NULL`, [company, orderId])).rows[0];
+  const perLine: Array<Record<string, any>> = [];
+  for (const l of lines) {
+    const kg = l.unit_type === 'kg';
+    const orderedQ = kg ? l.qty : l.unit_type === 'yard' ? l.qty * 0.9144 : l.qty;
+    const h = heldRows.find((x) => x.line_id === l.id);
+    const reservedQ = h ? (kg ? h.k : h.m) : 0;
+    const soldQ = kg
+      ? Number((await db.query(`SELECT COALESCE(SUM(sil.quantity),0)::float AS q FROM sales_invoice_lines sil JOIN sales_invoices si ON si.id=sil.invoice_id WHERE sil.company_id=$1 AND sil.customer_order_line_id=$2 AND sil.unit='kg' AND si.document_status='CONFIRMED'`, [company, l.id])).rows[0].q)
+      : await getOrderLineFulfilledMeters(db, company, l.id);
+    perLine.push({ id: l.id, lineNo: l.line_no, materialName: l.material_name, dsam: l.dsam_number, colorCode: l.color_code, colorName: l.color_name,
+      unit: kg ? 'kg' : 'meter', ordered: orderedQ, reserved: reservedQ, reservedRolls: h?.rolls ?? 0, sold: soldQ, remaining: Math.max(0, orderedQ - reservedQ - soldQ) });
+  }
   const sum = (k: string) => res.reduce((a, r) => a + Number(r[k] || 0), 0);
   const held = { meters: sum('held_m') + Number(legacy.m), kg: sum('held_kg') + Number(legacy.kg) };
   const sold = { meters: sum('sold_m'), kg: sum('sold_kg') };
   const remaining = { meters: Math.max(0, ordered.meters - held.meters - sold.meters), kg: Math.max(0, ordered.kg - held.kg - sold.kg) };
   return {
-    order, lines, ordered, reserved: held, sold, remaining,
+    order, lines, perLine, unassigned: { rolls: unassigned.rolls, meters: unassigned.m, kg: unassigned.k }, ordered, reserved: held, sold, remaining,
     over: { meters: held.meters + sold.meters > ordered.meters + 0.0005, kg: held.kg + sold.kg > ordered.kg + 0.0005 },
     reservations: res.map((r) => ({ id: r.id, reservationNo: r.reservation_no, status: r.status, salesInvoiceId: r.sales_invoice_id, invoiceNo: r.invoice_no })),
   };
@@ -158,9 +238,25 @@ export async function createReservation(db: PoolClient, company: string, user: s
      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10) RETURNING *`,
     [company, no, input.customerId, input.customerOrderId ?? null, input.externalRef || null, input.warehouseId ?? null, status, input.expiresOn ?? null, input.notes || null, user])).rows[0];
   await attachRolls(db, company, user, row, input.rollIds);
+  await autoAssignRollsToOrderLines(db, company, row);
   const ov = await checkOverOrder(db, company, input.customerOrderId ?? null, input.allowOverOrder);
   await logEvent(db, company, user, row.id, 'CREATED', { status, rolls: input.rollIds.length, orderId: input.customerOrderId ?? null, overOrder: ov.over });
   return { id: row.id as string, reservationNo: no, status, overOrder: ov.over };
+}
+
+/** يزامن مسودة الفاتورة المرتبطة (إن وُجدت) مع أتواب الحجز الحالية دون حذفها، ويسجّل ملخص تغييرات المخزن. */
+async function reconcileLinkedDraft(db: PoolClient, company: string, user: string | null, res: any) {
+  if (!res.sales_invoice_id) return null;
+  const rows = (await db.query(
+    `SELECT roll_id,order_line_id FROM stock_reservation_rolls WHERE reservation_id=$1 AND removed_at IS NULL AND sold_at IS NULL ORDER BY seq`, [res.id])).rows;
+  const r = await reconcileDraftInvoiceWithRolls(db, company, user, res.sales_invoice_id, rows.map((x) => x.roll_id), new Map(rows.map((x) => [x.roll_id, x.order_line_id])));
+  if (r && (r.removedLines.length || r.addedLines.length)) {
+    await logEvent(db, company, user, res.id, 'INVOICE_RECONCILED', {
+      removed: r.removedLines.map((x) => x.barcode), added: r.addedLines.map((x) => ({ barcode: x.barcode, suggestedUnitPrice: x.suggestedUnitPrice })),
+      totalBefore: r.totalBefore, totalAfter: r.totalAfter,
+    });
+  }
+  return r;
 }
 
 export async function addRolls(db: PoolClient, company: string, user: string | null, id: string, rollIds: string[], opts: { orderLineId?: string | null; allowOverOrder?: boolean } = {}) {
@@ -171,9 +267,11 @@ export async function addRolls(db: PoolClient, company: string, user: string | n
     if (!ok) fail('سطر الأوردر لا يتبع الأوردر المرتبط');
   }
   await attachRolls(db, company, user, res, rollIds, opts.orderLineId);
+  await autoAssignRollsToOrderLines(db, company, res);
   const ov = await checkOverOrder(db, company, res.customer_order_id, !!opts.allowOverOrder);
   await touch(db, company, user, id);
   await logEvent(db, company, user, id, 'ROLLS_ADDED', { rollIds, overOrder: ov.over });
+  await reconcileLinkedDraft(db, company, user, res);
   return { overOrder: ov.over };
 }
 
@@ -184,15 +282,12 @@ export async function removeRolls(db: PoolClient, company: string, user: string 
     const row = (await db.query('SELECT id,sold_at FROM stock_reservation_rolls WHERE reservation_id=$1 AND roll_id=$2 AND removed_at IS NULL', [id, rid])).rows[0];
     if (!row) fail('التوب ليس ضمن هذا الحجز', 'NOT_FOUND');
     if (row.sold_at) fail('لا يمكن إزالة توب تم بيعه');
-    if (res.sales_invoice_id) {
-      const onInvoice = (await db.query(`SELECT 1 FROM sales_invoice_lines WHERE company_id=$1 AND invoice_id=$2 AND fabric_roll_id=$3 LIMIT 1`, [company, res.sales_invoice_id, rid])).rows.length;
-      if (onInvoice) fail('التوب على مسودة فاتورة البيع المرتبطة؛ عدّل المسودة أولاً');
-    }
     await releaseRollReservation(db, company, user, rid, { type: 'STOCK_RESERVATION', id, number: res.reservation_no });
     await db.query('UPDATE stock_reservation_rolls SET removed_at=clock_timestamp(),removed_by_user_id=$3 WHERE id=$1 AND company_id=$2', [row.id, company, user]);
   }
   await touch(db, company, user, id);
   await logEvent(db, company, user, id, 'ROLLS_REMOVED', { rollIds });
+  await reconcileLinkedDraft(db, company, user, res);
 }
 
 export async function updateReservation(db: PoolClient, company: string, user: string | null, id: string, input: z.infer<typeof reservationUpdateSchema>) {
@@ -231,6 +326,7 @@ export async function linkOrder(db: PoolClient, company: string, user: string | 
   }
   await assertOrderForCustomer(db, company, orderId, res.customer_id);
   await touch(db, company, user, id, 'customer_order_id=$3', [orderId]);
+  await autoAssignRollsToOrderLines(db, company, { ...res, customer_order_id: orderId });
   const ov = await checkOverOrder(db, company, orderId, allowOverOrder);
   await logEvent(db, company, user, id, res.customer_order_id ? 'ORDER_RELINKED' : 'ORDER_LINKED', { orderId, previousOrderId: res.customer_order_id ?? null, overOrder: ov.over });
   return { overOrder: ov.over };
@@ -245,23 +341,47 @@ export async function extendReservation(db: PoolClient, company: string, user: s
 }
 
 /** إلغاء الحجز (أو حذف المسودة): يحرّر الأتواب غير المباعة ويُبقي السجل والتاريخ. لا حذف فعلي. */
-export async function cancelReservation(db: PoolClient, company: string, user: string | null, id: string, reason: string) {
+export async function cancelReservation(db: PoolClient, company: string, user: string | null, id: string, reason: string, opts: { cancelDraftInvoice?: boolean; canAccount?: boolean } = {}) {
   const res = await loadForUpdate(db, company, id);
   if (!ACTIVE.includes(res.status)) fail('الحجز منتهٍ أصلاً', 'INVALID_STATE');
-  if (['PENDING_PRICING', 'IN_PROCESS'].includes(res.status)) fail('الطلب لدى المحاسبة؛ يُعاد للمخزن أولاً ثم يُلغى', 'INVALID_STATE');
-  if (res.sales_invoice_id) {
-    const inv = (await db.query('SELECT document_status FROM sales_invoices WHERE company_id=$1 AND id=$2', [company, res.sales_invoice_id])).rows[0];
-    if (inv && inv.document_status !== 'VOID' && inv.document_status !== 'CANCELLED') fail('الحجز مرتبط بفاتورة بيع؛ عالج المسودة أو الفاتورة أولاً');
-  }
+  const withAccounting = ['PENDING_PRICING', 'IN_PROCESS'].includes(res.status);
+  if (withAccounting && !opts.canAccount) fail('الطلب لدى المحاسبة؛ الإلغاء يحتاج موافقة المحاسبة — أرسل «طلب إلغاء» أو أعده للمخزن أولاً', 'ACCOUNTING_APPROVAL');
   if (!reason.trim()) fail('سبب الإلغاء مطلوب');
+  let draft: { id: string; invoice_no: string } | null = null;
+  if (res.sales_invoice_id) {
+    const inv = (await db.query('SELECT id,invoice_no,document_status FROM sales_invoices WHERE company_id=$1 AND id=$2', [company, res.sales_invoice_id])).rows[0];
+    if (inv?.document_status === 'CONFIRMED') fail('الحجز مرتبط بفاتورة بيع معتمدة؛ لا يُلغى من الحجز — تُلغى الفاتورة من شاشة الفواتير', 'INVOICE_CONFIRMED');
+    if (inv?.document_status === 'DRAFT') {
+      if (!opts.cancelDraftInvoice) fail(`الحجز مرتبط بمسودة فاتورة ${inv.invoice_no}؛ الإلغاء سيحذف المسودة ويحرر الأتواب غير المباعة. أكّد الإلغاء`, 'DRAFT_INVOICE_LINKED');
+      draft = { id: inv.id, invoice_no: inv.invoice_no };
+    }
+  }
   const rolls = (await db.query('SELECT roll_id FROM stock_reservation_rolls WHERE reservation_id=$1 AND removed_at IS NULL AND sold_at IS NULL', [id])).rows;
+  if (draft) await deleteSalesInvoiceDraft(db, company, draft.id); // يفك الارتباط ويحرر أقفال DRAFT_SALE (إن وُجدت)
   for (const r of rolls.sort((a, b) => String(a.roll_id).localeCompare(String(b.roll_id)))) {
     await releaseRollReservation(db, company, user, r.roll_id, { type: 'STOCK_RESERVATION', id, number: res.reservation_no });
   }
   await db.query('UPDATE stock_reservation_rolls SET removed_at=clock_timestamp(),removed_by_user_id=$3 WHERE reservation_id=$1 AND company_id=$2 AND removed_at IS NULL AND sold_at IS NULL', [id, company, user]);
   await touch(db, company, user, id, `status='CANCELLED',cancel_reason=$3`, [reason.trim()]);
-  await logEvent(db, company, user, id, res.status === 'DRAFT' ? 'DRAFT_DELETED' : 'CANCELLED', { reason: reason.trim(), released: rolls.length, previousStatus: res.status });
-  return { released: rolls.length };
+  await logEvent(db, company, user, id, res.status === 'DRAFT' ? 'DRAFT_DELETED' : 'CANCELLED', { reason: reason.trim(), released: rolls.length, previousStatus: res.status, cancelledDraftInvoice: draft?.invoice_no ?? null });
+  if (draft) {
+    await db.query('INSERT INTO stock_reservation_notes(company_id,reservation_id,body,user_id) VALUES($1,$2,$3,$4)', [company, id, `أُلغيت مسودة الفاتورة ${draft.invoice_no} مع الحجز — السبب: ${reason.trim()}`, user]);
+    await notifyReservation(db, company, id, 'CANCELLED', 'ACCOUNTING', null, `أُلغي الحجز ${res.reservation_no} ومسودته ${draft.invoice_no}`, reason.trim());
+  }
+  if (res.created_by_user_id && res.created_by_user_id !== user) {
+    await notifyReservation(db, company, id, 'CANCELLED', 'USER', res.created_by_user_id, `أُلغي الحجز ${res.reservation_no}`, reason.trim());
+  }
+  return { released: rolls.length, cancelledDraftInvoice: draft?.invoice_no ?? null };
+}
+
+/** طلب إلغاء من المخزن لحجز لدى المحاسبة: لا يلغي شيئاً؛ إشعار للمحاسبة + ملاحظة وسجل. */
+export async function requestCancellation(db: PoolClient, company: string, user: string | null, id: string, reason: string) {
+  const res = await loadForUpdate(db, company, id);
+  if (!['PENDING_PRICING', 'IN_PROCESS'].includes(res.status)) fail('الحجز ليس لدى المحاسبة؛ يمكنك إلغاؤه مباشرة', 'INVALID_STATE');
+  if (!reason.trim()) fail('سبب طلب الإلغاء مطلوب');
+  await db.query('INSERT INTO stock_reservation_notes(company_id,reservation_id,body,user_id) VALUES($1,$2,$3,$4)', [company, id, `طلب إلغاء من المخزن: ${reason.trim()}`, user]);
+  await logEvent(db, company, user, id, 'CANCEL_REQUESTED', { reason: reason.trim() });
+  await notifyReservation(db, company, id, 'CANCEL_REQUEST', 'ACCOUNTING', null, `طلب إلغاء للحجز ${res.reservation_no}`, reason.trim());
 }
 
 // ───────────────────────── القائمة الموحّدة ─────────────────────────
@@ -426,12 +546,16 @@ export async function sendToAccounting(db: PoolClient, company: string, user: st
     invoiceId = inv.id; invoiceNo = inv.invoiceNo;
   } else {
     invoiceNo = (await db.query('SELECT invoice_no FROM sales_invoices WHERE id=$1', [invoiceId])).rows[0]?.invoice_no ?? null;
+    await reconcileLinkedDraft(db, company, user, res);
   }
+  const changes = res.status === 'RETURNED' ? await warehouseChangesSince(db, id) : null;
   await touch(db, company, user, id, `status='PENDING_PRICING',sales_invoice_id=$3,sent_to_accounting_at=clock_timestamp(),sent_to_accounting_by=$4`, [invoiceId, user]);
-  await logEvent(db, company, user, id, 'SENT_TO_ACCOUNTING', { invoiceId, invoiceNo, rolls: rolls.length });
+  await logEvent(db, company, user, id, 'SENT_TO_ACCOUNTING', { invoiceId, invoiceNo, rolls: rolls.length, warehouseChanges: changes });
+  const changeText = changes ? `تعديلات المخزن: أُزيل ${changes.removed.length} · أُضيف ${changes.added.length} (يحتاج تسعيراً)${changes.removed.length ? ` · المُزال: ${changes.removed.join('، ')}` : ''}${changes.added.length ? ` · المُضاف: ${changes.added.join('، ')}` : ''}` : null;
+  if (changeText) await db.query('INSERT INTO stock_reservation_notes(company_id,reservation_id,body,user_id) VALUES($1,$2,$3,$4)', [company, id, changeText, user]);
   await notifyReservation(db, company, id, 'SENT', 'ACCOUNTING', null,
     `طلب بانتظار التسعير — الحجز ${res.reservation_no}`,
-    `العميل: ${(await db.query('SELECT name FROM customers WHERE id=$1', [res.customer_id])).rows[0]?.name ?? ''}${res.customer_order_id ? ` · أوردر ${(await db.query('SELECT order_no FROM customer_orders WHERE id=$1', [res.customer_order_id])).rows[0]?.order_no}` : ''}`);
+    `العميل: ${(await db.query('SELECT name FROM customers WHERE id=$1', [res.customer_id])).rows[0]?.name ?? ''}${res.customer_order_id ? ` · أوردر ${(await db.query('SELECT order_no FROM customer_orders WHERE id=$1', [res.customer_order_id])).rows[0]?.order_no}` : ''}${changeText ? ` · ${changeText}` : ''}`);
   return { invoiceId, invoiceNo };
 }
 
@@ -444,20 +568,34 @@ export async function startProcessing(db: PoolClient, company: string, user: str
   await notifyReservation(db, company, id, 'PROCESSING', 'USER', res.created_by_user_id, `بدأ المحاسب معالجة الحجز ${res.reservation_no}`, null);
 }
 
-/** إعادة الطلب للمخزن للتعديل: الأتواب تبقى محجوزة، ومسودة الفاتورة تُحذف (غير مرحّلة) لأنها ستُنشأ من جديد بعد التعديل. */
+/** إعادة الطلب للمخزن للتعديل: الأتواب تبقى محجوزة ومسودة الفاتورة تبقى كما هي (أسعار وعملة وخصومات وملاحظات) ولا تُحذف ولا تُكرَّر. */
 export async function sendBackToWarehouse(db: PoolClient, company: string, user: string | null, id: string, reason: string) {
   const res = await loadForUpdate(db, company, id);
   if (!['PENDING_PRICING', 'IN_PROCESS'].includes(res.status)) fail('الطلب ليس لدى المحاسبة', 'INVALID_STATE');
   if (!reason.trim()) fail('سبب الإعادة مطلوب');
-  let discarded: string | null = null;
+  let keptInvoice: string | null = null;
   if (res.sales_invoice_id) {
     const inv = (await db.query('SELECT invoice_no,document_status FROM sales_invoices WHERE company_id=$1 AND id=$2', [company, res.sales_invoice_id])).rows[0];
-    if (inv?.document_status === 'DRAFT') { discarded = inv.invoice_no; await deleteSalesInvoiceDraft(db, company, res.sales_invoice_id); }
+    if (inv?.document_status === 'DRAFT') keptInvoice = inv.invoice_no;
   }
-  await touch(db, company, user, id, `status='RETURNED',sales_invoice_id=NULL`);
+  await touch(db, company, user, id, keptInvoice ? `status='RETURNED'` : `status='RETURNED',sales_invoice_id=NULL`);
   await db.query('INSERT INTO stock_reservation_notes(company_id,reservation_id,body,user_id) VALUES($1,$2,$3,$4)', [company, id, `إعادة للمخزن: ${reason.trim()}`, user]);
-  await logEvent(db, company, user, id, 'RETURNED_TO_WAREHOUSE', { reason: reason.trim(), discardedDraftInvoice: discarded });
+  await logEvent(db, company, user, id, 'RETURNED_TO_WAREHOUSE', { reason: reason.trim(), keptDraftInvoice: keptInvoice });
   await notifyReservation(db, company, id, 'RETURNED', 'USER', res.created_by_user_id, `أُعيد الحجز ${res.reservation_no} للمخزن`, reason.trim());
+}
+
+/** ملخص تغييرات المخزن على الحجز منذ آخر إعادة له (للمحاسب عند الإرسال مجدداً). */
+async function warehouseChangesSince(db: PoolClient, id: string) {
+  const since = (await db.query(`SELECT max(created_at) AS t FROM stock_reservation_events WHERE reservation_id=$1 AND event_type='RETURNED_TO_WAREHOUSE'`, [id])).rows[0]?.t;
+  if (!since) return null;
+  const ev = (await db.query(`SELECT details FROM stock_reservation_events WHERE reservation_id=$1 AND event_type='INVOICE_RECONCILED' AND created_at>$2 ORDER BY created_at`, [id, since])).rows;
+  if (!ev.length) return { removed: [] as string[], added: [] as string[], needsPricing: [] as string[], totalBefore: null as number | null, totalAfter: null as number | null };
+  const removed = new Set<string>(); const added = new Map<string, number | null>();
+  for (const e of ev) {
+    for (const b of e.details?.removed ?? []) { if (added.has(b)) added.delete(b); else removed.add(b); }
+    for (const a of e.details?.added ?? []) { if (removed.has(a.barcode)) removed.delete(a.barcode); else added.set(a.barcode, a.suggestedUnitPrice ?? null); }
+  }
+  return { removed: [...removed], added: [...added.keys()], needsPricing: [...added.keys()], totalBefore: ev[0].details?.totalBefore ?? null, totalAfter: ev[ev.length - 1].details?.totalAfter ?? null };
 }
 
 export async function addNote(db: PoolClient, company: string, user: string | null, id: string, body: string) {
@@ -470,7 +608,30 @@ export async function addNote(db: PoolClient, company: string, user: string | nu
   return { id: n.id as string };
 }
 
+/**
+ * إشعار «حجز متأخر»: مرة واحدة لكل حجز ولكل تاريخ انتهاء (تمديد الحجز ثم تأخره يولّد إشعاراً جديداً).
+ * لا تحرير تلقائي للأتواب أبداً. يُستدعى بتحفّظ (مرة كل 5 دقائق للشركة) من جلب الإشعارات.
+ */
+const lastOverdueScan = new Map<string, number>();
+export async function scanOverdueReservations(db: PoolClient, company: string, force = false) {
+  const now = Date.now();
+  if (!force && now - (lastOverdueScan.get(company) ?? 0) < 5 * 60_000) return 0;
+  lastOverdueScan.set(company, now);
+  const r = await db.query(
+    `INSERT INTO stock_reservation_notifications(company_id,reservation_id,kind,audience,target_user_id,title,detail)
+     SELECT sr.company_id, sr.id, 'OVERDUE', CASE WHEN sr.created_by_user_id IS NULL THEN 'ACCOUNTING' ELSE 'USER' END, sr.created_by_user_id,
+            'حجز متأخر — ' || sr.reservation_no,
+            'انتهى موعد الحجز ' || to_char(sr.expires_on,'YYYY-MM-DD') || ' — مدّد أو ألغِ أو أرسل للمحاسبة (لم تُحرَّر الأتواب تلقائياً)'
+       FROM stock_reservations sr
+      WHERE sr.company_id=$1 AND sr.expires_on < $2::date AND sr.status = ANY($3::text[])
+        AND NOT EXISTS (SELECT 1 FROM stock_reservation_notifications n WHERE n.reservation_id=sr.id AND n.kind='OVERDUE'
+                          AND n.detail LIKE '%' || to_char(sr.expires_on,'YYYY-MM-DD') || '%')`,
+    [company, todayYmd(), ACTIVE]);
+  return r.rowCount ?? 0;
+}
+
 export async function listNotifications(db: PoolClient, company: string, user: string, isAccounting: boolean) {
+  await scanOverdueReservations(db, company);
   const rows = (await db.query(
     `SELECT n.id,n.reservation_id,n.kind,n.audience,n.title,n.detail,n.created_at,(r.user_id IS NOT NULL) AS read
        FROM stock_reservation_notifications n LEFT JOIN stock_reservation_notification_reads r ON r.notification_id=n.id AND r.user_id=$2

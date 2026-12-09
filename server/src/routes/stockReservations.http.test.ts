@@ -117,7 +117,9 @@ test('stock reservations via real routes: warehouse vs accounting separation, no
     assert.equal(os.ordered.meters, 150); assert.equal(os.reserved.meters, 200);
     // إلغاء الحجز بسبب
     assert.equal((await wkc('POST', `/api/stock-reservations/${id}/cancel`, {})).statusCode, 400);
-    assert.equal((await wkc('POST', `/api/stock-reservations/${id}/cancel`, { reason: 'انتهى' })).statusCode, 200);
+    const noConfirm = await wkc('POST', `/api/stock-reservations/${id}/cancel`, { reason: 'انتهى' });
+    assert.equal(noConfirm.statusCode, 409); assert.equal(noConfirm.json().code ?? noConfirm.json().error?.code, 'DRAFT_INVOICE_LINKED', 'تحذير: مسودة فاتورة مرتبطة');
+    assert.equal((await wkc('POST', `/api/stock-reservations/${id}/cancel`, { reason: 'انتهى', cancelDraftInvoice: true })).statusCode, 200);
     for (const r of [r1, r2, r3]) assert.equal((await q('SELECT status FROM fabric_rolls WHERE id=$1', [r]))[0].status, 'AVAILABLE');
   } finally {
     setPoolOverrideForTests(null as never);

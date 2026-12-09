@@ -1,5 +1,5 @@
 import { SALES_NEEDS_PRICING_SQL } from './pricingQueueService.js';
-import { onSalesInvoiceConfirmedForReservation, onSalesInvoiceDraftDeletedForReservation } from './stockReservationInvoiceHooks.js';
+import { onSalesInvoiceConfirmedForReservation, onSalesInvoiceDraftDeletedForReservation, onSalesInvoiceVoidedForReservation } from './stockReservationInvoiceHooks.js';
 import {reserveRoll,releaseRollReservation,getRollReservation,assertReservationForInvoice,consumeRollReservation} from './rollReservationService.js';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
@@ -639,8 +639,9 @@ async function insertLines(
   invoiceId: string,
   exchangeRateToUsd: number,
   lines: z.infer<typeof invoiceLineSchema>[],
+  startLineNo = 0,
 ): Promise<void> {
-  let i = 0;
+  let i = startLineNo;
   for (const ln of lines) {
     i++;
     const isYarnLine = ln.unit === 'kg' && ln.commodityType !== 'FABRIC';
@@ -919,6 +920,92 @@ export async function createSalesInvoice(
     [invoiceId],
   );
   return { id: invoiceId, invoiceNo, documentStatus: st.rows[0].document_status };
+}
+
+export type DraftReconcileResult = {
+  removedLines: Array<{ rollId: string; barcode: string | null; lineTotal: number }>;
+  addedLines: Array<{ rollId: string; barcode: string | null; suggestedUnitPrice: number | null }>;
+  keptLines: number;
+  totalBefore: number;
+  totalAfter: number;
+};
+
+/**
+ * مزامنة مسودة بيع مرتبطة بحجز مع أتواب الحجز الحالية **دون حذف المسودة**:
+ * السطور غير المتغيّرة تحتفظ بسعرها وخصمها وملاحظاتها؛ سطور الأتواب المُزالة تُحذف ويُعاد احتساب الإجماليات؛
+ * الأتواب الجديدة تُضاف بسعر 0 (بانتظار التسعير) مع «سعر مقترح» في metadata من سطر مماثل (نفس الصنف) دون اعتماده.
+ */
+export async function reconcileDraftInvoiceWithRolls(
+  client: PoolClient,
+  companyId: string,
+  userId: string | null,
+  invoiceId: string,
+  wantedRollIds: string[],
+  orderLineByRoll: Map<string, string | null> = new Map(),
+): Promise<DraftReconcileResult | null> {
+  const inv = (await client.query(
+    `SELECT document_status, exchange_rate_to_usd, usd_converted, subtotal, discount_total, tax_total, total_amount, paid_amount
+       FROM sales_invoices WHERE id=$1 AND company_id=$2 FOR UPDATE`, [invoiceId, companyId])).rows[0];
+  if (!inv) return null;
+  if (inv.document_status !== 'DRAFT') return null;
+  const rate = inv.usd_converted !== false ? Number(inv.exchange_rate_to_usd) || 0 : 0;
+  const lines = (await client.query(
+    `SELECT l.id, l.fabric_roll_id, l.quantity::float AS qty, l.unit_price::float AS price, l.line_discount::float AS ld,
+            l.line_tax::float AS lt, l.line_total::float AS line_total, l.unit, fr.barcode, fr.item_id
+       FROM sales_invoice_lines l LEFT JOIN fabric_rolls fr ON fr.id=l.fabric_roll_id
+      WHERE l.invoice_id=$1 AND l.company_id=$2 ORDER BY l.line_no`, [invoiceId, companyId])).rows;
+  const wanted = new Set(wantedRollIds);
+  const previousRollIds = lines.map((l) => l.fabric_roll_id).filter(Boolean) as string[];
+  const removed = lines.filter((l) => l.fabric_roll_id && !wanted.has(l.fabric_roll_id));
+  const have = new Set(lines.map((l) => l.fabric_roll_id).filter(Boolean) as string[]);
+  const toAdd = wantedRollIds.filter((r) => !have.has(r));
+  const totalBefore = Number(inv.total_amount);
+
+  let gross = 0, ld = 0, lt = 0;
+  for (const l of removed) { gross += round2(l.qty * l.price); ld += l.ld; lt += l.lt; }
+  if (removed.length) {
+    await client.query(`DELETE FROM sales_invoice_lines WHERE company_id=$1 AND invoice_id=$2 AND id = ANY($3::uuid[])`, [companyId, invoiceId, removed.map((l) => l.id)]);
+  }
+  const added: DraftReconcileResult['addedLines'] = [];
+  if (toAdd.length) {
+    const rolls = (await client.query(
+      `SELECT id, barcode, item_id, entry_basis, length_m::float AS length_m, COALESCE(actual_weight_kg, calculated_weight_kg)::float AS kg
+         FROM fabric_rolls WHERE company_id=$1 AND id = ANY($2::uuid[])`, [companyId, toAdd])).rows;
+    const kept = lines.filter((l) => !removed.includes(l));
+    const newLines = toAdd.map((rid) => {
+      const r = rolls.find((x) => x.id === rid);
+      if (!r) throw Object.assign(new Error('أحد الأتواب غير موجود'), { code: 'NOT_FOUND' });
+      const kg = r.entry_basis === 'WEIGHT';
+      const unit = (kg ? 'kg' : 'meter') as 'kg' | 'meter';
+      const sib = kept.find((l) => l.item_id && l.item_id === r.item_id && l.unit === unit && l.price > 0);
+      const suggested = sib ? sib.price : null;
+      added.push({ rollId: rid, barcode: r.barcode, suggestedUnitPrice: suggested });
+      return {
+        fabricRollId: rid, ...(orderLineByRoll.get(rid) ? { customerOrderLineId: orderLineByRoll.get(rid) as string } : {}),
+        quantity: kg ? Number(r.kg) || 0 : Number(r.length_m) || 0, unit, ...(kg ? { commodityType: 'FABRIC' as const } : {}),
+        unitPrice: 0, lineDiscount: 0, lineTax: 0, lineTotal: 0,
+        metadata: { addedByWarehouseReconcile: true, ...(suggested != null ? { suggestedUnitPrice: suggested } : {}) },
+      };
+    });
+    await insertLines(client, companyId, invoiceId, rate, newLines as unknown as z.infer<typeof invoiceLineSchema>[], lines.length - removed.length);
+  }
+  const subtotal = round2(Number(inv.subtotal) - gross);
+  const discount = round2(Math.max(0, Number(inv.discount_total) - ld));
+  const tax = round2(Math.max(0, Number(inv.tax_total) - lt));
+  const total = round2(subtotal - discount + tax);
+  const pay = paymentStatuses(total, Number(inv.paid_amount));
+  await client.query(
+    `UPDATE sales_invoices SET subtotal=$3, discount_total=$4, tax_total=$5, total_amount=$6, remaining_amount=$7, payment_status=$8,
+        subtotal_usd=$9, discount_total_usd=$10, tax_total_usd=$11, total_amount_usd=$12, remaining_amount_usd=$13,
+        updated_by_user_id=$14, updated_at=now()
+      WHERE id=$1 AND company_id=$2`,
+    [invoiceId, companyId, subtotal, discount, tax, total, pay.remaining, pay.paymentStatus,
+      computeUsd(subtotal, rate), computeUsd(discount, rate), computeUsd(tax, rate), computeUsd(total, rate), computeUsd(pay.remaining, rate), userId]);
+  await syncDraftSalesInvoiceRollReservations(client, companyId, userId, invoiceId, { previousRollIds });
+  return {
+    removedLines: removed.map((l) => ({ rollId: l.fabric_roll_id, barcode: l.barcode, lineTotal: l.line_total })),
+    addedLines: added, keptLines: lines.length - removed.length, totalBefore, totalAfter: total,
+  };
 }
 
 export async function updateSalesInvoiceDraft(
@@ -2166,4 +2253,5 @@ export async function voidSalesInvoice(
   );
 
   await syncCustomerOrderFulfillmentForInvoice(client, companyId, invoiceId, userId);
+  await onSalesInvoiceVoidedForReservation(client, companyId, userId, invoiceId);
 }

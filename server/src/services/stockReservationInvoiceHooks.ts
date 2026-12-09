@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { reserveRoll } from './rollReservationService.js';
 
 /**
  * خطّافات فاتورة البيع ← الحجز (ملف مستقل كي لا تتشابك الاستيرادات مع salesInvoiceService).
@@ -38,4 +39,47 @@ export async function onSalesInvoiceDraftDeletedForReservation(db: PoolClient, c
   await db.query(`INSERT INTO stock_reservation_events(company_id,reservation_id,event_type,details) VALUES($1,$2,'INVOICE_DRAFT_DELETED',$3::jsonb)`,
     [company, inv.stock_reservation_id, JSON.stringify({ invoiceNo: inv.invoice_no })]);
   await db.query('UPDATE sales_invoices SET stock_reservation_id=NULL WHERE company_id=$1 AND id=$2', [company, invoiceId]);
+}
+
+/**
+ * إلغاء (عكس) فاتورة بيع مؤكدة مرتبطة بحجز: الأتواب المُرجَعة للمخزون من الإلغاء تعود لحجزها إن كان الحجز حياً
+ * (غير ملغى) ولم يُحجز التوب/يُنقل لشيء آخر؛ وإلا يبقى متاحاً ويُسجَّل السبب. الأوردر يُعاد احتسابه من الدالة المستدعية.
+ */
+export async function onSalesInvoiceVoidedForReservation(db: PoolClient, company: string, user: string | null, invoiceId: string): Promise<void> {
+  const inv = (await db.query('SELECT stock_reservation_id,invoice_no FROM sales_invoices WHERE company_id=$1 AND id=$2', [company, invoiceId])).rows[0];
+  if (!inv?.stock_reservation_id) return;
+  const res = (await db.query('SELECT * FROM stock_reservations WHERE company_id=$1 AND id=$2 FOR UPDATE', [company, inv.stock_reservation_id])).rows[0];
+  if (!res) return;
+  const ev = (type: string, details: Record<string, unknown>) => db.query(
+    `INSERT INTO stock_reservation_events(company_id,reservation_id,event_type,details,user_id) VALUES($1,$2,$3,$4::jsonb,$5)`, [company, res.id, type, JSON.stringify(details), user]);
+  const sold = (await db.query(
+    `SELECT rr.id,rr.roll_id,fr.barcode,fr.status FROM stock_reservation_rolls rr JOIN fabric_rolls fr ON fr.id=rr.roll_id
+      WHERE rr.company_id=$1 AND rr.reservation_id=$2 AND rr.removed_at IS NULL AND rr.sold_at IS NOT NULL
+        AND EXISTS(SELECT 1 FROM sales_invoice_lines l WHERE l.company_id=rr.company_id AND l.invoice_id=$3 AND l.fabric_roll_id=rr.roll_id)
+      ORDER BY rr.roll_id`, [company, res.id, invoiceId])).rows;
+  const returned: string[] = []; const conflicts: Array<{ barcode: string; reason: string }> = [];
+  const cancelled = res.status === 'CANCELLED';
+  for (const r of sold) {
+    if (cancelled) { conflicts.push({ barcode: r.barcode, reason: 'الحجز ملغى' }); continue; }
+    const held = (await db.query('SELECT 1 FROM inventory_roll_reservations WHERE company_id=$1 AND roll_id=$2 AND released_at IS NULL', [company, r.roll_id])).rows.length;
+    if (r.status !== 'AVAILABLE' || held) {
+      conflicts.push({ barcode: r.barcode, reason: held ? 'محجوز لمرجع آخر' : `حالة التوب ${r.status}` });
+      await db.query('UPDATE stock_reservation_rolls SET removed_at=clock_timestamp(),removed_by_user_id=$3 WHERE id=$1 AND company_id=$2', [r.id, company, user]);
+      continue;
+    }
+    await reserveRoll(db, company, user, r.roll_id, { type: 'STOCK_RESERVATION', id: res.id, number: res.reservation_no });
+    await db.query('UPDATE stock_reservation_rolls SET sold_at=NULL WHERE id=$1 AND company_id=$2', [r.id, company]);
+    returned.push(r.barcode);
+  }
+  if (cancelled) { await ev('INVOICE_VOIDED', { invoiceNo: inv.invoice_no, returnedToReservation: [], conflicts }); return; }
+  const left = (await db.query(
+    `SELECT count(*) FILTER (WHERE sold_at IS NULL)::int AS open, count(*) FILTER (WHERE sold_at IS NOT NULL)::int AS sold
+       FROM stock_reservation_rolls WHERE reservation_id=$1 AND removed_at IS NULL`, [res.id])).rows[0];
+  const status = left.open === 0 && left.sold === 0 ? 'RETURNED' : left.sold > 0 ? (left.open > 0 ? 'PARTIALLY_SOLD' : 'SOLD') : 'RESERVED';
+  await db.query(`UPDATE stock_reservations SET status=$3, sales_invoice_id=CASE WHEN sales_invoice_id=$4 THEN NULL ELSE sales_invoice_id END,
+      updated_at=clock_timestamp(),updated_by_user_id=$5 WHERE company_id=$1 AND id=$2`, [company, res.id, status, invoiceId, user]);
+  await ev('INVOICE_VOIDED', { invoiceNo: inv.invoice_no, returnedToReservation: returned, conflicts, status });
+  await notifyReservation(db, company, res.id, 'INVOICE_VOIDED', 'USER', res.created_by_user_id,
+    `أُلغيت فاتورة البيع ${inv.invoice_no} — الحجز ${res.reservation_no}`,
+    returned.length ? `عاد ${returned.length} توب إلى الحجز${conflicts.length ? ` وتعذّر ${conflicts.length}` : ''}` : (conflicts.length ? 'تعذّر إرجاع الأتواب للحجز' : null));
 }

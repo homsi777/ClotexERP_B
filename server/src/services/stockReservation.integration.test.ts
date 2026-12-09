@@ -143,6 +143,29 @@ test('stock reservations: standalone/order-linked, add/remove rolls, double-book
     assert.equal(await status(r.b), 'AVAILABLE');
     assert.equal((await q('SELECT count(*)::int n FROM stock_reservations WHERE id=$1', [dr.id]))[0].n, 1, 'لا حذف فعلي للسجل');
 
+    // 6) ربط التوب بسطر الأوردر: مطابقة آلية بالخامة/اللون/الوحدة، عدّ واحد، وربط يدوي مقيَّد بالمطابقة
+    const order2 = (await q("INSERT INTO customer_orders(company_id,order_no,customer_id,status,created_by_user_id) VALUES ($1,'2',$2,'pending_supply',$3) RETURNING id", [co, cust, user]))[0].id as string;
+    const lnRed = (await q("INSERT INTO customer_order_lines(company_id,order_id,line_no,material_name,roll_no,color_code,length,unit_type) VALUES ($1,$2,1,'POPLIN','D100','RED1',150,'meter') RETURNING id", [co, order2]))[0].id as string;
+    const lnKg = (await q("INSERT INTO customer_order_lines(company_id,order_id,line_no,material_name,roll_no,color_code,length,unit_type) VALUES ($1,$2,2,'POPLIN','D100','RED1',50,'kg') RETURNING id", [co, order2]))[0].id as string;
+    const lnOther = (await q("INSERT INTO customer_order_lines(company_id,order_id,line_no,material_name,roll_no,color_code,length,unit_type) VALUES ($1,$2,3,'POPLIN','D100','BLUE9',10,'meter') RETURNING id", [co, order2]))[0].id as string;
+    const m1 = await roll('M1', 100), m2 = await roll('M2', 100), kk = await roll('K1', 40, 'WEIGHT', 20);
+    const s6 = await svc.createReservation(client, co, user, { customerId: cust, customerOrderId: order2, rollIds: [m1, m2, kk], confirm: true, allowOverOrder: true });
+    const d6 = await svc.getReservationDetail(client, co, s6.id);
+    assert.equal(d6.rolls.find((x: any) => x.barcode === 'M1')!.orderLineId, lnRed);
+    assert.equal(d6.rolls.find((x: any) => x.barcode === 'K1')!.orderLineId, lnKg, 'توب الوزن يذهب لسطر الكيلو فقط');
+    const sm = await svc.getOrderReservationSummary(client, co, order2);
+    const pl = (id: string) => sm.perLine.find((x: any) => x.id === id)!;
+    assert.equal(pl(lnRed).ordered, 150); assert.equal(pl(lnRed).reserved, 200); assert.equal(pl(lnRed).reservedRolls, 2); assert.equal(pl(lnRed).remaining, 0);
+    assert.equal(pl(lnKg).unit, 'kg'); assert.equal(pl(lnKg).reserved, 20); assert.equal(pl(lnKg).remaining, 30);
+    assert.equal(pl(lnOther).reserved, 0); assert.equal(pl(lnOther).remaining, 10);
+    assert.equal(sm.unassigned.rolls, 0);
+    await rej(() => svc.assignRollToOrderLine(client, co, user, s6.id, m1, lnOther), /لا يطابق/);
+    await rej(() => svc.assignRollToOrderLine(client, co, user, s6.id, m1, lnKg), /لا يطابق/);
+    await svc.assignRollToOrderLine(client, co, user, s6.id, m2, null);
+    assert.equal((await svc.getOrderReservationSummary(client, co, order2)).unassigned.rolls, 1);
+    assert.equal(pl(lnRed).reservedRolls, 2, 'الكائن القديم لم يتغير (لقطة)');
+    assert.equal((await svc.getOrderReservationSummary(client, co, order2)).perLine.find((x: any) => x.id === lnRed)!.reservedRolls, 1);
+
     // عزل الشركات
     assert.equal((await svc.listReservations(client, co2, {})).items.length, 0);
     await assert.rejects(svc.getReservationDetail(client, co2, s2.id), /غير موجود/);

@@ -4,7 +4,7 @@ import { getPool } from '../db/pool.js';
 import { authenticateRequest, canPrice, userCan } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
 import {
-  addNote, addRolls, cancelReservation, getInvoiceFinance, listNotifications, markNotificationRead, sendBackToWarehouse, sendToAccounting, startProcessing,
+  addNote, addRolls, assignRollToOrderLine, cancelReservation, requestCancellation, getInvoiceFinance, listNotifications, markNotificationRead, sendBackToWarehouse, sendToAccounting, startProcessing,
   createReservation, extendReservation, getOrderReservationSummary, getReservationDetail, getRollReservationInfo,
   linkOrder, listReservations, removeRolls, reservationCreateSchema, reservationUpdateSchema, RESERVATION_STATUSES, updateReservation,
 } from '../services/stockReservationService.js';
@@ -22,6 +22,8 @@ function handle(reply: FastifyReply, e: unknown) {
   if (err.code === 'OVER_ORDER') return sendError(reply, 409, err.message ?? 'تجاوز كمية الأوردر', 'OVER_ORDER');
   if (err.code === 'NOT_FOUND') return sendError(reply, 404, err.message ?? 'غير موجود', 'NOT_FOUND');
   if (err.code === 'INVALID_STATE' || err.code === 'INVALID_STOCK') return sendError(reply, 409, err.message ?? 'حالة غير صالحة', 'INVALID_STATE');
+  if (err.code === 'DRAFT_INVOICE_LINKED' || err.code === 'INVOICE_CONFIRMED') return sendError(reply, 409, err.message ?? 'مرتبط بفاتورة', err.code);
+  if (err.code === 'ACCOUNTING_APPROVAL') return sendError(reply, 403, err.message ?? 'يلزم موافقة المحاسبة', err.code);
   if ((e as { code?: string }).code === '23505') return sendError(reply, 409, 'التوب محجوز لمرجع آخر الآن', 'INVALID_STATE');
   throw e;
 }
@@ -229,6 +231,14 @@ export const stockReservationRoutes: FastifyPluginAsync = async (app) => {
     catch (e) { return handle(reply, e); }
   });
 
+  app.patch('/order-link/:id/roll', async (req, reply) => {
+    const { companyId, sub } = req.user!;
+    const body = z.object({ rollId: uuid, orderLineId: uuid.nullable() }).strict().safeParse(req.body);
+    if (!body.success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
+    try { return { ok: true, data: await tx((c) => assignRollToOrderLine(c, companyId, sub, (req.params as { id: string }).id, body.data.rollId, body.data.orderLineId)) }; }
+    catch (e) { return handle(reply, e); }
+  });
+
   app.patch('/extend/:id', async (req, reply) => {
     const { companyId, sub } = req.user!;
     const body = z.object({ expiresOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), reason: z.string().trim().max(300).optional() }).strict().safeParse(req.body);
@@ -240,9 +250,17 @@ export const stockReservationRoutes: FastifyPluginAsync = async (app) => {
   // إلغاء الحجز أو حذف المسودة (لا حذف فعلي: يُحفظ السجل) — صلاحية «حذف/إلغاء»
   app.post('/:id/cancel', async (req, reply) => {
     const { companyId, sub } = req.user!;
-    const body = z.object({ reason: z.string().trim().min(1).max(300) }).strict().safeParse(req.body);
+    const body = z.object({ reason: z.string().trim().min(1).max(300), cancelDraftInvoice: z.boolean().optional() }).strict().safeParse(req.body);
     if (!body.success) return sendError(reply, 400, 'سبب الإلغاء مطلوب', 'VALIDATION');
-    try { return { ok: true, data: await tx((c) => cancelReservation(c, companyId, sub, (req.params as { id: string }).id, body.data.reason)) }; }
+    try { return { ok: true, data: await tx((c) => cancelReservation(c, companyId, sub, (req.params as { id: string }).id, body.data.reason, { cancelDraftInvoice: body.data.cancelDraftInvoice, canAccount: canOverride(req) })) }; }
+    catch (e) { return handle(reply, e); }
+  });
+
+  app.post('/:id/cancel-request', async (req, reply) => {
+    const { companyId, sub } = req.user!;
+    const body = z.object({ reason: z.string().trim().min(1).max(300) }).strict().safeParse(req.body);
+    if (!body.success) return sendError(reply, 400, 'سبب الطلب مطلوب', 'VALIDATION');
+    try { await tx((c) => requestCancellation(c, companyId, sub, (req.params as { id: string }).id, body.data.reason)); return { ok: true }; }
     catch (e) { return handle(reply, e); }
   });
 };

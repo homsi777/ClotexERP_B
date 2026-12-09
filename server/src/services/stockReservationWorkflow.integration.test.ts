@@ -20,7 +20,7 @@ test('stock reservation workflow: send to accounting, one linked draft, rolls st
     for (const f of (await readdir(dir)).filter((x) => x.endsWith('.sql')).sort()) await db.query(await readFile(new URL(f, dir), 'utf8'));
     const svc = await import('./stockReservationService.js');
     const { createDraftSalesInvoiceForRolls } = await import('./draftSaleFromRollsService.js');
-    const { confirmSalesInvoice } = await import('./salesInvoiceService.js');
+    const { confirmSalesInvoice, voidSalesInvoice } = await import('./salesInvoiceService.js');
     const client = db as unknown as import('pg').PoolClient;
     const q = async (s: string, p: unknown[] = []) => (await db.query(s, p)).rows;
     const co = randomUUID(), wk = randomUUID(), acc = randomUUID(), cust = randomUUID(), wh = randomUUID(), item = randomUUID();
@@ -30,7 +30,7 @@ test('stock reservation workflow: send to accounting, one linked draft, rolls st
     await q("INSERT INTO warehouses(id,company_id,code,name) VALUES ($1,$2,'W','مستودع')", [wh, co]);
     await q("INSERT INTO fabric_items(id,company_id,internal_code,name) VALUES ($1,$2,'D1','POPLIN')", [item, co]);
     const roll = async (bc: string) => (await q("INSERT INTO fabric_rolls(company_id,barcode,item_id,warehouse_id,length_m,status) VALUES ($1,$2,$3,$4,50,'AVAILABLE') RETURNING id", [co, bc, item, wh]))[0].id as string;
-    const [a, b, c] = [await roll('W1'), await roll('W2'), await roll('W3')];
+    const [a, b, c, d] = [await roll('W1'), await roll('W2'), await roll('W3'), await roll('W4')];
     const status = async (id: string) => (await q('SELECT status FROM fabric_rolls WHERE id=$1', [id]))[0].status as string;
     const price = async (invoiceId: string) => {
       await q("UPDATE sales_invoice_lines SET unit_price=10,line_total=quantity*10 WHERE invoice_id=$1", [invoiceId]);
@@ -64,24 +64,39 @@ test('stock reservation workflow: send to accounting, one linked draft, rolls st
     await svc.startProcessing(client, co, acc, r.id);
     assert.equal((await svc.getReservationDetail(client, co, r.id)).header.status, 'IN_PROCESS');
     await svc.addNote(client, co, acc, r.id, 'السعر بانتظار موافقة المدير');
+    await price(s1.invoiceId!);
+    await q("UPDATE sales_invoices SET notes='ملاحظة المحاسب', currency_code='USD' WHERE id=$1", [s1.invoiceId]);
 
-    // 14) إعادة للمخزن: الأتواب محجوزة، المسودة المرتبطة تُفك، إشعار لموظف المخزن
+    // 14) إعادة للمخزن: الأتواب محجوزة، مسودة الفاتورة تبقى بأسعارها (لا حذف ولا تكرار)، إشعار لموظف المخزن
     await svc.sendBackToWarehouse(client, co, acc, r.id, 'الكمية ناقصة توب');
     for (const id of [a, b, c]) assert.equal(await status(id), 'RESERVED');
     let det = await svc.getReservationDetail(client, co, r.id, { events: true });
     assert.equal(det.header.status, 'RETURNED');
-    assert.equal(det.header.invoiceId, null);
-    assert.equal((await q('SELECT count(*)::int n FROM sales_invoices WHERE id=$1', [s1.invoiceId]))[0].n, 0);
+    assert.equal(det.header.invoiceId, s1.invoiceId, 'المسودة تبقى مرتبطة');
+    assert.equal((await q('SELECT count(*)::int n FROM sales_invoices WHERE id=$1', [s1.invoiceId]))[0].n, 1);
     assert.ok(det.notes.some((n: any) => /الكمية ناقصة/.test(n.body)));
     assert.equal((await svc.listNotifications(client, co, wk, false)).items[0].kind, 'RETURNED');
-    // المخزن يعدّل (يزيل توباً) ثم يعيد الإرسال
+    // المخزن يزيل توباً ويضيف آخر: المسودة تتبع، الأسعار تبقى، الجديد بلا سعر مع سعر مقترح
     await svc.removeRolls(client, co, wk, r.id, [c]);
     assert.equal(await status(c), 'AVAILABLE');
+    const inv = (await q('SELECT subtotal::float st,total_amount::float tt,notes,currency_code FROM sales_invoices WHERE id=$1', [s1.invoiceId]))[0];
+    assert.equal(inv.tt, 1000, 'إجمالي مُعاد حسابه بعد إزالة سطر');
+    assert.equal(inv.notes, 'ملاحظة المحاسب'); assert.equal(inv.currency_code, 'USD');
+    await svc.addRolls(client, co, wk, r.id, [d]);
+    const ln = (await q("SELECT unit_price::float p, metadata FROM sales_invoice_lines WHERE invoice_id=$1 AND fabric_roll_id=$2", [s1.invoiceId, d]))[0];
+    assert.equal(ln.p, 0, 'السطر الجديد يحتاج تسعيراً');
+    assert.equal(ln.metadata.suggestedUnitPrice, 10, 'سعر مقترح فقط');
+    assert.equal((await q("SELECT count(*)::int n FROM sales_invoice_lines WHERE invoice_id=$1 AND unit_price=10", [s1.invoiceId]))[0].n, 2, 'الأسطر غير المتغيرة تحتفظ بسعرها');
     const s2 = await svc.sendToAccounting(client, co, wk, r.id);
-    assert.equal((await q('SELECT count(*)::int n FROM sales_invoice_lines WHERE invoice_id=$1', [s2.invoiceId]))[0].n, 2);
+    assert.equal(s2.invoiceId, s1.invoiceId, 'نفس المسودة لا نسخة جديدة');
+    assert.equal((await q("SELECT count(*)::int n FROM sales_invoices WHERE stock_reservation_id=$1", [r.id]))[0].n, 1);
+    assert.equal((await q('SELECT count(*)::int n FROM sales_invoice_lines WHERE invoice_id=$1', [s2.invoiceId]))[0].n, 3);
+    det = await svc.getReservationDetail(client, co, r.id, { events: true });
+    assert.ok(det.notes.some((n: any) => /تعديلات المخزن/.test(n.body) && /W3/.test(n.body) && /W4/.test(n.body)), 'ملخص تغييرات المخزن للمحاسب');
+    assert.ok((await svc.listNotifications(client, co, acc, true)).items[0].detail?.includes('تعديلات المخزن'));
 
     // 17) بيع جزئي: اعتماد الفاتورة لتوب واحد فقط يُبقي الآخر محجوزاً
-    await q('DELETE FROM sales_invoice_lines WHERE invoice_id=$1 AND fabric_roll_id=$2', [s2.invoiceId, b]);
+    await q('DELETE FROM sales_invoice_lines WHERE invoice_id=$1 AND fabric_roll_id = ANY($2::uuid[])', [s2.invoiceId, [b, d]]);
     await price(s2.invoiceId!);
     await confirmSalesInvoice(client, co, acc, s2.invoiceId!);
     assert.equal(await status(a), 'SOLD');
@@ -99,13 +114,61 @@ test('stock reservation workflow: send to accounting, one linked draft, rolls st
     assert.notEqual(s3.invoiceId, s2.invoiceId);
     await price(s3.invoiceId!);
     await confirmSalesInvoice(client, co, acc, s3.invoiceId!);
-    assert.equal(await status(b), 'SOLD');
+    assert.equal(await status(b), 'SOLD'); assert.equal(await status(d), 'SOLD');
     det = await svc.getReservationDetail(client, co, r.id);
     assert.equal(det.header.status, 'SOLD');
     await assert.rejects(svc.cancelReservation(client, co, wk, r.id, 'x'), /منتهٍ/);
     // المبيع يُحتسب في الأوردر لا كمحجوز
     const fin = await svc.getInvoiceFinance(client, co, s3.invoiceId!);
     assert.equal(fin!.status, 'CONFIRMED');
+
+    // 5) إلغاء فاتورة مؤكدة مرتبطة بالحجز: الأتواب تعود للحجز (الحي) ويُحدَّث حالته
+    await voidSalesInvoice(client, co, acc, s3.invoiceId!);
+    for (const id of [b, d]) assert.equal(await status(id), 'RESERVED', 'التوب يعود محجوزاً لحجزه');
+    assert.equal((await q("SELECT count(*)::int n FROM inventory_roll_reservations WHERE reference_type='STOCK_RESERVATION' AND reference_id=$1 AND released_at IS NULL", [r.id]))[0].n, 2);
+    det = await svc.getReservationDetail(client, co, r.id, { events: true });
+    assert.equal(det.header.status, 'PARTIALLY_SOLD');
+    assert.equal(det.rolls.find((x: any) => x.barcode === 'W2')!.sold, false);
+    assert.equal(det.rolls.find((x: any) => x.barcode === 'W1')!.sold, true);
+    assert.ok(det.events!.some((e: any) => e.event_type === 'INVOICE_VOIDED'));
+    assert.equal((await q("SELECT count(*)::int n FROM inventory_movements WHERE roll_id=$1 AND movement_type='RETURN'", [b]))[0].n, 1);
+    const s4 = await svc.sendToAccounting(client, co, wk, r.id);
+    assert.notEqual(s4.invoiceId, s3.invoiceId);
+
+    // 4) إلغاء حجز مرتبط بمسودة: تحذير + موافقة المحاسبة + عملية واحدة تلغي المسودة وتحرر الأتواب
+    const e1 = await roll('W5');
+    const r2 = await svc.createReservation(client, co, wk, { customerId: cust, rollIds: [e1], confirm: true, allowOverOrder: false });
+    const sx = await svc.sendToAccounting(client, co, wk, r2.id);
+    await q('SAVEPOINT c1');
+    const noAcc = await svc.cancelReservation(client, co, wk, r2.id, 'ألغى العميل', { cancelDraftInvoice: true }).catch((e) => e);
+    assert.equal(noAcc.code, 'ACCOUNTING_APPROVAL');
+    await q('ROLLBACK TO SAVEPOINT c1'); await q('SAVEPOINT c2');
+    const noFlag = await svc.cancelReservation(client, co, acc, r2.id, 'ألغى العميل', { canAccount: true }).catch((e) => e);
+    assert.equal(noFlag.code, 'DRAFT_INVOICE_LINKED');
+    await q('ROLLBACK TO SAVEPOINT c2');
+    await svc.requestCancellation(client, co, wk, r2.id, 'العميل ألغى');
+    assert.equal((await svc.listNotifications(client, co, acc, true)).items[0].kind, 'CANCEL_REQUEST');
+    const done = await svc.cancelReservation(client, co, acc, r2.id, 'ألغى العميل', { cancelDraftInvoice: true, canAccount: true });
+    assert.equal(done.cancelledDraftInvoice != null, true);
+    assert.equal((await q('SELECT count(*)::int n FROM sales_invoices WHERE id=$1', [sx.invoiceId]))[0].n, 0, 'المسودة أُلغيت');
+    assert.equal(await status(e1), 'AVAILABLE');
+    assert.equal((await q("SELECT count(*)::int n FROM inventory_roll_reservations WHERE roll_id=$1 AND released_at IS NULL", [e1]))[0].n, 0);
+    det = await svc.getReservationDetail(client, co, r2.id, { events: true });
+    assert.equal(det.header.status, 'CANCELLED');
+    assert.ok(det.events!.some((x: any) => x.event_type === 'CANCELLED' && x.details.cancelledDraftInvoice));
+    assert.equal((await svc.listNotifications(client, co, wk, false)).items[0].kind, 'CANCELLED');
+
+    // 7) إشعار الحجز المتأخر: مرة واحدة لكل تاريخ انتهاء، لا تحرير تلقائي
+    const f1 = await roll('W6');
+    const r3 = await svc.createReservation(client, co, wk, { customerId: cust, rollIds: [f1], confirm: true, allowOverOrder: false });
+    await q("UPDATE stock_reservations SET expires_on=current_date-3 WHERE id=$1", [r3.id]);
+    assert.equal(await svc.scanOverdueReservations(client, co, true), 1);
+    assert.equal(await svc.scanOverdueReservations(client, co, true), 0, 'لا تكرار/إزعاج');
+    const ov = (await svc.listNotifications(client, co, wk, false)).items.find((x: any) => x.kind === 'OVERDUE')!;
+    assert.equal(ov.reservationId, r3.id);
+    assert.equal(await status(f1), 'RESERVED', 'لا تحرير تلقائي');
+    await q("UPDATE stock_reservations SET expires_on=current_date-1 WHERE id=$1", [r3.id]); // بعد تمديد ثم تأخر مجدداً
+    assert.equal(await svc.scanOverdueReservations(client, co, true), 1);
   } finally {
     await db.query('ROLLBACK').catch(() => undefined);
     await db.end();
