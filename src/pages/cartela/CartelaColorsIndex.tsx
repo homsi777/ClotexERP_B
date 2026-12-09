@@ -40,11 +40,11 @@ export const CartelaColorsIndex: React.FC = () => {
 
   const fabricOptions = useMemo(() => [...new Set(allRows.map((r) => r.fabric_name).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ar')), [allRows]);
   const codeOptions = useMemo(
-    () => [...new Set(allRows.filter((r) => !fabricFilter || r.fabric_name === fabricFilter).map((r) => r.material_code ?? '').filter(Boolean))].sort(),
+    () => [...new Set(allRows.filter((r) => !fabricFilter || r.fabric_name === fabricFilter).map((r) => r.dsan_code ?? '').filter(Boolean))].sort(),
     [allRows, fabricFilter],
   );
   const rows = useMemo(
-    () => allRows.filter((r) => (!fabricFilter || r.fabric_name === fabricFilter) && (!codeFilter || (r.material_code ?? '') === codeFilter)),
+    () => allRows.filter((r) => (!fabricFilter || r.fabric_name === fabricFilter) && (!codeFilter || (r.dsan_code ?? '') === codeFilter)),
     [allRows, fabricFilter, codeFilter],
   );
 
@@ -55,7 +55,7 @@ export const CartelaColorsIndex: React.FC = () => {
       if (!fabrics.has(f)) fabrics.set(f, new Map());
       const cartelas = fabrics.get(f)!;
       if (!cartelas.has(r.cartela_label_id)) {
-        cartelas.set(r.cartela_label_id, { title: r.cartela_title, serial: r.cartela_serial, material: r.material_code ?? '', colors: [] });
+        cartelas.set(r.cartela_label_id, { title: r.cartela_title, serial: r.cartela_serial, material: r.dsan_code ?? '', colors: [] });
       }
       cartelas.get(r.cartela_label_id)!.colors.push(r);
     }
@@ -167,7 +167,7 @@ export const CartelaColorsIndex: React.FC = () => {
                     <input type="checkbox" checked={picked.has(r.id)} onChange={() => toggleOne(r.id)} />
                   </td>
                   <td className="p-3 font-bold text-slate-900">{r.fabric_name}</td>
-                  <td className="p-3 font-mono text-xs" dir="ltr">{r.material_code || '—'}</td>
+                  <td className="p-3 font-mono text-xs" dir="ltr">{r.dsan_code || '—'}</td>
                   <td className="p-3 font-mono text-xs" dir="ltr">{r.cartela_serial || r.cartela_title}</td>
                   <td className="p-3 font-mono font-bold" dir="ltr">{r.color_code}</td>
                   <td className="p-3">{displayName(r)}</td>

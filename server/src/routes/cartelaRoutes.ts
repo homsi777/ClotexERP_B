@@ -8,6 +8,8 @@ import { allocateCartelaSerialNo, resolveCartelaSerialNo, validateManualCartelaS
 import { SiblingError, cloneCartelaToSiblings, listSiblingColors } from '../services/cartelaSiblingService.js';
 import { upsertFabricItemCartelaSpecs } from '../services/fabricItemCartelaSpecsService.js';
 import { cleanCartelaDesignNo } from '../utils/cartelaDesignNo.js';
+import { commercialItemCode, commercialItemCodeSql } from '../utils/commercialItemCode.js';
+import { listTaxonomyColors, resolveTaxonomyColorForCartela } from '../services/taxonomyColorSource.js';
 import { ensureFabricVariantForColor } from '../services/fabricItemVariantLinkService.js';
 import {
   allocateNextColorNo,
@@ -105,6 +107,19 @@ function validateCompositionLines(lines: Array<{ percent: number; fiberName: str
 
 function normalizeCareSymbols(symbols: string[]): string[] {
   return [...new Set(symbols.filter((id) => VALID_CARE_SYMBOLS.has(id)))];
+}
+
+/**
+ * مطابقة هوية الخامة المربوطة بالكارتيلة على الخادم: إن كان لكل من الكارتيلة والخامة كود دسان تجاري فيجب أن يتطابقا تماماً
+ * (الاسم المتشابه وحده لا يكفي). يعيد نص الخطأ أو null.
+ */
+export function cartelaItemIdentityMismatch(item: { name: string; internal_code: string; supplier_code: string | null }, designNo: string | null | undefined): string | null {
+  const cartelaCode = cleanCartelaDesignNo(designNo).trim().toLowerCase();
+  const itemCode = commercialItemCode(item.internal_code, item.supplier_code).trim().toLowerCase();
+  if (cartelaCode && itemCode && cartelaCode !== itemCode) {
+    return `كود الدسان بالكارتيلة (${cleanCartelaDesignNo(designNo)}) لا يطابق كود دسان الخامة «${item.name}» (${commercialItemCode(item.internal_code, item.supplier_code)}) — اختر الخامة ذات الدسان نفسه`;
+  }
+  return null;
 }
 
 function mapCartelaRow(row: Record<string, unknown>) {
@@ -233,7 +248,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
     const { companyId } = req.user!;
     const r = await getPool().query(
       `SELECT cl.id AS cartela_id, cl.title, cl.art_code, cl.design_no, cl.serial_no,
-              fi.id AS item_id, fi.name AS item_name, fi.internal_code,
+              fi.id AS item_id, fi.name AS item_name, ${commercialItemCodeSql('fi')} AS internal_code,
               (SELECT count(*)::int FROM fabric_rolls fr
                 WHERE fr.company_id = fi.company_id AND fr.item_id = fi.id AND fr.status IN ('AVAILABLE','RESERVED')) AS rolls_in_stock,
               -- ألوان الصنف الفعّالة (شجرة التصنيف + المخزون) — هذا ما يهم عند الربط لا عدد الأتواب
@@ -247,7 +262,12 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
          FROM cartela_labels cl
          JOIN fabric_items fi ON fi.company_id = cl.company_id
           AND COALESCE(fi.is_active, true)
-          AND (lower(btrim(fi.internal_code)) = lower(btrim(cl.art_code)) OR lower(btrim(fi.name)) = lower(btrim(cl.art_code)))
+          AND COALESCE(fi.fabric_stage, 'FINISHED') <> 'RAW'
+          -- مطابقة دقيقة: (اسم الخامة + كود الدسان التجاري) معاً. لا اقتراح بالاسم وحده أبداً.
+          AND (
+            (btrim(cl.design_no) <> '' AND lower(${commercialItemCodeSql('fi')}) = lower(btrim(cl.design_no)) AND lower(btrim(fi.name)) = lower(btrim(cl.art_code)))
+            OR (btrim(cl.design_no) = '' AND ${commercialItemCodeSql('fi')} <> '' AND lower(${commercialItemCodeSql('fi')}) = lower(btrim(cl.art_code)))
+          )
         WHERE cl.company_id = $1 AND cl.fabric_item_id IS NULL AND btrim(cl.art_code) <> ''
         ORDER BY colors_count DESC, rolls_in_stock DESC, cl.updated_at DESC
         LIMIT 100`,
@@ -370,12 +390,17 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
 
       if (d.fabricItemId) {
         const itemRow = await client.query(
-          `SELECT id FROM fabric_items WHERE id=$1 AND company_id=$2`,
+          `SELECT id, name, internal_code, supplier_code FROM fabric_items WHERE id=$1 AND company_id=$2`,
           [d.fabricItemId, companyId],
         );
         if (!itemRow.rows.length) {
           await client.query('ROLLBACK');
           return sendError(reply, 404, 'الخامة غير موجودة', 'NOT_FOUND');
+        }
+        const mismatch = cartelaItemIdentityMismatch(itemRow.rows[0], d.designNo);
+        if (mismatch) {
+          await client.query('ROLLBACK');
+          return sendError(reply, 409, mismatch, 'ITEM_IDENTITY_MISMATCH');
         }
 
         if (d.fabricColorId) {
@@ -673,6 +698,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
       `SELECT c.id, c.cartela_label_id, c.color_no, c.color_code, c.barcode_code, c.name_ar, c.name_tr, c.notes, c.image_url,
               c.fabric_color_id, c.sort_order, c.created_at, c.updated_at,
               COALESCE(NULLIF(btrim(cl.art_code), ''), NULLIF(btrim(cl.design_no), ''), '') AS material_code,
+              COALESCE(btrim(cl.design_no), '') AS dsan_code,
               cl.title AS cartela_title, cl.serial_no AS cartela_serial, COALESCE(fi.name, cl.title) AS fabric_name
          FROM cartela_label_colors c
          JOIN cartela_labels cl ON cl.id = c.cartela_label_id AND cl.company_id = c.company_id
@@ -687,6 +713,8 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
       data: rows.rows.map((row) => ({
         ...mapCartelaColorRow(row),
         material_code: row.material_code,
+        // كود الدسان = DESIGN NO المحفوظ في الكارتيلة الرئيسية (لا اسم الخامة/ART CODE)
+        dsan_code: row.dsan_code,
         cartela_title: row.cartela_title,
         cartela_serial: row.cartela_serial,
         fabric_name: row.fabric_name,
@@ -749,26 +777,11 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
       // TASK 010 (بشير): ألوان الخامة المرتبطة بالكارتيلة (متغيّرات الخامة) — المصدر الأول.
       // قراءة فقط من fabric_item_variants/fabric_colors؛ لا تُنشأ أي بيانات هنا.
       if (fabricItemId) {
-        const params: unknown[] = [companyId, fabricItemId];
-        let searchClause = '';
-        if (searchLike) {
-          params.push(searchLike);
-          searchClause = ` AND (fc.name_ar ILIKE $3 OR fc.name_tr ILIKE $3 OR fc.color_code ILIKE $3)`;
-        }
-        const byItem = await getPool().query<CatalogRow>(
-          `SELECT DISTINCT ${colorCols}
-             FROM fabric_item_variants v
-             JOIN fabric_colors fc ON fc.id = v.color_id
-            WHERE v.company_id = $1 AND v.item_id = $2${searchClause}
-            ORDER BY fc.name_ar ASC
-            LIMIT 100`,
-          params,
-        );
-        for (const r of byItem.rows) merged.set(r.id, r);
+        for (const r of await listTaxonomyColors(getPool(), companyId, fabricItemId, search || null, 100)) merged.set(r.id, r);
       }
 
-      // السلوك السابق يبقى مكمِّلاً: ألوان رُبطت فعلاً بكارتيلة أخرى بنفس كود الدسان.
-      if (artCode) {
+      // كارتيلة خارجية غير مرتبطة: لا شجرة تصنيفات لها، فتبقى اقتراحاتها من كارتيلات أخرى بنفس الكود (وللمرتبطة المصدر الوحيد هو الشجرة).
+      if (artCode && !fabricItemId) {
         const params: unknown[] = [companyId, artCode];
         let searchClause = '';
         if (searchLike) {
@@ -824,6 +837,14 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
       if (!serialNo) {
         await client.query('ROLLBACK');
         return sendError(reply, 400, 'احفظ الكارتيلا برقم تسلسلي قبل إضافة ألوان', 'VALIDATION');
+      }
+      // اسم وكود اللون الفرعي من شجرة التصنيفات للكارتيلة المرتبطة (لا قيم الواجهة)
+      const tax = await resolveTaxonomyColorForCartela(client, companyId, cartelaId, d.fabricColorId);
+      if (tax) {
+        if (tax.colorCode) d.colorCode = tax.colorCode;
+        d.nameAr = tax.nameAr; d.nameTr = tax.nameTr;
+        const err2 = validateColorCode(d.colorCode);
+        if (err2) { await client.query('ROLLBACK'); return sendError(reply, 400, err2, 'VALIDATION'); }
       }
 
       const colorCode = normalizeColorCode(d.colorCode);
@@ -1120,12 +1141,17 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
 
       if (!prevRow.fabric_item_id && d.fabricItemId) {
         const itemRow = await client.query(
-          `SELECT id FROM fabric_items WHERE id=$1 AND company_id=$2`,
+          `SELECT id, name, internal_code, supplier_code FROM fabric_items WHERE id=$1 AND company_id=$2`,
           [d.fabricItemId, companyId],
         );
         if (!itemRow.rows.length) {
           await client.query('ROLLBACK');
           return sendError(reply, 404, 'الخامة غير موجودة', 'NOT_FOUND');
+        }
+        const mismatch = cartelaItemIdentityMismatch(itemRow.rows[0], d.designNo);
+        if (mismatch) {
+          await client.query('ROLLBACK');
+          return sendError(reply, 409, mismatch, 'ITEM_IDENTITY_MISMATCH');
         }
         let targetVariantId: string | null = d.fabricVariantId ?? null;
         if (d.fabricColorId) {

@@ -19,6 +19,8 @@ export interface CartelaColorSwatchDto {
   updated_at: string;
   /** كود الخامة (كود الدسان) للكارتيلة الأم — يُطبع على ملصق اللون. */
   material_code?: string;
+  /** DESIGN NO المحفوظ بالكارتيلة الرئيسية — يُعرض في عمود كود الدسان */
+  dsan_code?: string;
 }
 
 /** صف فهرس كل ألوان الكارتيلات (جدول البحث/الشجرة). */

@@ -1,4 +1,4 @@
-import { displayItemCode } from '../../lib/importDisplay';
+import { commercialItemCode } from '../../lib/importDisplay';
 import { CartelaWarehouseFilter } from '../../components/cartela/CartelaWarehouseFilter';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
@@ -338,8 +338,9 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
     }
     setItemSearching(true);
     const timer = window.setTimeout(() => {
-      listFabricItems({ search: q, status: 'active', pageSize: 20, inStock: true, cartelaWh: true })
-        .then((res) => setItemResults(res.data))
+      // الربط مع شجرة التصنيفات لا يشترط مخزوناً (قد تُجهَّز الكارتيلة قبل وصول البضاعة)؛ الخام يُستبعد (الكارتيلة للجاهز)
+      listFabricItems({ search: q, status: 'active', pageSize: 30 })
+        .then((res) => setItemResults(res.data.filter((i) => (i as { fabric_stage?: string | null }).fabric_stage !== 'RAW')))
         .catch(() => setItemResults([]))
         .finally(() => setItemSearching(false));
     }, 280);
@@ -358,7 +359,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
       ...current,
       title: item.name || current.title,
       artCode: item.design_code || item.name || '',
-      designNo: item.design_no || displayItemCode(item.internal_code, (item as { supplier_code?: string | null }).supplier_code),
+      designNo: item.design_no || commercialItemCode(item as { internal_code?: string | null; supplier_code?: string | null }),
       compositionLines: lines.length ? lines : current.compositionLines,
       careSymbols: item.care_symbols?.length ? (item.care_symbols as CartelaCareSymbolId[]) : current.careSymbols,
       widthValue: item.width_value || current.widthValue,
@@ -550,7 +551,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
       if (row.fabric_item_id) {
         try {
           const item = await getFabricItem(row.fabric_item_id);
-          setLinkedItemLabel(`${item.name} (${displayItemCode(item.internal_code, item.supplier_code)})`);
+          setLinkedItemLabel(`${item.name} (${commercialItemCode(item)})`);
         } catch {
           setLinkedItemLabel(null);
         }
@@ -592,7 +593,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
       });
       setSelectedId(row.id);
       setForm(cartelaDtoToPayload(row));
-      setLinkedItemLabel(selectedFabricItem ? `${selectedFabricItem.name} (${displayItemCode(selectedFabricItem.internal_code, selectedFabricItem.supplier_code)})` : null);
+      setLinkedItemLabel(selectedFabricItem ? `${selectedFabricItem.name} (${commercialItemCode(selectedFabricItem)})` : null);
       await loadList();
       showToast({
         type: 'success',
@@ -685,7 +686,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
       });
       setForm(cartelaDtoToPayload(row));
       if (row.fabric_item_id && !linkedItemLabel) {
-        setLinkedItemLabel(selectedFabricItem ? `${selectedFabricItem.name} (${displayItemCode(selectedFabricItem.internal_code, selectedFabricItem.supplier_code)})` : null);
+        setLinkedItemLabel(selectedFabricItem ? `${selectedFabricItem.name} (${commercialItemCode(selectedFabricItem)})` : null);
         clearFabricItemSelection();
       }
       await loadList();
@@ -1279,7 +1280,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                         >
                           <div className="font-bold text-slate-900">{item.name}</div>
                           <div className="text-xs text-slate-500" dir="ltr">
-                            {displayItemCode(item.internal_code, (item as { supplier_code?: string | null }).supplier_code)}
+                            {commercialItemCode(item as { internal_code?: string | null; supplier_code?: string | null })}
                             {(item as { fabric_stage?: string | null }).fabric_stage === 'RAW' && <span className="ms-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">خام</span>}
                             {(item as { fabric_stage?: string | null }).fabric_stage === 'FINISHED' && <span className="ms-2 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">جاهز</span>}
                           </div>
@@ -1295,7 +1296,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                     <div>
                       <div className="font-bold text-slate-900">{selectedFabricItem.name}</div>
                       <div className="text-xs text-slate-500" dir="ltr">
-                        {t('form.linkItemCodeLabel')}: {displayItemCode(selectedFabricItem.internal_code, (selectedFabricItem as { supplier_code?: string | null }).supplier_code)}
+                        {t('form.linkItemCodeLabel')}: {commercialItemCode(selectedFabricItem as { internal_code?: string | null; supplier_code?: string | null })}
                       </div>
                     </div>
                     {itemColorsLoading && <RefreshCw className="w-4 h-4 animate-spin text-emerald-600" />}

@@ -130,3 +130,13 @@ export function displayImportedColorCode(code?: string | null): string {
   if (!trimmed || trimmed === '0') return EMPTY_INVENTORY_FIELD;
   return trimmed;
 }
+
+/**
+ * كود الدسان التجاري للخامة (يطابق commercialItemCode بالخادم): supplier_code المُعرَّف بشجرة التصنيفات أولاً،
+ * وإلا الكود المستخرج من internal_code بلا بادئات/معرفات تقنية. لا يُعرض internal_code الخام أبداً.
+ */
+export function commercialItemCode(item: { internal_code?: string | null; supplier_code?: string | null }): string {
+  const sup = stripImportLevelPrefix(item.supplier_code);
+  if (sup) return sup;
+  return displayItemCode(item.internal_code, null);
+}
