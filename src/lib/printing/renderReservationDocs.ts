@@ -28,6 +28,7 @@ function shell(title: string, body: string, orientation: Orientation, branch?: s
   thead { display: table-header-group } tr { break-inside: avoid; page-break-inside: avoid }
   thead th { background: #4C3890; color: #fff; padding: 1.6mm; text-align: right; }
   td { border: 0.2mm solid #ccc; padding: 1.4mm; }
+  table.compact { font-size: 7pt; } table.compact td, table.compact th { padding: 0.9mm; word-break: break-word; }
   .c { text-align: center; } .n { text-align: left; font-family: monospace; direction: ltr; }
   tr.grp td { background: #f0edf9; font-weight: 700; } tr.sub td { background: #f2f2f2; font-weight: 700; } tr.tot td { background: #e6e1f5; font-weight: 700; }
   .note { font-size: 9pt; color: #444; margin: 1.5mm 0; } .warn { border: 0.3mm dashed #b00020; color: #b00020; text-align: center; padding: 1.5mm; font-size: 9pt; margin-bottom: 3mm; }
@@ -39,16 +40,18 @@ const brand = () => `<div class="brand"><img src="${BRAND.logoInline}" alt="${es
 
 // ─────────────── قائمة الحجوزات (تقرير جدولي) ───────────────
 export function renderReservationsListHtml(items: ReservationRow[], summary: ReservationSummary, note: string, orientation: Orientation = 'landscape', branch?: string): string {
+  // الطولي: أعمدة المستودع والخامات تُحذف وخط أصغر كي لا يقتطع الجدول من الحافة
+  const compact = orientation === 'portrait';
   const rows = items.map((r, i) => `<tr><td class="c">${i + 1}</td><td>${esc(r.no)}${r.kind !== 'RESERVATION' ? ' <small>(قديم)</small>' : ''}</td><td>${esc(r.customerName)}</td><td>${esc(r.orderNo ?? '—')}</td>
-    <td class="c">${esc(dt(r.createdAt))}</td><td>${esc(r.userName ?? '—')}</td><td>${esc(r.warehouseNames ?? '—')}</td><td class="c">${r.materials}</td><td class="c">${r.rolls}</td>
+    <td class="c">${esc(dt(r.createdAt))}</td><td>${esc(r.userName ?? '—')}</td>${compact ? '' : `<td>${esc(r.warehouseNames ?? '—')}</td><td class="c">${r.materials}</td>`}<td class="c">${r.rolls}</td>
     <td class="n">${n2(r.meters)}</td><td class="n">${n2(r.kg)}</td><td class="c">${r.ageDays}</td><td class="c">${esc(dmy(r.expiresOn))}</td>
     <td>${esc(STATUS_LABEL[r.status] ?? r.status)}${r.overdue ? ' ⚠' : ''}</td><td>${esc(r.invoiceNo ?? '—')}</td></tr>`).join('');
   const tot = items.reduce((a, r) => ({ rolls: a.rolls + r.rolls, m: a.m + r.meters, kg: a.kg + r.kg }), { rolls: 0, m: 0, kg: 0 });
   return shell('قائمة حجوزات البضاعة', `<div class="doc">${brand()}<div class="doc-title">قائمة حجوزات البضاعة</div>
     <div class="sub">${branch ? `${esc(branch)} — ` : ''}${esc(note)} — ${esc(dt(new Date().toISOString()))}</div>
-    <table><thead><tr><th>#</th><th>رقم الحجز</th><th>العميل</th><th>الأوردر</th><th>التاريخ</th><th>الموظف</th><th>المستودع</th><th>الخامات</th><th>الأتواب</th><th>الأمتار</th><th>الكيلو</th><th>العمر (يوم)</th><th>الانتهاء</th><th>الحالة</th><th>فاتورة البيع</th></tr></thead>
-    <tbody>${rows || '<tr><td colspan="15" class="c">لا حجوزات</td></tr>'}
-    <tr class="tot"><td colspan="8">الإجمالي العام — ${items.length} حجز / ${summary.customers} عميل</td><td class="c">${tot.rolls}</td><td class="n">${n2(tot.m)}</td><td class="n">${n2(tot.kg)}</td><td colspan="4"></td></tr></tbody></table></div>`, orientation, branch);
+    <table class="list${compact ? ' compact' : ''}"><thead><tr><th>#</th><th>رقم الحجز</th><th>العميل</th><th>الأوردر</th><th>التاريخ</th><th>الموظف</th>${compact ? '' : '<th>المستودع</th><th>الخامات</th>'}<th>الأتواب</th><th>الأمتار</th><th>الكيلو</th><th>العمر (يوم)</th><th>الانتهاء</th><th>الحالة</th><th>فاتورة البيع</th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="${compact ? 13 : 15}" class="c">لا حجوزات</td></tr>'}
+    <tr class="tot"><td colspan="${compact ? 6 : 8}">الإجمالي العام — ${items.length} حجز / ${summary.customers} عميل</td><td class="c">${tot.rolls}</td><td class="n">${n2(tot.m)}</td><td class="n">${n2(tot.kg)}</td><td colspan="4"></td></tr></tbody></table></div>`, orientation, branch);
 }
 
 // ─────────────── مستند حجز (تفصيلي / إجمالي) ───────────────

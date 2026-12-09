@@ -24,6 +24,15 @@ export function OrderReservationsPanel({ orderId }: { orderId: string }) {
             <div className="bg-emerald-50 rounded p-1.5">المحولة إلى بيع: <b>{unit(s.sold)}</b></div>
             <div className="bg-amber-50 rounded p-1.5">المتبقي للتجهيز: <b>{unit(s.remaining)}</b></div>
           </div>
+          {s.perLine.length > 0 && (
+            <table className="w-full border text-[11px]" data-testid="order-line-reservations">
+              <thead className="bg-slate-100"><tr><th className="p-1">#</th><th>الخامة</th><th>اللون</th><th>المطلوب</th><th>المحجوز (أتواب)</th><th>المباع</th><th>المتبقي</th></tr></thead>
+              <tbody>{s.perLine.map((l) => (
+                <tr key={l.id} className="border-t"><td className="p-1 text-center">{l.lineNo}</td><td>{l.materialName} {l.dsam}</td><td>{l.colorName} {l.colorCode}</td>
+                  <td className="font-mono">{n2(l.ordered)} {l.unit === 'kg' ? 'كجم' : 'م'}</td><td className="font-mono">{n2(l.reserved)} ({l.reservedRolls})</td><td className="font-mono">{n2(l.sold)}</td>
+                  <td className={`font-mono font-bold ${l.remaining > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>{n2(l.remaining)}</td></tr>))}</tbody>
+            </table>)}
+          {s.unassigned.rolls > 0 && <p className="text-amber-700">{s.unassigned.rolls} توب محجوز غير مرتبط بسطر معيّن (لا يطابق خامة/لون أي سطر) — اربطه من شاشة الحجز.</p>}
           {(s.over.meters || s.over.kg) && <p className="text-rose-700 font-bold">تنبيه: الكمية المحجوزة والمباعة تتجاوز المطلوب في الأوردر.</p>}
           <div className="flex flex-wrap gap-1.5 items-center">
             {s.reservations.map((r) => (
