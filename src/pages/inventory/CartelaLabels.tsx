@@ -190,6 +190,18 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
   /** بعد إنشاء كارتيلة مرتبطة: سؤال إنشاء كارتيلات بقية ألوان نفس كود الدسان (يُسأل دائماً). */
   const [siblingPrompt, setSiblingPrompt] = useState<{ cartelaId: string; data: SiblingColorsResult; picked: Set<string> } | null>(null);
   const [siblingBusy, setSiblingBusy] = useState(false);
+  // ألوان جديدة ظهرت بشجرة التصنيف/المخزون بعد إنشاء الكارتيلة ولم تُضف لها بعد
+  const [pendingColors, setPendingColors] = useState<{ cartelaId: string; data: SiblingColorsResult } | null>(null);
+  const [pendingDismissed, setPendingDismissed] = useState<string | null>(null);
+  useEffect(() => {
+    setPendingColors(null);
+    if (!selectedId) return;
+    let cancelled = false;
+    listSiblingColors(selectedId)
+      .then((d) => { if (!cancelled && d.linked && d.candidates.length > 0) setPendingColors({ cartelaId: selectedId, data: d }); })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [selectedId]);
   const [selectedCartelaIds, setSelectedCartelaIds] = useState<Set<string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState<PrintMode | null>(null);
   /** معاينة الطباعة الجماعية قبل الإرسال (ملاحظة بشير). */
@@ -626,6 +638,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
           : t('siblings.created', { count: res.created.length }),
       });
       setSiblingPrompt(null);
+      setPendingColors(null);
     } catch (e) {
       showToast({ type: 'error', message: e instanceof Error ? e.message : t('siblings.failed') });
     } finally {
@@ -1698,6 +1711,16 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
         </aside>
       </div>
 
+      {pendingColors && pendingColors.cartelaId === selectedId && pendingDismissed !== selectedId && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900" role="status">
+          <span className="font-bold">{t('siblings.pendingBanner', { count: pendingColors.data.candidates.length })}</span>
+          <button type="button" className="ms-auto rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-bold text-white"
+            onClick={() => setSiblingPrompt({ cartelaId: pendingColors.cartelaId, data: pendingColors.data, picked: new Set(pendingColors.data.candidates.map((c) => `${c.itemId}|${c.colorId}`)) })}>
+            {t('siblings.pendingReview')}
+          </button>
+          <button type="button" className="rounded-lg border border-amber-300 px-3 py-1.5 text-xs" onClick={() => setPendingDismissed(selectedId)}>{t('siblings.pendingLater')}</button>
+        </div>
+      )}
       {selectedId && (
         <CartelaColorSwatchesPanel cartelaId={selectedId} serialNo={form.serialNo} />
       )}
@@ -1710,6 +1733,12 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
             <h3 className="text-base font-bold text-slate-900">{t('siblings.title')}</h3>
             <p className="text-sm text-slate-600">
               {t('siblings.question', { count: siblingPrompt.data.candidates.length, code: siblingPrompt.data.designCode || '—' })}
+            </p>
+            <p className="text-xs text-slate-500">
+              {t('siblings.sourceSummary', {
+                stock: siblingPrompt.data.candidates.filter((c) => c.source === 'STOCK').length,
+                tree: siblingPrompt.data.candidates.filter((c) => c.source !== 'STOCK').length,
+              })}
             </p>
             <div className="flex items-center justify-between text-xs">
               <button
@@ -1747,6 +1776,9 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                     />
                     <span className="font-bold">{c.colorName || c.colorCode}</span>
                     {c.colorCode && <span className="font-mono text-xs text-slate-500" dir="ltr">{c.colorCode}</span>}
+                    <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${c.source === 'STOCK' ? 'bg-emerald-100 text-emerald-800' : 'bg-sky-100 text-sky-800'}`}>
+                      {c.source === 'STOCK' ? t('siblings.badgeStock') : t('siblings.badgeTree')}
+                    </span>
                     <span className="ms-auto text-xs text-slate-500">{c.itemName}</span>
                   </label>
                 );

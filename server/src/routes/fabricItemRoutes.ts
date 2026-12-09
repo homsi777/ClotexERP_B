@@ -307,10 +307,11 @@ export const fabricItemRoutes: FastifyPluginAsync = async (app) => {
          LEFT JOIN roll_colors rc ON rc.color_id = fc.id
          LEFT JOIN fabric_item_variants fiv
                 ON fiv.item_id = $2 AND fiv.company_id = $1 AND fiv.color_id = fc.id
-        WHERE fc.id IN (
+        WHERE fc.is_active
+          AND fc.id IN (
                 SELECT color_id FROM roll_colors
                 UNION
-                SELECT color_id FROM fabric_item_variants WHERE item_id = $2 AND company_id = $1
+                SELECT color_id FROM fabric_item_variants WHERE item_id = $2 AND company_id = $1 AND is_active
               )
         ORDER BY fc.name_ar ASC`,
       [companyId, id],

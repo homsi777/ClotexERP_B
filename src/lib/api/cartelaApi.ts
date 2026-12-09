@@ -280,6 +280,9 @@ export interface SiblingColor {
   colorId: string;
   colorCode: string | null;
   colorName: string | null;
+  /** STOCK = لون بأتواب متاحة بالمخزون؛ TREE = لون فعّال بشجرة التصنيف فقط */
+  source?: 'STOCK' | 'TREE';
+  stockRolls?: number;
 }
 export interface SiblingColorsResult {
   linked: boolean;

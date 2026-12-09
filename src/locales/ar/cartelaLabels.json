@@ -231,5 +231,11 @@
   "header.libraryTitle": "مكتبة الكارتيلات",
   "header.librarySubtitle": "سجل كل الكارتيلات: بحث ومعاينة وطباعة فردية وجماعية وتعديل.",
   "registry.bulkPreview": "معاينة المحدد",
-  "registry.bulkPreviewTitle": "معاينة الطباعة الجماعية ({{count}} لصاقة)"
+  "registry.bulkPreviewTitle": "معاينة الطباعة الجماعية ({{count}} لصاقة)",
+  "siblings.pendingBanner": "أُضيف {{count}} لون جديد لهذه الخامة (بشجرة التصنيف/المخزون) ولم يُضف للكارتيلة بعد.",
+  "siblings.pendingReview": "مراجعة وإضافة",
+  "siblings.pendingLater": "لاحقاً",
+  "siblings.sourceSummary": "{{stock}} لون من المخزون · {{tree}} لون من شجرة التصنيف (الفعّالة فقط)",
+  "siblings.badgeStock": "بالمخزون",
+  "siblings.badgeTree": "من الشجرة"
 }

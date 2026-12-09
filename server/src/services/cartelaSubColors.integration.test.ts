@@ -42,6 +42,10 @@ test('الألوان الأخرى لنفس الخامة تُضاف كألوان 
       `INSERT INTO fabric_item_variants(id,company_id,item_id,color_id,variant_code) VALUES ($1,$3,$4,$2,'VC-3'),($5,$3,$4,$6,'VC-4')`,
       [variants[2], colors[2], company, item2, randomUUID(), colors[3]],
     );
+    // لون معطَّل (غير فعّال) بفاريانت فعّال على نفس الخامة: لا يُقترح أبداً (حالة V1002 بالإنتاج)
+    const dead = randomUUID();
+    await q("INSERT INTO fabric_colors(id,name_ar,color_code,is_active) VALUES ($1,'ميت','V1002',false)", [dead]);
+    await q("INSERT INTO fabric_item_variants(id,company_id,item_id,color_id,variant_code) VALUES ($1,$2,$3,$4,'VC-DEAD')", [randomUUID(), company, item, dead]);
     // الكارتيلة المصدر: مرتبطة بالخامة الأولى ولونها لبني (فاريانت 0)
     const cartela = randomUUID();
     await q(

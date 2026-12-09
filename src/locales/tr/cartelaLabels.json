@@ -231,5 +231,11 @@
   "header.libraryTitle": "Kartela Kütüphanesi",
   "header.librarySubtitle": "Tüm kartelaların kaydı: arama, önizleme, tek ve toplu yazdırma, düzenleme.",
   "registry.bulkPreview": "Seçilenleri önizle",
-  "registry.bulkPreviewTitle": "Toplu baskı önizlemesi ({{count}} etiket)"
+  "registry.bulkPreviewTitle": "Toplu baskı önizlemesi ({{count}} etiket)",
+  "siblings.pendingBanner": "Bu kumaş için {{count}} yeni renk eklendi ve henüz kartelaya eklenmedi.",
+  "siblings.pendingReview": "İncele ve ekle",
+  "siblings.pendingLater": "Daha sonra",
+  "siblings.sourceSummary": "{{stock}} renk stoktan · {{tree}} renk sınıflandırma ağacından (yalnızca aktif)",
+  "siblings.badgeStock": "Stokta",
+  "siblings.badgeTree": "Ağaçtan"
 }

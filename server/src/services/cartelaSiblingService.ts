@@ -15,6 +15,9 @@ export type SiblingCandidate = {
   colorId: string;
   colorCode: string | null;
   colorName: string | null;
+  /** STOCK = للون أتواب متاحة بالمخزون الآن؛ TREE = لون فعّال في شجرة التصنيف (فاريانت) بلا أتواب حالياً. */
+  source: 'STOCK' | 'TREE';
+  stockRolls: number;
 };
 
 export type SiblingResult = {
@@ -58,6 +61,9 @@ async function computeCandidates(db: Db, companyId: string, source: Record<strin
   // ألوان الخامات: فاريانتات مسجّلة + ألوان أتواب فعلية (قد لا يكون لها فاريانت بعد).
   const colors = await db.query(
     `SELECT x.item_id, x.color_id, fc.color_code, fc.name_ar,
+            (SELECT COUNT(*)::int FROM fabric_rolls r2
+              WHERE r2.company_id = $1 AND r2.item_id = x.item_id AND r2.color_id = x.color_id
+                AND r2.status IN ('AVAILABLE','RESERVED')) AS stock_rolls,
             (EXISTS (
               SELECT 1 FROM fabric_item_variants v
                 JOIN cartela_labels cl ON cl.fabric_variant_id = v.id
@@ -72,8 +78,9 @@ async function computeCandidates(db: Db, companyId: string, source: Record<strin
          UNION
          SELECT r.item_id, r.color_id FROM fabric_rolls r
           WHERE r.company_id = $1 AND r.item_id = ANY($2::uuid[]) AND r.color_id IS NOT NULL
+            AND r.status IN ('AVAILABLE','RESERVED')
        ) x
-       JOIN fabric_colors fc ON fc.id = x.color_id
+       JOIN fabric_colors fc ON fc.id = x.color_id AND fc.is_active
       ORDER BY fc.color_code NULLS LAST, fc.name_ar`,
     [companyId, itemIds, source.id],
   );
@@ -93,7 +100,10 @@ async function computeCandidates(db: Db, companyId: string, source: Record<strin
       colorId: c.color_id as string,
       colorCode: (c.color_code as string | null) ?? null,
       colorName: (c.name_ar as string | null) ?? null,
-    }));
+      source: Number(c.stock_rolls) > 0 ? ('STOCK' as const) : ('TREE' as const),
+      stockRolls: Number(c.stock_rolls) || 0,
+    }))
+    .sort((a, b) => (a.source === b.source ? 0 : a.source === 'STOCK' ? -1 : 1));
   return { linked: true, designCode, candidates };
 }
 
