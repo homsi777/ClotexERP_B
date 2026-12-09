@@ -2133,6 +2133,16 @@ export async function voidSalesInvoice(
     throw Object.assign(new Error('يمكن إلغاء الفواتير المؤكدة فقط'), { code: 'INVALID_STATE' });
   }
 
+  // فاتورة مرتبطة بحجز: لا نُرجع بضاعة للمخزون/الحجز إن وُجد مرتجع مؤكد أو حركة لاحقة على أي توب
+  // (نفس فحص بصمة المخزون المستعمل لتعديل الفاتورة المؤكدة) — الإبطال يُرفض كاملاً بلا أثر جزئي.
+  if (inv.stock_reservation_id) {
+    const safe = await checkConfirmedSalesInvoiceEditable(client, companyId, invoiceId);
+    if (!safe.ok) {
+      const why = [...new Set(safe.blocks.map((b) => (b.barcode ? `${b.barcode}: ${b.reason}` : b.reason)))].slice(0, 5).join(' | ');
+      throw Object.assign(new Error(`لا يمكن إلغاء الفاتورة ${inv.invoice_no} المرتبطة بحجز — ${why}`), { code: 'INVALID_STATE', blocks: safe.blocks });
+    }
+  }
+
   const lines = await client.query(`SELECT * FROM sales_invoice_lines WHERE invoice_id=$1 AND company_id=$2`, [
     invoiceId,
     companyId,

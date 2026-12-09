@@ -1,6 +1,6 @@
 import type { FabricRollDto } from '../api/fabricRollsApi';
 import { displayImportedColorCode, displayImportedColorName } from '../importDisplay';
-import { getRollLengthMeters } from '../inventory/rollAvailability';
+import { getRollLengthMeters, summarizeRollAvailability } from '../inventory/rollAvailability';
 import { clampFontScale } from './inventoryPrintSettings';
 
 const esc = (s: unknown) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -48,6 +48,8 @@ export function renderInventoryRollsThermal78(o: ThermalStatementOptions): { htm
   const totalM = o.rolls.filter((r) => r.entry_basis !== 'WEIGHT').reduce((a, r) => a + getRollLengthMeters(r), 0);
   const allWeight = o.rolls.length > 0 && o.rolls.every((r) => r.entry_basis === 'WEIGHT');
   const totalKg = o.rolls.reduce((a, r) => a + kgOf(r), 0);
+  const av = summarizeRollAvailability(o.rolls);
+  const avLine = (k: 'reserved' | 'available') => (allWeight ? `${fmt(av.kg[k], 1)} kg` : `${fmt(av.meters[k])} m`);
   const warehouses = new Set(o.rolls.map((r) => String(r.warehouse_name ?? '')));
   const summary = o.summary === true;
   const summaryHtml = `<div class="sh"><span>اللون</span><span>الأتواب</span><span>الأمتار</span></div>` + groups.map((g) => {
@@ -118,6 +120,7 @@ ${o.searchQuery ? `<div><span>البحث</span><span>${esc(o.searchQuery)}</span
 </div>
 ${rollsHtml || '<p style="text-align:center;font-size:9pt">لا أتواب.</p>'}
 <div class="grand"><div class="t">الإجمالي العام — ${totalRolls.toLocaleString('en')} توب</div><div class="v">${allWeight ? `${fmt(totalKg, 1)} kg` : `${fmt(totalM)} m`}</div>${!allWeight && totalKg > 0 ? `<div class="k">${fmt(totalKg, 1)} كغ</div>` : ''}</div>
+<div class="grand"><div class="t">محجوز (لا يُباع) — ${av.rolls.reserved.toLocaleString('en')} توب: ${avLine('reserved')}</div><div class="t">المتاح للبيع — ${av.rolls.available.toLocaleString('en')} توب: ${avLine('available')}</div></div>
 <div class="foot">${o.footer?.location ? `<div>${esc(o.footer.location)}</div>` : ''}${o.footer?.phone ? `<div class="ph">${esc(o.footer.phone)}</div>` : ''}${o.footer?.slogan ? `<div style="margin-top:${1.5 * s}mm">${esc(o.footer.slogan)}</div>` : ''}${!o.footer ? esc(o.brandName ?? 'CLOTEX') : ''}</div>
 </div></body></html>`;
   return { html, heightMm };

@@ -5,7 +5,7 @@ import { authenticateRequest, canPrice, userCan } from '../middleware/auth.js';
 import { getAvailability } from '../services/inventoryAvailabilityService.js';
 import { sendError } from '../middleware/errorHandler.js';
 import {
-  addNote, addRolls, adoptDraftSale, getLegacyDetail, assignRollToOrderLine, cancelReservation, requestCancellation, getInvoiceFinance, listNotifications, markNotificationRead, sendBackToWarehouse, sendToAccounting, startProcessing,
+  addNote, addRolls, adoptDraftSale, adoptOrderHolds, getLegacyDetail, assignRollToOrderLine, cancelReservation, requestCancellation, getInvoiceFinance, listNotifications, markNotificationRead, sendBackToWarehouse, sendToAccounting, startProcessing,
   createReservation, extendReservation, getOrderReservationSummary, getReservationDetail, getRollReservationInfo,
   linkOrder, listReservations, removeRolls, reservationCreateSchema, reservationUpdateSchema, RESERVATION_STATUSES, updateReservation,
 } from '../services/stockReservationService.js';
@@ -265,6 +265,15 @@ export const stockReservationRoutes: FastifyPluginAsync = async (app) => {
     const invoiceId = (req.params as { invoiceId: string }).invoiceId;
     if (!uuid.safeParse(invoiceId).success) return sendError(reply, 400, 'معرّف غير صالح', 'VALIDATION');
     try { return { ok: true, data: await tx((c) => adoptDraftSale(c, companyId, sub, invoiceId)) }; }
+    catch (e) { return handle(reply, e); }
+  });
+
+  // تحويل حجوزات سطور أوردر قديمة إلى حجز مُدار (نفس الأتواب والأقفال)
+  app.post('/adopt-order/:orderId', async (req, reply) => {
+    const { companyId, sub } = req.user!;
+    const orderId = (req.params as { orderId: string }).orderId;
+    if (!uuid.safeParse(orderId).success) return sendError(reply, 400, 'معرّف غير صالح', 'VALIDATION');
+    try { return { ok: true, data: await tx((c) => adoptOrderHolds(c, companyId, sub, orderId)) }; }
     catch (e) { return handle(reply, e); }
   });
 

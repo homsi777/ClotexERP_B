@@ -5,7 +5,7 @@ import {
   displayImportedColorName,
   displayInventoryMaterialCode,
 } from '../importDisplay';
-import { getRollLengthMeters } from '../inventory/rollAvailability';
+import { getRollLengthMeters, summarizeRollAvailability } from '../inventory/rollAvailability';
 import { documentFooterStyles, renderDocumentFooterHtml } from './renderDocumentFooter';
 import i18n from '../../i18n/config';
 
@@ -86,6 +86,7 @@ export function renderInventoryRollsAuditA4Html(opts: {
   // المُدخلة بالوزن: لا أمتار فعلية، فلا تدخل مجموع الأمتار
   const totalMeters = rolls.filter((roll) => roll.entry_basis !== 'WEIGHT').reduce((sum, roll) => sum + getRollLengthMeters(roll), 0);
   const totalKg = rolls.reduce((sum, roll) => sum + rollWeightKg(roll), 0);
+  const avail = summarizeRollAvailability(rolls);
 
   const subtitle = searchQuery
     ? t('inventoryAudit.searchResults', { query: searchQuery })
@@ -418,6 +419,18 @@ export function renderInventoryRollsAuditA4Html(opts: {
             <td class="cell center" colspan="7">${t('inventoryAudit.totalWithCount', { count: rolls.length.toLocaleString('en-US') })}</td>
             <td class="cell num">${formatAr(totalMeters)}</td>
             <td class="cell num">${formatAr(totalKg)}</td>
+            <td class="cell" colspan="2"></td>
+          </tr>
+          <tr class="summary-row">
+            <td class="cell center" colspan="7">منها محجوز (${avail.rolls.reserved.toLocaleString('en-US')} توب) — لا يُباع</td>
+            <td class="cell num">${formatAr(avail.meters.reserved)}</td>
+            <td class="cell num">${formatAr(avail.kg.reserved)}</td>
+            <td class="cell" colspan="2"></td>
+          </tr>
+          <tr class="summary-row">
+            <td class="cell center" colspan="7">المتاح للبيع (${avail.rolls.available.toLocaleString('en-US')} توب)</td>
+            <td class="cell num">${formatAr(avail.meters.available)}</td>
+            <td class="cell num">${formatAr(avail.kg.available)}</td>
             <td class="cell" colspan="2"></td>
           </tr>
         </tbody>

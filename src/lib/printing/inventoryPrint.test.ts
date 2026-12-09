@@ -101,3 +101,11 @@ test('auto-generated internal codes (AUTO-YARN-…) are never shown as material 
   assert.equal(resolveDisplayMaterialCode({ internalCode: 'AUTO-YARN-xdff29c12' }), '');
   assert.equal(resolveDisplayMaterialCode({ internalCode: 'K22' }), 'K22');
 });
+
+test('thermal statement: reserved rolls are split out of the available total', () => {
+  const rs = [roll('A1', 70, 'خاكي', 'K1'), roll('A2', 30, 'خاكي', 'K1', { status: 'RESERVED' } as Partial<FabricRollDto>)];
+  const { html } = renderInventoryRollsThermal78({ rolls: rs, searchQuery: 'A', warehouseLabel: 'x' });
+  assert.match(html, /محجوز \(لا يُباع\) — 1 توب: 30\.00 m/);
+  assert.match(html, /المتاح للبيع — 1 توب: 70\.00 m/);
+  assert.ok(html.includes('100.00'), 'الفعلي 100');
+});

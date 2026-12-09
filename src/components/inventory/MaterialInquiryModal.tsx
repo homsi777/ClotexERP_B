@@ -7,6 +7,7 @@ import { getFabricItem, listFabricItems, type ApiFabricItem } from '../../lib/ap
 import { ApiRequestError } from '../../lib/api/client';
 import { lookupCartelaScan, type CartelaColorLookupResult } from '../../lib/api/cartelaColorApi';
 import { InventoryPrintOptionsModal, type InventoryPrintContext } from './InventoryPrintOptionsModal';
+import { summarizeRollAvailability, type RollAvailabilitySummary } from '../../lib/inventory/rollAvailability';
 import { ClassificationFilter, EMPTY_CLASS_FILTER, type ClassFilter } from './ClassificationFilter';
 import { ColorInventoryStickersModal } from './ColorInventoryStickersModal';
 
@@ -15,7 +16,7 @@ type Props = {
   onClose: () => void;
 };
 
-type Bucket = { key: string; label: string; rollCount: number; totalMeters: number };
+type Bucket = { key: string; label: string; rollCount: number; totalMeters: number; av: RollAvailabilitySummary };
 
 /** حد عرض للحفاظ على سرعة ووضوح البطاقة عند بحث واسع (مثل اسم لون يطابق عشرات الخامات). */
 const MAX_GROUPS_SHOWN = 12;
@@ -28,22 +29,28 @@ type MaterialGroup = {
   byCode: Bucket[];
   byColor: Bucket[];
   rolls: FabricRollDto[];
+  av: RollAvailabilitySummary;
 };
 
 /** أمتار فعلية فقط: الأتواب المُدخلة بالوزن لا تُحتسب أمتاراً (طولها مشتق). */
 const rollMeters = (roll: FabricRollDto) => (roll.entry_basis === 'WEIGHT' ? 0 : Number.parseFloat(roll.length_m ?? '0') || 0);
 
 function buildBuckets(rolls: FabricRollDto[], pick: (roll: FabricRollDto) => string): Bucket[] {
-  const map = new Map<string, Bucket>();
+  const groups = new Map<string, FabricRollDto[]>();
   for (const roll of rolls) {
     const label = pick(roll);
-    const current = map.get(label) ?? { key: label, label, rollCount: 0, totalMeters: 0 };
-    current.rollCount += 1;
-    current.totalMeters += rollMeters(roll);
-    map.set(label, current);
+    const list = groups.get(label) ?? [];
+    list.push(roll);
+    groups.set(label, list);
   }
-  return [...map.values()].sort((a, b) => b.totalMeters - a.totalMeters);
+  const out: Bucket[] = [...groups.entries()].map(([label, list]) => ({
+    key: label, label, rollCount: list.length, totalMeters: list.reduce((a, x) => a + rollMeters(x), 0), av: summarizeRollAvailability(list),
+  }));
+  return out.sort((a, b) => b.totalMeters - a.totalMeters);
 }
+
+/** رقم الكمية الظاهر: أمتار، وإن كانت كلها أتواب وزن فبالكيلو. */
+const qty = (m: number, kg: number) => (m > 0 || kg <= 0 ? `${m.toFixed(2)} م` : `${kg.toFixed(1)} كغ`);
 
 export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
   const { t } = useTranslation('materialInquiry');
@@ -141,6 +148,8 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
       // بداية قراءة جديدة بعد قراءة سابقة: استبدال النص القديم بالكامل.
       e.currentTarget.select();
       scannedRef.current = false;
+      requestIdRef.current += 1;
+      setRolls([]); setItems([]); setCartela(null); setSearched(false); setLoading(false);
       burstRef.current = 0;
     }
     burstRef.current = gap < 60 ? burstRef.current + 1 : 1;
@@ -249,6 +258,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
         name,
         rollCount: groupRolls.length,
         totalMeters: groupRolls.reduce((sum, r) => sum + rollMeters(r), 0),
+        av: summarizeRollAvailability(groupRolls),
         byCode: buildBuckets(groupRolls, (r) => displayItemCode(r.internal_code, r.supplier_code_item).trim() || '—'),
         byColor: buildBuckets(groupRolls, (r) => (r.color_name_ar ?? '').trim() || t('material.noColor')),
         rolls: groupRolls,
@@ -480,6 +490,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
                 <div><span className="text-slate-500">{t('roll.code')}: </span><span className="font-mono font-bold">{displayItemCode(exactRoll.internal_code, exactRoll.supplier_code_item) || '—'}</span></div>
                 <div><span className="text-slate-500">{t('roll.color')}: </span><span className="font-bold">{exactRoll.color_name_ar || '—'}</span></div>
                 <div><span className="text-slate-500">{t('roll.meters')}: </span><span className="font-mono font-bold">{exactRoll.entry_basis === 'WEIGHT' ? '—' : rollMeters(exactRoll).toFixed(2)}</span></div>
+                <div><span className="text-slate-500">{t('roll.status')}: </span><span className={`font-bold ${exactRoll.status === 'RESERVED' ? 'text-amber-700' : 'text-emerald-700'}`}>{exactRoll.status === 'RESERVED' ? 'محجوز — غير متاح للبيع' : exactRoll.status === 'AVAILABLE' ? 'متاح للبيع' : exactRoll.status}</span></div>
                 <div><span className="text-slate-500">{t('roll.warehouse')}: </span><span className="font-bold">{exactRoll.warehouse_name || '—'}</span></div>
               </div>
             </section>
@@ -529,9 +540,11 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
               {materials.slice(0, MAX_GROUPS_SHOWN).map((group) => (
                 <div key={group.name} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
                   <h5 className="text-base font-black text-slate-900">{group.name}</h5>
-                  <p className="mt-0.5 text-sm font-bold text-emerald-800">
-                    {t('material.totals', { count: group.rollCount, meters: group.totalMeters.toFixed(2) })}
-                  </p>
+                  <div className="mt-1 grid grid-cols-3 gap-2 text-center text-xs font-bold" data-testid="inquiry-availability">
+                    <div className="rounded-lg bg-slate-100 px-2 py-1.5 text-slate-800">الفعلي في المخزن<div className="font-mono text-sm">{group.av.rolls.physical} توب · {qty(group.av.meters.physical, group.av.kg.physical)}</div></div>
+                    <div className="rounded-lg bg-amber-50 px-2 py-1.5 text-amber-800">محجوز (لا يُباع)<div className="font-mono text-sm">{group.av.rolls.reserved} توب · {qty(group.av.meters.reserved, group.av.kg.reserved)}</div></div>
+                    <div className="rounded-lg bg-emerald-50 px-2 py-1.5 text-emerald-800">المتاح للبيع<div className="font-mono text-sm">{group.av.rolls.available} توب · {qty(group.av.meters.available, group.av.kg.available)}</div></div>
+                  </div>
 
                   <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <BucketTable
@@ -675,7 +688,7 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
                   <p className="mb-2 text-xs font-black text-indigo-700">
                     {t('detail.allStockTitle', {
                       count: allStockRolls.length,
-                      meters: allStockRolls.reduce((sum, r) => sum + rollMeters(r), 0).toFixed(2),
+                      meters: summarizeRollAvailability(allStockRolls).meters.available.toFixed(2),
                     })}
                   </p>
                   {allStockRolls.length === 0 ? (
@@ -747,6 +760,8 @@ const BucketTable: React.FC<{
           <th className="px-2 py-1 text-right">{firstColLabel}</th>
           <th className="px-2 py-1 text-right">{rollsLabel}</th>
           <th className="px-2 py-1 text-right">{metersLabel}</th>
+          <th className="px-2 py-1 text-right text-amber-700">محجوز</th>
+          <th className="px-2 py-1 text-right text-emerald-700">متاح</th>
         </tr>
       </thead>
       <tbody>
@@ -760,7 +775,9 @@ const BucketTable: React.FC<{
           >
             <td className={`px-2 py-1.5 text-slate-800 font-bold ${mono ? 'font-mono' : ''}`}>{bucket.label}</td>
             <td className="px-2 py-1.5 font-mono text-slate-600">{bucket.rollCount}</td>
-            <td className="px-2 py-1.5 font-mono text-slate-600">{bucket.totalMeters.toFixed(2)}</td>
+            <td className="px-2 py-1.5 font-mono text-slate-600">{qty(bucket.av.meters.physical, bucket.av.kg.physical)}</td>
+            <td className="px-2 py-1.5 font-mono text-amber-700">{qty(bucket.av.meters.reserved, bucket.av.kg.reserved)}</td>
+            <td className="px-2 py-1.5 font-mono font-bold text-emerald-700">{qty(bucket.av.meters.available, bucket.av.kg.available)}</td>
           </tr>
         ))}
       </tbody>

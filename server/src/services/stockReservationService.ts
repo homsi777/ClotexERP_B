@@ -581,6 +581,33 @@ export async function adoptDraftSale(db: PoolClient, company: string, user: stri
   return { id: res.id as string, reservationNo: no, invoiceNo: inv.invoice_no as string };
 }
 
+/**
+ * تحويل حجوزات سطور أوردر قديمة (CUSTOMER_ORDER_LINE) إلى حجز مُدار واحد للأوردر:
+ * نفس الأتواب ونفس قفل كل توب (يُنقل مالكه في الصف نفسه بلا فجوة)، ويُحفظ سطر الأوردر لكل توب.
+ */
+export async function adoptOrderHolds(db: PoolClient, company: string, user: string | null, orderId: string) {
+  const ord = (await db.query('SELECT id,order_no,customer_id FROM customer_orders WHERE company_id=$1 AND id=$2 FOR UPDATE', [company, orderId])).rows[0];
+  if (!ord) fail('الأوردر غير موجود', 'NOT_FOUND');
+  const holds = (await db.query(
+    `SELECT ir.id,ir.roll_id,ir.reference_id AS order_line_id FROM inventory_roll_reservations ir
+       JOIN customer_order_lines l ON l.id=ir.reference_id AND l.company_id=ir.company_id
+      WHERE ir.company_id=$1 AND ir.reference_type='CUSTOMER_ORDER_LINE' AND ir.released_at IS NULL AND l.order_id=$2
+      ORDER BY ir.roll_id FOR UPDATE OF ir`, [company, orderId])).rows;
+  if (!holds.length) fail('لا أتواب محجوزة على سطور هذا الأوردر');
+  const no = await generateSequentialDocumentNo(db, company, 'STOCK_RESERVATION');
+  const res = (await db.query(
+    `INSERT INTO stock_reservations(company_id,reservation_no,customer_id,customer_order_id,external_ref,status,notes,created_by_user_id,updated_by_user_id)
+     VALUES($1,$2,$3,$4,$5,'RESERVED',$6,$7,$7) RETURNING id`,
+    [company, no, ord.customer_id, orderId, `أوردر ${ord.order_no}`, `محوّل من حجز سطور الأوردر ${ord.order_no}`, user])).rows[0];
+  let seq = 0;
+  for (const h of holds) {
+    await db.query(`UPDATE inventory_roll_reservations SET reference_type='STOCK_RESERVATION',reference_id=$3,reference_no=$4 WHERE id=$1 AND company_id=$2`, [h.id, company, res.id, no]);
+    await db.query('INSERT INTO stock_reservation_rolls(company_id,reservation_id,roll_id,seq,order_line_id,added_by_user_id) VALUES($1,$2,$3,$4,$5,$6)', [company, res.id, h.roll_id, ++seq, h.order_line_id, user]);
+  }
+  await logEvent(db, company, user, res.id, 'ADOPTED', { from: 'ORDER', orderNo: ord.order_no, rolls: holds.length });
+  return { id: res.id as string, reservationNo: no, orderNo: ord.order_no as string };
+}
+
 /** التوب محجوز لمن؟ (يُعرض في سجل الأتواب/البحث بالباركود حسب الصلاحيات). */
 export async function getRollReservationInfo(db: PoolClient, company: string, rollId: string) {
   const r = (await db.query(

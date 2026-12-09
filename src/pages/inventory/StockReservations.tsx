@@ -9,12 +9,12 @@ import { listCustomers, type ApiCustomer } from '../../lib/api/customersApi';
 import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
 import { bulkLookupRolls, listFabricRolls, type FabricRollDto } from '../../lib/api/fabricRollsApi';
 import {
-  STATUS_COLOR, STATUS_LABEL, adoptDraftSale, addReservationNote, assignRollLine, cancelReservation, requestCancellation, getLegacyReservation, changeRolls, createReservation, extendReservation, getReservation, linkOrder, listReservations,
+  STATUS_COLOR, STATUS_LABEL, adoptDraftSale, adoptOrderHolds, addReservationNote, assignRollLine, cancelReservation, requestCancellation, getLegacyReservation, changeRolls, createReservation, extendReservation, getReservation, linkOrder, listReservations,
   orderSummary, searchOrders, sendBack, sendToAccounting, startProcessing, updateReservation,
   type OrderSummary, type ReservationDetail, type ReservationFilters, type ReservationRow, type ReservationSummary,
 } from '../../lib/api/stockReservationsApi';
 import { exportPrintHtmlToPdf, openDocumentPrintWindow } from '../../lib/printing/documentPrint';
-import { renderReservationDocsHtml, renderReservationsListHtml, type Orientation } from '../../lib/printing/renderReservationDocs';
+import { renderReservationDocsHtml, renderReservationsListHtml, ALL_LIST_COLS, LIST_COLUMNS, type ListColKey, type Orientation } from '../../lib/printing/renderReservationDocs';
 import { exportReservationExcel, exportReservationsListExcel } from '../../lib/reservationExport';
 
 const errMsg = (e: unknown) => (e instanceof ApiRequestError || e instanceof Error ? e.message : 'تعذّر تنفيذ العملية');
@@ -26,8 +26,8 @@ const FILTERS_KEY = 'clotex.reservations.filters';
 const PRINT_KEY = 'clotex.reservations.print';
 const STATUSES = Object.keys(STATUS_LABEL) as Array<keyof typeof STATUS_LABEL>;
 
-type Prefs = { orientation: Orientation; docMode: 'DETAILED' | 'SUMMARY' };
-const loadPrefs = (): Prefs => { try { return { orientation: 'portrait', docMode: 'DETAILED', ...(JSON.parse(localStorage.getItem(PRINT_KEY) ?? '{}') as Partial<Prefs>) }; } catch { return { orientation: 'portrait', docMode: 'DETAILED' }; } };
+type Prefs = { orientation: Orientation; docMode: 'DETAILED' | 'SUMMARY'; listCols: ListColKey[] };
+const loadPrefs = (): Prefs => { try { return { orientation: 'portrait', docMode: 'DETAILED', listCols: ALL_LIST_COLS, ...(JSON.parse(localStorage.getItem(PRINT_KEY) ?? '{}') as Partial<Prefs>) }; } catch { return { orientation: 'portrait', docMode: 'DETAILED', listCols: ALL_LIST_COLS }; } };
 
 /** يجلب تفاصيل عدة حجوزات (بالتوازي المحدود) لطباعة/تصدير جماعي. */
 async function loadDetails(ids: string[]): Promise<ReservationDetail[]> {
@@ -327,8 +327,9 @@ function Preview({ id, legacyKind, onClose, onChanged, onEdit, prefs, branch }: 
             {d.finance && <div><span className="text-slate-500">إجمالي المسودة:</span> <b>{n2(d.finance.total)} {d.finance.currency}</b></div>}
             {h.cancelReason && <div className="col-span-2 text-rose-700">سبب الإلغاء: {h.cancelReason}</div>}
           </div>
-          {legacy && <p className="text-xs bg-amber-50 border border-amber-200 rounded p-2">حجز قديم ({legacyKind === 'DRAFT_SALE' ? 'مسودة بيع حاجزة' : 'حجز سطور أوردر'}) — يُعرض كما هو دون تغيير رقمه أو روابطه. {legacyKind === 'DRAFT_SALE' ? 'للتعديل والإرسال للمحاسبة والإلغاء حوّله إلى حجز مُدار (نفس المسودة، بلا نسخ).' : 'يُدار هذا الحجز من شاشة الأوردر.'}</p>}
+          {legacy && <p className="text-xs bg-amber-50 border border-amber-200 rounded p-2">حجز قديم ({legacyKind === 'DRAFT_SALE' ? 'مسودة بيع حاجزة' : 'حجز سطور أوردر'}) — يُعرض كما هو دون تغيير رقمه أو روابطه. {legacyKind === 'DRAFT_SALE' ? 'للتعديل والإرسال للمحاسبة والإلغاء حوّله إلى حجز مُدار (نفس المسودة، بلا نسخ).' : 'للتعديل (إضافة/إزالة أتواب) والإرسال للمحاسبة والإلغاء حوّله إلى حجز مُدار — نفس الأتواب ونفس أسطر الأوردر.'}</p>}
           <div className="flex flex-wrap gap-1.5">
+            {legacy && legacyKind === 'ORDER' && <button disabled={busy} className={`${btn} bg-violet-600 text-white border-violet-600`} onClick={() => { if (window.confirm('تحويل حجوزات هذا الأوردر إلى حجز مُدار؟ تبقى نفس الأتواب محجوزة ولا تتغير أسطر الأوردر، ثم تقدر تعدّل الأتواب وترسلها للمحاسبة وتلغي من هنا.')) void run(async () => { const r = await adoptOrderHolds(h.id); showToast({ type: 'success', message: `صار الحجز ${r.reservationNo}` }); onClose(); }, 'تم التحويل'); }}>تحويل إلى حجز مُدار</button>}
             {legacy && legacyKind === 'DRAFT_SALE' && <button disabled={busy} className={`${btn} bg-violet-600 text-white border-violet-600`} onClick={() => { if (window.confirm('تحويل هذه المسودة إلى حجز مُدار؟ يبقى رقم المسودة وأتوابها كما هي ولا تُنشأ فاتورة جديدة.')) void run(async () => { const r = await adoptDraftSale(h.id); showToast({ type: 'success', message: `صار الحجز ${r.reservationNo}` }); onClose(); }, 'تم التحويل'); }}>تحويل إلى حجز مُدار</button>}
             {legacy && h.invoiceId && <Link className={`${btn} bg-white`} to={`/invoices/sales/${h.invoiceId}/edit`}>فتح المسودة</Link>}
             {active && warehouseEditable && <button className={`${btn} bg-white`} onClick={() => onEdit(d)}><Pencil size={13} /> تعديل / أتواب / ربط أوردر</button>}
@@ -352,7 +353,7 @@ function Preview({ id, legacyKind, onClose, onChanged, onEdit, prefs, branch }: 
                   const m = g.reduce((a, r) => a + (r.entryBasis === 'WEIGHT' ? 0 : r.lengthM), 0); const kg = g.reduce((a, r) => a + (r.entryBasis === 'WEIGHT' ? Number(r.weightKg ?? r.lengthM) : 0), 0);
                   return (
                     <React.Fragment key={gi}>
-                      {g.map((r) => <tr key={r.rollId} className="border-t"><td className="p-1 text-center">{r.seq}</td><td>{r.materialName}</td><td>{r.dsam}</td><td>{r.colorName} {r.colorCode ? `(${r.colorCode})` : ''}</td><td className="text-center">{r.lot ?? '—'}</td><td className="font-mono">{r.barcode}</td><td className="font-mono text-left" dir="ltr">{r.entryBasis === 'WEIGHT' ? '—' : n2(r.lengthM)}</td><td className="font-mono text-left" dir="ltr">{r.entryBasis === 'WEIGHT' ? n2(Number(r.weightKg ?? r.lengthM)) : '—'}</td><td className="text-center text-emerald-700">{r.sold ? 'مباع' : ''}{h.orderId && !legacy && !r.sold && lines.length > 0 && <select className="border rounded text-[11px] max-w-[9rem]" value={r.orderLineId ?? ''} onChange={(e) => void run(() => assignRollLine(h.id, r.rollId, e.target.value || null), 'تم ربط التوب بالسطر')}><option value="">— سطر الأوردر —</option>{lines.map((l) => <option key={l.id} value={l.id}>{l.lineNo}. {l.materialName} {l.colorName || l.colorCode}</option>)}</select>}</td></tr>)}
+                      {g.map((r) => <tr key={r.rollId} className="border-t"><td className="p-1 text-center">{r.seq}</td><td>{r.materialName}</td><td>{r.dsam}</td><td>{r.colorName} {r.colorCode ? `(${r.colorCode})` : ''}</td><td className="text-center">{r.lot ?? '—'}</td><td className="font-mono">{r.barcode}</td><td className="font-mono text-left" dir="ltr">{r.entryBasis === 'WEIGHT' ? '—' : n2(r.lengthM)}</td><td className="font-mono text-left" dir="ltr">{r.entryBasis === 'WEIGHT' ? n2(Number(r.weightKg ?? r.lengthM)) : '—'}</td><td className="text-center text-emerald-700">{r.sold ? 'مباع' : ''}{h.orderId && !legacy && !r.sold && lines.length > 0 && (() => { const sel = lines.find((l) => l.id === r.orderLineId); const full = (l: (typeof lines)[number]) => `${l.lineNo}. ${l.materialName}${l.dsam ? ` — ${l.dsam}` : ''} — ${l.colorName || l.colorCode || 'بدون لون'}${l.colorCode && l.colorName ? ` (${l.colorCode})` : ''} — ${l.ordered} ${l.unit === 'kg' ? 'كغ' : 'م'}`; return <div className="min-w-[12rem] text-start"><select className="border rounded text-xs w-full" value={r.orderLineId ?? ''} onChange={(e) => void run(() => assignRollLine(h.id, r.rollId, e.target.value || null), 'تم ربط التوب بالسطر')}><option value="">— سطر الأوردر —</option>{lines.map((l) => <option key={l.id} value={l.id}>{full(l)}</option>)}</select>{sel && <div className="mt-0.5 text-[10px] leading-tight text-slate-600 whitespace-normal break-words" data-testid="line-full">{full(sel)} · المتبقي {sel.remaining}</div>}</div>; })()}</td></tr>)}
                       <tr className="bg-slate-100 font-bold"><td colSpan={6} className="p-1">إجمالي {g[0].materialName} — {g[0].colorName} ({g.length} توب)</td><td className="font-mono text-left" dir="ltr">{n2(m)}</td><td className="font-mono text-left" dir="ltr">{n2(kg)}</td><td /></tr>
                     </React.Fragment>);
                 })}
@@ -429,8 +430,8 @@ export const StockReservations = () => {
   const noteOf = (scope: 'ALL' | 'SELECTED') => (scope === 'SELECTED' ? `الحجوزات المحددة (${selected.size})` : Object.keys(filters).some((k) => k !== 'sort' && (filters as Record<string, unknown>)[k]) ? 'نتائج الفلاتر الحالية' : 'كل الحجوزات');
 
   const guard = async (fn: () => Promise<void>) => { setPrintBusy(true); try { await fn(); } catch (e) { showToast({ type: 'error', message: errMsg(e) }); } finally { setPrintBusy(false); } };
-  const listPrint = (scope: 'ALL' | 'SELECTED') => { const rows = target(scope); if (!rows.length) return showToast({ type: 'info', message: 'لا حجوزات' }); const sm = summary ?? ({} as ReservationSummary); openDocumentPrintWindow(renderReservationsListHtml(rows, { ...sm, customers: new Set(rows.map((r) => r.customerId)).size }, noteOf(scope), 'landscape', branch), 'قائمة حجوزات البضاعة'); };
-  const listPdf = (scope: 'ALL' | 'SELECTED') => guard(async () => { const rows = target(scope); await exportPrintHtmlToPdf(renderReservationsListHtml(rows, { ...(summary as ReservationSummary), customers: new Set(rows.map((r) => r.customerId)).size }, noteOf(scope), 'landscape', branch), 'قائمة_حجوزات_البضاعة'); });
+  const listPrint = (scope: 'ALL' | 'SELECTED') => { const rows = target(scope); if (!rows.length) return showToast({ type: 'info', message: 'لا حجوزات' }); const sm = summary ?? ({} as ReservationSummary); openDocumentPrintWindow(renderReservationsListHtml(rows, { ...sm, customers: new Set(rows.map((r) => r.customerId)).size }, noteOf(scope), prefs.orientation, branch, prefs.listCols), 'قائمة حجوزات البضاعة'); };
+  const listPdf = (scope: 'ALL' | 'SELECTED') => guard(async () => { const rows = target(scope); await exportPrintHtmlToPdf(renderReservationsListHtml(rows, { ...(summary as ReservationSummary), customers: new Set(rows.map((r) => r.customerId)).size }, noteOf(scope), prefs.orientation, branch, prefs.listCols), 'قائمة_حجوزات_البضاعة'); });
   const listExcel = (scope: 'ALL' | 'SELECTED') => { const rows = target(scope); if (!rows.length) return showToast({ type: 'info', message: 'لا حجوزات' }); exportReservationsListExcel(rows); };
   const docsPrint = (scope: 'ALL' | 'SELECTED' | 'ACTIVE', mode: 'DETAILED' | 'SUMMARY' | 'DISPATCH') => guard(async () => {
     const rows = (scope === 'ACTIVE' ? items.filter((i) => !['SOLD', 'CANCELLED'].includes(i.status)) : target(scope)).filter((i) => i.kind === 'RESERVATION');
@@ -476,6 +477,11 @@ export const StockReservations = () => {
         <span className="font-bold">{items.length} حجز{selected.size ? ` — محدد ${selected.size}` : ''}</span>
         <span className="flex-1" />
         <select className={inputCls} value={prefs.orientation} onChange={(e) => setPrefs((p) => ({ ...p, orientation: e.target.value as Orientation }))} aria-label="اتجاه الطباعة"><option value="portrait">طباعة عمودية</option><option value="landscape">طباعة أفقية</option></select>
+        <details className="relative"><summary className={`${inputCls} cursor-pointer select-none`}>أعمدة القائمة ({prefs.listCols.length}/{ALL_LIST_COLS.length})</summary>
+          <div className="absolute z-20 mt-1 bg-white border rounded-lg shadow p-2 grid grid-cols-2 gap-x-3 gap-y-1 w-64 end-0" data-testid="list-cols">
+            {LIST_COLUMNS.map((c) => <label key={c.key} className="inline-flex items-center gap-1"><input type="checkbox" checked={prefs.listCols.includes(c.key)} onChange={(e) => setPrefs((p) => ({ ...p, listCols: e.target.checked ? ALL_LIST_COLS.filter((k) => k === c.key || p.listCols.includes(k)) : p.listCols.filter((k) => k !== c.key) }))} />{c.label}</label>)}
+            <button type="button" className={`${btn} bg-white col-span-2`} onClick={() => setPrefs((p) => ({ ...p, listCols: ALL_LIST_COLS }))}>كل الأعمدة</button>
+          </div></details>
         <select className={inputCls} value={prefs.docMode} onChange={(e) => setPrefs((p) => ({ ...p, docMode: e.target.value as Prefs['docMode'] }))} aria-label="نوع المستند"><option value="DETAILED">مستند تفصيلي</option><option value="SUMMARY">مستند إجمالي</option></select>
         {(['ALL', 'SELECTED'] as const).map((sc) => (
           <span key={sc} className="inline-flex gap-1 items-center border-s ps-1.5">

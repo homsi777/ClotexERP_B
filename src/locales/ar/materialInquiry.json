@@ -68,6 +68,6 @@
   "detail.notes": "ملاحظات",
   "detail.showAllStockHint": "اضغط لعرض كل الأتواب بكل الألوان لهذا الكود",
   "detail.allStockLoading": "جاري تحميل كل المخزون...",
-  "detail.allStockTitle": "كل المخزون لهذا الكود — {{count}} توب، {{meters}} م",
+  "detail.allStockTitle": "كل المخزون لهذا الكود — {{count}} توب (فعلي) · المتاح للبيع {{meters}} م",
   "detail.allStockEmpty": "لا يوجد مخزون متوفر حالياً لهذا الكود."
 }

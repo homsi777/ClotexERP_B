@@ -92,6 +92,7 @@ export const cancelReservation = (id: string, reason: string, cancelDraftInvoice
 export const requestCancellation = (id: string, reason: string) => apiFetch<{ ok: boolean }>(`${B}/${id}/cancel-request`, json({ reason }));
 export const getLegacyReservation = (kind: 'DRAFT_SALE' | 'ORDER', id: string) => apiFetch<{ ok: boolean; data: ReservationDetail }>(`${B}/legacy/${kind}/${id}`).then((r) => r.data);
 export const adoptDraftSale = (invoiceId: string) => apiFetch<{ ok: boolean; data: { id: string; reservationNo: string; invoiceNo: string } }>(`${B}/adopt/${invoiceId}`, json({})).then((r) => r.data);
+export const adoptOrderHolds = (orderId: string) => apiFetch<{ ok: boolean; data: { id: string; reservationNo: string; orderNo: string } }>(`${B}/adopt-order/${orderId}`, json({})).then((r) => r.data);
 export const assignRollLine = (id: string, rollId: string, orderLineId: string | null) => apiFetch<{ ok: boolean }>(`${B}/order-link/${id}/roll`, patch({ rollId, orderLineId }));
 export const getAvailability = (q: { itemId?: string; colorId?: string; warehouseId?: string; barcode?: string; lot?: string } = {}) => {
   const p = new URLSearchParams(); Object.entries(q).forEach(([k, v]) => { if (v) p.set(k, v); });

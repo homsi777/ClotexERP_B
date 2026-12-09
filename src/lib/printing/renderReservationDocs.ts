@@ -39,19 +39,51 @@ function shell(title: string, body: string, orientation: Orientation, branch?: s
 const brand = () => `<div class="brand"><img src="${BRAND.logoInline}" alt="${esc(BRAND.name)}" /></div>`;
 
 // ─────────────── قائمة الحجوزات (تقرير جدولي) ───────────────
-export function renderReservationsListHtml(items: ReservationRow[], summary: ReservationSummary, note: string, orientation: Orientation = 'landscape', branch?: string): string {
-  // الطولي: أعمدة المستودع والخامات تُحذف وخط أصغر كي لا يقتطع الجدول من الحافة
+/** أعمدة قائمة الحجوزات القابلة للاختيار (رقم الحجز والعميل ثابتان دائماً). */
+export const LIST_COLUMNS = [
+  { key: 'order', label: 'الأوردر' }, { key: 'date', label: 'التاريخ' }, { key: 'user', label: 'الموظف' },
+  { key: 'warehouse', label: 'المستودع' }, { key: 'materials', label: 'الخامات' }, { key: 'rolls', label: 'الأتواب' },
+  { key: 'meters', label: 'الأمتار' }, { key: 'kg', label: 'الكيلو' }, { key: 'age', label: 'العمر (يوم)' },
+  { key: 'expiry', label: 'الانتهاء' }, { key: 'status', label: 'الحالة' }, { key: 'invoice', label: 'فاتورة البيع' },
+] as const;
+export type ListColKey = (typeof LIST_COLUMNS)[number]['key'];
+export const ALL_LIST_COLS: ListColKey[] = LIST_COLUMNS.map((c) => c.key);
+
+export function renderReservationsListHtml(items: ReservationRow[], summary: ReservationSummary, note: string, orientation: Orientation = 'landscape', branch?: string, cols: ListColKey[] = ALL_LIST_COLS): string {
+  // الطولي: خط أصغر فقط — لا تُحذف أعمدة قسراً؛ المستخدم يختار الأعمدة.
   const compact = orientation === 'portrait';
-  const rows = items.map((r, i) => `<tr><td class="c">${i + 1}</td><td>${esc(r.no)}${r.kind !== 'RESERVATION' ? ' <small>(قديم)</small>' : ''}</td><td>${esc(r.customerName)}</td><td>${esc(r.orderNo ?? '—')}</td>
-    <td class="c">${esc(dt(r.createdAt))}</td><td>${esc(r.userName ?? '—')}</td>${compact ? '' : `<td>${esc(r.warehouseNames ?? '—')}</td><td class="c">${r.materials}</td>`}<td class="c">${r.rolls}</td>
-    <td class="n">${n2(r.meters)}</td><td class="n">${n2(r.kg)}</td><td class="c">${r.ageDays}</td><td class="c">${esc(dmy(r.expiresOn))}</td>
-    <td>${esc(STATUS_LABEL[r.status] ?? r.status)}${r.overdue ? ' ⚠' : ''}</td><td>${esc(r.invoiceNo ?? '—')}</td></tr>`).join('');
+  const on = new Set<string>(cols);
+  const colDefs: Array<{ key: string; head: string; cell: (r: ReservationRow, i: number) => string }> = [
+    { key: 'idx', head: '#', cell: (_r, i) => `<td class="c">${i + 1}</td>` },
+    { key: 'no', head: 'رقم الحجز', cell: (r) => `<td>${esc(r.no)}${r.kind !== 'RESERVATION' ? ' <small>(قديم)</small>' : ''}</td>` },
+    { key: 'customer', head: 'العميل', cell: (r) => `<td>${esc(r.customerName)}</td>` },
+    { key: 'order', head: 'الأوردر', cell: (r) => `<td>${esc(r.orderNo ?? '—')}</td>` },
+    { key: 'date', head: 'التاريخ', cell: (r) => `<td class="c">${esc(dt(r.createdAt))}</td>` },
+    { key: 'user', head: 'الموظف', cell: (r) => `<td>${esc(r.userName ?? '—')}</td>` },
+    { key: 'warehouse', head: 'المستودع', cell: (r) => `<td>${esc(r.warehouseNames ?? '—')}</td>` },
+    { key: 'materials', head: 'الخامات', cell: (r) => `<td class="c">${r.materials}</td>` },
+    { key: 'rolls', head: 'الأتواب', cell: (r) => `<td class="c">${r.rolls}</td>` },
+    { key: 'meters', head: 'الأمتار', cell: (r) => `<td class="n">${n2(r.meters)}</td>` },
+    { key: 'kg', head: 'الكيلو', cell: (r) => `<td class="n">${n2(r.kg)}</td>` },
+    { key: 'age', head: 'العمر (يوم)', cell: (r) => `<td class="c">${r.ageDays}</td>` },
+    { key: 'expiry', head: 'الانتهاء', cell: (r) => `<td class="c">${esc(dmy(r.expiresOn))}</td>` },
+    { key: 'status', head: 'الحالة', cell: (r) => `<td>${esc(STATUS_LABEL[r.status] ?? r.status)}${r.overdue ? ' ⚠' : ''}</td>` },
+    { key: 'invoice', head: 'فاتورة البيع', cell: (r) => `<td>${esc(r.invoiceNo ?? '—')}</td>` },
+  ].filter((c) => ['idx', 'no', 'customer'].includes(c.key) || on.has(c.key));
+  const rows = items.map((r, i) => `<tr>${colDefs.map((c) => c.cell(r, i)).join('')}</tr>`).join('');
   const tot = items.reduce((a, r) => ({ rolls: a.rolls + r.rolls, m: a.m + r.meters, kg: a.kg + r.kg }), { rolls: 0, m: 0, kg: 0 });
+  const totals: Record<string, string> = { rolls: `<td class="c">${tot.rolls}</td>`, meters: `<td class="n">${n2(tot.m)}</td>`, kg: `<td class="n">${n2(tot.kg)}</td>` };
+  const label = `الإجمالي العام — ${items.length} حجز / ${summary.customers} عميل`;
+  let totRow = ''; let pending = 0; let labelDone = false;
+  for (const c of colDefs) {
+    if (totals[c.key]) { if (!labelDone) { totRow += `<td colspan="${pending}">${label}</td>`; labelDone = true; } else if (pending) totRow += `<td colspan="${pending}"></td>`; pending = 0; totRow += totals[c.key]; } else pending++;
+  }
+  if (!labelDone) totRow = `<td colspan="${colDefs.length}">${label}</td>`; else if (pending) totRow += `<td colspan="${pending}"></td>`;
   return shell('قائمة حجوزات البضاعة', `<div class="doc">${brand()}<div class="doc-title">قائمة حجوزات البضاعة</div>
     <div class="sub">${branch ? `${esc(branch)} — ` : ''}${esc(note)} — ${esc(dt(new Date().toISOString()))}</div>
-    <table class="list${compact ? ' compact' : ''}"><thead><tr><th>#</th><th>رقم الحجز</th><th>العميل</th><th>الأوردر</th><th>التاريخ</th><th>الموظف</th>${compact ? '' : '<th>المستودع</th><th>الخامات</th>'}<th>الأتواب</th><th>الأمتار</th><th>الكيلو</th><th>العمر (يوم)</th><th>الانتهاء</th><th>الحالة</th><th>فاتورة البيع</th></tr></thead>
-    <tbody>${rows || '<tr><td colspan="${compact ? 13 : 15}" class="c">لا حجوزات</td></tr>'}
-    <tr class="tot"><td colspan="${compact ? 6 : 8}">الإجمالي العام — ${items.length} حجز / ${summary.customers} عميل</td><td class="c">${tot.rolls}</td><td class="n">${n2(tot.m)}</td><td class="n">${n2(tot.kg)}</td><td colspan="4"></td></tr></tbody></table></div>`, orientation, branch);
+    <table class="list${compact ? ' compact' : ''}"><thead><tr>${colDefs.map((c) => `<th>${c.head}</th>`).join('')}</tr></thead>
+    <tbody>${rows || `<tr><td colspan="${colDefs.length}" class="c">لا حجوزات</td></tr>`}
+    <tr class="tot">${totRow}</tr></tbody></table></div>`, orientation, branch);
 }
 
 // ─────────────── مستند حجز (تفصيلي / إجمالي) ───────────────
