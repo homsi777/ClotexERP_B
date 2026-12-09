@@ -99,5 +99,7 @@
   "summary.finalBalance": "الرصيد النهائي ({{type}})",
   "summary.fromServerStatementSuffix": "{{currency}} — من كشف الحساب (الخادم)",
   "summary.quantityFromPurchasesSuffix": "من فواتير الشراء ضمن الفترة",
-  "summary.rollsFromPurchasesSuffix": "بكر — من فواتير الشراء ضمن الفترة"
+  "summary.rollsFromPurchasesSuffix": "بكر — من فواتير الشراء ضمن الفترة",
+  "filters.supplierSearchPlaceholder": "اكتب اسم المورد أو رقم هاتفه",
+  "filters.supplierEmptyLabel": "اكتب للبحث ثم اختر المورد من النتائج"
 }

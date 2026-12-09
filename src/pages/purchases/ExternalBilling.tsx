@@ -6,6 +6,7 @@ import {
   type BillingLine, type PricingUnit, type ServiceInvoice, type SupplierServiceLink,
 } from '../../lib/api/externalMfgApi';
 import { SUPPORTED_CURRENCIES } from '../../lib/currency';
+import { DateInput } from '../../components/common/DateInput';
 
 const nf = (n: unknown, d = 2) => (n == null ? '—' : Number(n).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }));
 const STATUS: Record<string, { t: string; c: string }> = { PENDING: { t: 'بانتظار التسعير', c: 'bg-amber-100 text-amber-800' }, PRICED: { t: 'مسعّر', c: 'bg-sky-100 text-sky-800' }, INVOICED: { t: 'مفوتر', c: 'bg-emerald-100 text-emerald-800' }, EXCLUDED: { t: 'مستبعد', c: 'bg-slate-200 text-slate-700' } };
@@ -99,7 +100,7 @@ export const ExternalBilling = () => {
         {invoicable.length > 0 && <div className="flex flex-wrap items-end gap-2 border-t pt-2">
           <b>فاتورة المورد ({invoicable.length} بند مسعّر):</b>
           <input className="rounded border p-2" placeholder="رقم فاتورة المورد" value={inv.no} onChange={(e) => setInv({ ...inv, no: e.target.value })} />
-          <input type="date" className="rounded border p-2" value={inv.date} onChange={(e) => setInv({ ...inv, date: e.target.value })} />
+          <DateInput className="rounded border p-2" value={inv.date} onChange={(e) => setInv({ ...inv, date: e.target.value })} />
           <input className="min-w-40 flex-1 rounded border p-2" placeholder="مرفقات (روابط، سطر لكل رابط)" value={inv.attachments} onChange={(e) => setInv({ ...inv, attachments: e.target.value })} />
           <input className="min-w-40 flex-1 rounded border p-2" placeholder="ملاحظات" value={inv.notes} onChange={(e) => setInv({ ...inv, notes: e.target.value })} />
           {hasLegacy && opening.length > 0 && <label className="flex items-center gap-1 text-xs font-bold text-rose-700"><input type="checkbox" checked={inv.ackOpening} onChange={(e) => setInv({ ...inv, ackOpening: e.target.checked })} />للمورد رصيد افتتاحي ({opening.map((o) => `${nf(o.balance)} ${o.currency}`).join('، ')}) — راجعت أنه لا يتضمن هذه المستحقات</label>}
@@ -139,7 +140,7 @@ function DirectInvoice({ onDone }: { onDone: (msg: string) => void }) {
     <div className="grid gap-2 md:grid-cols-4">
       <select className="rounded border p-2" aria-label="المورد" value={supplierId} onChange={(e) => setSupplierId(e.target.value)}><option value="">— المورد —</option>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
       <input className="rounded border p-2" placeholder="رقم فاتورة المورد *" value={f.no} onChange={(e) => setF({ ...f, no: e.target.value })} />
-      <input type="date" className="rounded border p-2" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
+      <DateInput className="rounded border p-2" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
       <select className="rounded border p-2" aria-label="العملة" value={f.cur} onChange={(e) => setF({ ...f, cur: e.target.value })}>{SUPPORTED_CURRENCIES.map((c) => <option key={c.code}>{c.code}</option>)}</select>
       <input className="rounded border p-2 md:col-span-2" placeholder="سبب عدم الربط بإرسالية/استلام *" value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} />
       <input className="rounded border p-2" placeholder="ملاحظات" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} />

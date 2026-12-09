@@ -159,7 +159,7 @@ export const AttendanceStatusPanel: React.FC<Props> = ({ onChanged }) => {
             </label>
             <label className="block text-xs font-bold text-slate-600">
               تاريخ الموافقة (قبل الإجازة بيوم على الأقل)
-              <input type="date" value={approvedOn} onChange={(e) => setApprovedOn(e.target.value)} className={inputCls} />
+              <DateInput value={approvedOn} onChange={(e) => setApprovedOn(e.target.value)} className={inputCls} />
             </label>
           </>
         )}

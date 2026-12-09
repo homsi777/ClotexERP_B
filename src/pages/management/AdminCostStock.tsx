@@ -6,6 +6,7 @@ import { SUPPORTED_CURRENCIES } from '../../lib/currency';
 import { useCurrencyWithBranchDefault } from '../../hooks/useDefaultCurrency';
 import { ValuationCard } from './AdminCostValuation';
 import { ImportDialog, downloadTemplate, exportStockTable } from './AdminCostExcel';
+import { DateInput } from '../../components/common/DateInput';
 
 const unitLabel = (u: StockCostRow['unit']) => (u === 'WEIGHT' ? 'كغ' : u === 'LENGTH' ? 'متر' : 'مختلط');
 const basisLabel = (b: 'METER' | 'KG') => (b === 'KG' ? 'كغ' : 'م');
@@ -151,7 +152,7 @@ export function StockCostView({ branchId }: { branchId: string }) {
         <label className="flex items-center gap-2 font-bold"><input type="checkbox" checked={defOn} onChange={(e) => setDefOn(e.target.checked)} /> اعتماد هذه التكلفة للأتواب الجديدة مستقبلاً</label>
         {defOn && <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
           <label>المستوى<select className="cx-input mx-1" value={defLevel} onChange={(e) => setDefLevel(e.target.value as 'COLOR' | 'ITEM')}><option value="COLOR">لكل لون من المحدد</option><option value="ITEM">للخامة (كل ألوانها)</option></select></label>
-          <label>تاريخ بداية السريان<input type="date" className="cx-input mx-1" value={defFrom} onChange={(e) => setDefFrom(e.target.value)} /></label>
+          <label>تاريخ بداية السريان<DateInput className="cx-input mx-1" value={defFrom} onChange={(e) => setDefFrom(e.target.value)} /></label>
           <span className="cx-muted">الأولوية عند الإدخال: تكلفة التوب الخاصة (تسعير الأتواب المحددة) ← افتراضية اللون ← افتراضية الخامة. تُثبَّت على كل توب جديد لحظة إدخاله دون إظهارها لمسؤول المخزون، وتغييرها لاحقاً لا يغيّر الأتواب القديمة (للقديمة استخدم هذا التسعير الجماعي).</span>
           <button type="button" className="cx-btn" disabled={busy || !(Number(cost) > 0) || sel.size === 0} title={sel.size === 0 ? 'حدّد خامات/ألواناً من الجدول' : ''} onClick={() => void doDefaultOnly()}>حفظ كافتراضية فقط (دون تغيير الأتواب الحالية)</button>
         </div>}

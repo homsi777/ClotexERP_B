@@ -7,6 +7,7 @@ import {
 } from '../../lib/api/externalMfgApi';
 import { SUPPORTED_CURRENCIES } from '../../lib/currency';
 import { listFabricItems, type ApiFabricItem } from '../../lib/api/fabricItemsApi';
+import { DateInput } from '../../components/common/DateInput';
 
 const nf = (n: unknown, d = 2) => (n == null || n === '' ? '—' : Number(n).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }));
 type Tab = 'services' | 'prices' | 'external';
@@ -80,7 +81,7 @@ function PricesTab({ supplierId, services }: { supplierId: string; services: Sup
         <select className="rounded border p-2" aria-label="العملة" value={f.currencyCode} onChange={(e) => setF({ ...f, currencyCode: e.target.value })}>{SUPPORTED_CURRENCIES.map((c) => <option key={c.code} value={c.code}>{c.code}</option>)}</select>
         <select className="rounded border p-2" aria-label="وحدة التسعير" value={f.pricingUnit} onChange={(e) => setF({ ...f, pricingUnit: e.target.value as PriceUnit })}>{(Object.keys(PRICE_UNIT_LABEL) as PriceUnit[]).map((u) => <option key={u} value={u}>{PRICE_UNIT_LABEL[u]}</option>)}</select>
         <select className="rounded border p-2" aria-label="أساس المحاسبة" value={f.billingBasis} onChange={(e) => setF({ ...f, billingBasis: e.target.value as BillingBasis })}>{(Object.keys(BASIS_LABEL) as BillingBasis[]).map((b) => <option key={b} value={b}>{BASIS_LABEL[b]}</option>)}</select>
-        <label className="text-xs">تاريخ بداية السريان<input type="date" className="mt-1 block w-full rounded border p-2" value={f.effectiveFrom} onChange={(e) => setF({ ...f, effectiveFrom: e.target.value })} /></label>
+        <label className="text-xs">تاريخ بداية السريان<DateInput className="mt-1 block w-full rounded border p-2" value={f.effectiveFrom} onChange={(e) => setF({ ...f, effectiveFrom: e.target.value })} /></label>
         <input className="rounded border p-2" placeholder="ملاحظات الاتفاق" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} />
       </div>
       <button type="button" disabled={!f.serviceId || !(Number(f.unitPrice) >= 0) || f.unitPrice === ''} onClick={() => void save()} className="mt-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-black text-white disabled:opacity-50">حفظ السعر</button>
@@ -113,8 +114,8 @@ function ExternalTab({ supplierId }: { supplierId: string }) {
   const tile = (label: string, value: unknown, tone = '') => <div className={`rounded-xl border bg-white p-3 text-center ${tone}`}><div className="text-xs font-bold text-slate-500">{label}</div><div className="font-mono text-xl font-black">{String(value ?? '—')}</div></div>;
   return <div className="space-y-4">
     <div className="flex flex-wrap items-end gap-2 text-sm">
-      <label className="text-xs">من<input type="date" className="mt-1 block rounded border p-1" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
-      <label className="text-xs">إلى<input type="date" className="mt-1 block rounded border p-1" value={to} onChange={(e) => setTo(e.target.value)} /></label>
+      <label className="text-xs">من<DateInput className="mt-1 block rounded border p-1" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
+      <label className="text-xs">إلى<DateInput className="mt-1 block rounded border p-1" value={to} onChange={(e) => setTo(e.target.value)} /></label>
       <input className="rounded border p-2" placeholder="بحث: رقم/خدمة" value={search} onChange={(e) => setSearch(e.target.value)} />
       <button type="button" className="inline-flex items-center gap-1 rounded border px-3 py-2 font-bold" onClick={() => window.print()}><Printer className="h-4 w-4" /> طباعة</button>
       <button type="button" className="inline-flex items-center gap-1 rounded border px-3 py-2 font-bold" onClick={() => void exportXlsx()}><Download className="h-4 w-4" /> تصدير Excel</button>

@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { ChevronDown } from 'lucide-react';
 import type { Money as MoneyT, PeriodKind, PeriodQuery } from '../../lib/api/managementApi';
 import './dash.css';
+import { DateInput } from '../../components/common/DateInput';
 
 export const nf = (n: number, d = 0) => n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 export const when = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }) : '—');
@@ -69,9 +70,9 @@ export function PeriodBar({ value, onChange }: { value: PeriodQuery; onChange: (
   return <div className="space-y-1.5">
     <div className="cx-hscroll">{opts.map(([k, l]) => <button key={k} type="button" aria-pressed={value.period === k} className="cx-chip" onClick={() => onChange({ ...value, period: k })}>{l}</button>)}</div>
     {value.period === 'custom' && <div className="flex flex-wrap items-center gap-2 text-sm">
-      <input type="date" aria-label="من" value={value.from ?? ''} onChange={(e) => onChange({ ...value, from: e.target.value })} className="cx-input" />
+      <DateInput aria-label="من" value={value.from ?? ''} onChange={(e) => onChange({ ...value, from: e.target.value })} className="cx-input" />
       <span className="cx-muted">→</span>
-      <input type="date" aria-label="إلى" value={value.to ?? ''} onChange={(e) => onChange({ ...value, to: e.target.value })} className="cx-input" />
+      <DateInput aria-label="إلى" value={value.to ?? ''} onChange={(e) => onChange({ ...value, to: e.target.value })} className="cx-input" />
     </div>}
   </div>;
 }

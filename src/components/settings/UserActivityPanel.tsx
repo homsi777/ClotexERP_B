@@ -5,6 +5,7 @@ import {
   type PresenceRowDto, type SessionLogRowDto,
 } from '../../lib/api/settingsApi';
 import { useToast } from '../NonBlockingToast';
+import { DateInput } from '../common/DateInput';
 
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'medium' }) : '—');
 /** مدة مقروءة: ساعات ودقائق (وثوانٍ للقصير جداً). */
@@ -62,7 +63,7 @@ export const UserActivityPanel: React.FC<{ selfId?: string }> = ({ selfId }) => 
     <div className="flex flex-wrap items-center gap-2 text-sm">
       {([['all', 'الكل'], ['online', `متصل (${counts.online})`], ['offline', 'غير متصل'], ['blocked', `محظور (${counts.blocked})`], ['stopped', 'موقوف'], ['deleted', `محذوف (${counts.deleted})`]] as Array<[StatusFilter, string]>).map(([k, l]) =>
         <button key={k} type="button" onClick={() => setStatus(k)} className={`rounded-full border px-3 py-1 font-bold ${status === k ? 'border-slate-800 bg-slate-800 text-white' : 'border-slate-200 bg-white text-slate-700'}`}>{l}</button>)}
-      <span className="mr-auto flex items-center gap-1 text-xs text-slate-500">وقت الاستخدام من <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="rounded border px-2 py-1" /> إلى <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="rounded border px-2 py-1" /></span>
+      <span className="mr-auto flex items-center gap-1 text-xs text-slate-500">وقت الاستخدام من <DateInput value={from} onChange={(e) => setFrom(e.target.value)} className="rounded border px-2 py-1" /> إلى <DateInput value={to} onChange={(e) => setTo(e.target.value)} className="rounded border px-2 py-1" /></span>
       <button type="button" onClick={() => void load()} className="rounded-lg border px-3 py-1"><RefreshCw className={`inline h-4 w-4 ${loading ? 'animate-spin' : ''}`} /></button>
     </div>
     <div className="overflow-x-auto rounded-xl border border-[var(--border-default)] bg-white">
@@ -101,7 +102,7 @@ export const SessionLogDialog: React.FC<{ user?: PresenceRowDto; from?: string; 
   useEffect(() => { setLoading(true); fetchSessionLog({ userId: user?.id, from: f || undefined, to: t || undefined, limit: 300 }).then(setRows).catch(() => setRows([])).finally(() => setLoading(false)); }, [user?.id, f, t]);
   const total = rows.reduce((a, r) => a + r.durationSec, 0);
   const body = <div className="space-y-2" dir="rtl">
-    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">من <input type="date" value={f} onChange={(e) => setF(e.target.value)} className="rounded border px-2 py-1" /> إلى <input type="date" value={t} onChange={(e) => setT(e.target.value)} className="rounded border px-2 py-1" />
+    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">من <DateInput value={f} onChange={(e) => setF(e.target.value)} className="rounded border px-2 py-1" /> إلى <DateInput value={t} onChange={(e) => setT(e.target.value)} className="rounded border px-2 py-1" />
       <span className="mr-auto font-bold">{rows.length} جلسة · الإجمالي {fmtDuration(total)}</span></div>
     <div className="max-h-[55vh] overflow-auto rounded-xl border"><table className="min-w-full text-xs"><thead className="sticky top-0 bg-slate-50 text-slate-600"><tr>
       {!user && <th className="p-2 text-right">المستخدم</th>}<th className="p-2 text-right">دخول</th><th className="p-2 text-right">خروج / آخر نشاط</th><th className="p-2 text-right">المدة</th><th className="p-2 text-right">السبب</th><th className="p-2 text-right">الجهاز / IP</th></tr></thead><tbody>

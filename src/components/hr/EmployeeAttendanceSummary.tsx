@@ -5,6 +5,7 @@ import { listPayrollEmployees, type PayrollEmployeeDto } from '../../lib/api/pay
 import { getEmployeePeriodSummary, type EmployeePeriodSummaryDto } from '../../lib/api/attendanceApi';
 import { exportPrintHtmlToPdf, openDocumentPrintWindow } from '../../lib/printing/documentPrint';
 import { useToast } from '../NonBlockingToast';
+import { DateInput } from '../common/DateInput';
 
 const inputCls = 'w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500';
 const money = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -111,8 +112,8 @@ export const EmployeeAttendanceSummary: React.FC = () => {
             {matches.slice(0, 300).map((e) => <option key={e.id} value={e.id}>{e.full_name} ({e.employee_code})</option>)}
           </select>
         </label>
-        <label className="block text-xs font-bold text-slate-600">من<input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className={`${inputCls} mt-1`} /></label>
-        <label className="block text-xs font-bold text-slate-600">إلى<input type="date" value={to} onChange={(e) => setTo(e.target.value)} className={`${inputCls} mt-1`} /></label>
+        <label className="block text-xs font-bold text-slate-600">من<DateInput value={from} onChange={(e) => setFrom(e.target.value)} className={`${inputCls} mt-1`} /></label>
+        <label className="block text-xs font-bold text-slate-600">إلى<DateInput value={to} onChange={(e) => setTo(e.target.value)} className={`${inputCls} mt-1`} /></label>
       </div>
       <div className="flex flex-wrap gap-2">
         <button type="button" onClick={() => void load()} disabled={loading} className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-60">

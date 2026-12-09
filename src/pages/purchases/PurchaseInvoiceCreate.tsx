@@ -8,6 +8,8 @@ import { createPurchaseInvoice, type PurchaseInvoiceCreatePayload } from '../../
 import { createCatalogItem, createOperatingWarehouse, listCatalog, listOperatingWarehouses, type CatalogItem, type CatalogKind, type CatalogUnit, type OperatingWarehouse } from '../../lib/api/purchaseCatalogApi';
 import { useCurrencyWithBranchDefault } from '../../hooks/useDefaultCurrency';
 import { useToast } from '../../components/NonBlockingToast';
+import { SmartPartySearch } from '../../components/SmartPartySearch';
+import { DateInput } from '../../components/common/DateInput';
 
 type Kind = CatalogKind;
 type Unit = CatalogUnit;
@@ -31,7 +33,7 @@ export function PurchaseInvoiceCreate() {
   const [supplierId, setSupplierId] = useState(''), [supplierInvoiceNo, setSupplierInvoiceNo] = useState(''), [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [currency, setCurrency] = useCurrencyWithBranchDefault<string>(CURRENCIES);
   const [manualRate, setManualRate] = useState(false), [rate, setRate] = useState('');
-  const [warehouseId, setWarehouseId] = useState(''), [notes, setNotes] = useState(''), [viaWarehouse, setViaWarehouse] = useState(true);
+  const [warehouseId, setWarehouseId] = useState(''), [notes, setNotes] = useState(''), [viaWarehouse] = useState(false);
   const [lines, setLines] = useState<Line[]>([]);
   const [catalog, setCatalog] = useState<CatalogItem[]>([]), [opWhs, setOpWhs] = useState<OperatingWarehouse[]>([]), [newItem, setNewItem] = useState(false);
   const [payMethod, setPayMethod] = useState<'CASH' | 'CREDIT'>('CREDIT'), [opWhDefault, setOpWhDefault] = useState('');
@@ -69,7 +71,6 @@ export function PurchaseInvoiceCreate() {
         if (l.kind === 'OTHER' && !(l.opWhId || opWhDefault) && opWhs.length > 0) throw new Error(`البند ${i + 1}: اختر المستودع التشغيلي`);
         if (l.kind === 'FABRIC' && l.unit === 'kg' && !(Number(l.widthCm) > 0 && Number(l.gsm) > 0)) throw new Error(`البند ${i + 1}: القماش بالكيلو يتطلب العرض والوزن النوعي (gsm)`);
       }
-      if (!viaWarehouse && valid.some((l) => l.unit === 'package' || l.unit === 'piece')) throw new Error('وحدة الطرد/القطعة تتطلب «استلام عبر المخزن»');
       if (payMethod === 'CASH' && !(total > 0)) throw new Error('الفاتورة النقدية تتطلب إجمالياً أكبر من صفر');
       if (confirm && payMethod === 'CASH' && !cashboxId) throw new Error('اختر الصندوق الذي دُفع منه نقداً');
       const noConversion = currency !== 'USD' && !manualRate;
@@ -105,7 +106,7 @@ export function PurchaseInvoiceCreate() {
 
   return <div className="mx-auto max-w-5xl space-y-4" dir="rtl">
     <div className="flex items-center justify-between gap-3">
-      <div><h1 className="text-2xl font-black text-slate-900">فاتورة شراء جديدة</h1><p className="text-sm text-slate-500">اختر البنود من القائمة المرجعية ثم بيانات المورد والدفع؛ يستلم المخزن البضاعة لاحقاً دون قيد مالي ثانٍ.</p></div>
+      <div><h1 className="text-2xl font-black text-slate-900">فاتورة شراء جديدة</h1><p className="text-sm text-slate-500">اختر البنود من القائمة المرجعية ثم بيانات المورد والدفع؛ عند الاعتماد تدخل المواد التشغيلية مستودعها التشغيلي مباشرةً وتُسجَّل مستلمة.</p></div>
       <Link to="/purchases/receiving" className="inline-flex items-center gap-1 rounded-xl border bg-white px-3 py-2 text-sm font-bold text-slate-700"><ArrowRight className="h-4 w-4" />استلام المشتريات</Link>
     </div>
 
@@ -140,15 +141,14 @@ export function PurchaseInvoiceCreate() {
 
     <section className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:grid-cols-2 lg:grid-cols-4">
       <b className="text-lg text-slate-900 sm:col-span-2 lg:col-span-4">2 · بيانات الفاتورة</b>
-      <label className="text-xs font-bold text-slate-600">المورد<select value={supplierId} onChange={(e) => setSupplierId(e.target.value)} className={`${inp} mt-1 font-normal`}><option value="">— اختر المورد —</option>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+      <div className="text-xs font-bold text-slate-600">المورد<div className="mt-1 font-normal"><SmartPartySearch options={suppliers} selectedId={supplierId} onSelect={setSupplierId} placeholder="ابحث باسم المورد أو رقمه أو هاتفه…" className={inp} /></div></div>
       <label className="text-xs font-bold text-slate-600">رقم فاتورة المورد<input value={supplierInvoiceNo} onChange={(e) => setSupplierInvoiceNo(e.target.value)} className={`${inp} mt-1 font-normal`} dir="ltr" /></label>
-      <label className="text-xs font-bold text-slate-600">تاريخ الفاتورة<input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={`${inp} mt-1 font-normal`} /></label>
+      <label className="text-xs font-bold text-slate-600">تاريخ الفاتورة<DateInput value={date} onChange={(e) => setDate(e.target.value)} className={`${inp} mt-1 font-normal`} /></label>
       <label className="text-xs font-bold text-slate-600">العملة<select value={currency} onChange={(e) => setCurrency(e.target.value)} className={`${inp} mt-1 font-normal`}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></label>
       <label className="text-xs font-bold text-slate-600">المخزن الافتراضي<select value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)} className={`${inp} mt-1 font-normal`}><option value="">— حسب البند —</option>{warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
       {lines.some((l) => l.kind === 'OTHER') && <label className="text-xs font-bold text-slate-600">المستودع التشغيلي الافتراضي (للمواد الأخرى)<select value={opWhDefault} onChange={(e) => setOpWhDefault(e.target.value)} className={`${inp} mt-1 font-normal`}><option value="">— حسب البند —</option>{opWhs.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select>{!opWhs.length && <span className="mt-1 block font-normal text-amber-700">لا مستودعات تشغيلية بعد — أنشئ من «المستودعات التشغيلية».</span>}</label>}
       {currency !== 'USD' && <div className="text-xs font-bold text-slate-600"><label className="flex items-center gap-2"><input type="checkbox" checked={manualRate} onChange={(e) => setManualRate(e.target.checked)} />معادل بالدولار (سعر صرف يدوي)</label>{manualRate ? <input type="number" min="0" step="0.0001" value={rate} onChange={(e) => setRate(e.target.value)} placeholder={`${currency} لكل 1 USD`} className={`${inp} mt-1 font-normal`} dir="ltr" /> : <p className="mt-1 font-normal text-slate-500">مطفأ: تُسجَّل الفاتورة بعملتها {currency} فقط.</p>}</div>}
-      <label className="flex items-start gap-2 rounded-xl bg-indigo-50 p-3 text-xs font-bold text-indigo-900 sm:col-span-2"><input type="checkbox" checked={viaWarehouse} onChange={(e) => setViaWarehouse(e.target.checked)} className="mt-0.5" /><span>استلام عبر المخزن<span className="block font-normal text-indigo-700">لا تُنشئ الفاتورة أتواباً ولا دفعات؛ يسجّلها المخزن عند الاستلام. أطفئه فقط لسلوك الاستلام التلقائي القديم.</span></span></label>
-    </section>
+          </section>
 
     <section className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm lg:grid-cols-2">
       <div className="space-y-3">

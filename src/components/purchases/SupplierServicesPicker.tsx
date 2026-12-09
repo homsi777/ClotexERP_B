@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { listSupplierServicesApi, type SupplierServiceLink } from '../../lib/api/externalMfgApi';
+import { DateInput } from '../common/DateInput';
 
 export interface PickerRoll { id: string; barcode: string; item_id?: string | null; item_name?: string | null; length_m?: string | number | null }
 export interface ServiceSel { serviceId: string; basis: 'METER' | 'KG' | 'ROLL' | 'FIXED'; scope: 'JOB' | 'ITEM' | 'ROLLS'; itemId: string; rollIds: string[] }
@@ -47,7 +48,7 @@ export function SupplierServicesPicker({ supplierId, rolls, value, onChange, onL
         </div>}
       </div>;
     })}
-    <label className="block text-xs font-bold">موعد الاستلام المتوقع (اختياري، لحساب التأخير) <input type="date" className="ms-2 rounded border p-1" value={value.dueDate} onChange={(e) => onChange({ ...value, dueDate: e.target.value })} /></label>
+    <label className="block text-xs font-bold">موعد الاستلام المتوقع (اختياري، لحساب التأخير) <DateInput className="ms-2 rounded border p-1" value={value.dueDate} onChange={(e) => onChange({ ...value, dueDate: e.target.value })} /></label>
     <p className="text-[11px] text-slate-500">لا تظهر الأسعار هنا. تبقى حركة الإرسال والحجز وخصم المخزون كما هي.</p>
   </div>;
 }

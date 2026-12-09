@@ -980,6 +980,50 @@ export async function repairStalePurchaseInvoiceRolls(
   return { deactivated: barcodes.length, barcodes, skippedSold, barcodesReleased: released };
 }
 
+/**
+ * مواد «أخرى» (تشغيلية) بفاتورة غير «استلام عبر المخزن»: عند الاعتماد تدخل المستودع التشغيلي مباشرةً ويُسجَّل لها استلام RECEIVED
+ * (فتظهر بالمستودع التشغيلي ويُعدّها «استلام المشتريات» مستلمة بمستند حقيقي). يعيد false إن لم يتوفر بند مرجعي ومستودع تشغيلي (السلوك القديم).
+ */
+async function receiveOtherLineIntoOperatingStock(
+  client: PoolClient, companyId: string, userId: string | null,
+  inv: Record<string, unknown>, ln: Record<string, unknown>, receipt: { id: string | null; no: string | null },
+): Promise<boolean> {
+  const catalogItemId = (ln.catalog_item_id as string | null) ?? null;
+  if (String(ln.material_kind ?? '') !== 'OTHER' || !catalogItemId) return false;
+  const meta = ((ln.metadata as Record<string, unknown> | null) || {}) as Record<string, unknown>;
+  const ci = (await client.query<{ operating_warehouse_id: string | null }>(
+    'SELECT operating_warehouse_id FROM purchase_catalog_items WHERE id=$1 AND company_id=$2', [catalogItemId, companyId])).rows[0];
+  if (!ci) return false;
+  const opWhId = (typeof meta.operatingWarehouseId === 'string' && meta.operatingWarehouseId) || ci.operating_warehouse_id;
+  if (!opWhId) return false;
+  const wh = await client.query('SELECT 1 FROM operating_warehouses WHERE id=$1 AND company_id=$2 AND is_active', [opWhId, companyId]);
+  if (!wh.rows.length) throw Object.assign(new Error('المستودع التشغيلي غير موجود أو غير فعّال'), { code: 'NOT_FOUND' });
+  const qty = Math.max(0, Number(ln.quantity ?? 0) || 0);
+  if (!(qty > 0)) return false;
+  const unit = String(ln.unit || 'piece');
+  if (!receipt.id) {
+    receipt.no = await generateSequentialDocumentNo(client, companyId, 'PURCHASE_RECEIPT');
+    receipt.id = (await client.query<{ id: string }>(
+      `INSERT INTO purchase_receipts (company_id, receipt_no, invoice_id, supplier_id, warehouse_id, status, notes, created_by_user_id)
+       VALUES ($1,$2,$3,$4,NULL,'RECEIVED',$5,$6) RETURNING id`,
+      [companyId, receipt.no, inv.id, inv.supplier_id ?? null, `استلام تلقائي عند اعتماد الفاتورة ${String(inv.invoice_no)}`, userId])).rows[0].id;
+  }
+  await client.query(
+    `INSERT INTO operating_stock (company_id, warehouse_id, catalog_item_id, quantity) VALUES ($1,$2,$3,$4)
+     ON CONFLICT (warehouse_id, catalog_item_id) DO UPDATE SET quantity = operating_stock.quantity + EXCLUDED.quantity, updated_at = now()`,
+    [companyId, opWhId, catalogItemId, qty]);
+  await client.query(
+    `INSERT INTO operating_stock_movements (company_id, warehouse_id, catalog_item_id, movement_type, quantity, unit, receipt_id, notes, created_by_user_id)
+     VALUES ($1,$2,$3,'RECEIPT',$4,$5,$6,$7,$8)`,
+    [companyId, opWhId, catalogItemId, qty, unit, receipt.id, `استلام ${receipt.no} — فاتورة ${String(inv.invoice_no)}`, userId]);
+  await client.query('UPDATE purchase_receipts SET operating_warehouse_id=COALESCE(operating_warehouse_id,$3) WHERE id=$1 AND company_id=$2', [receipt.id, companyId, opWhId]);
+  await client.query(
+    `INSERT INTO purchase_receipt_lines (company_id, receipt_id, invoice_line_id, description, material_kind, unit, quantity, quantity_in_invoice_unit, conversion_factor, package_count, location_id, details, roll_ids, yarn_lot_ids, catalog_item_id, operating_warehouse_id)
+     VALUES ($1,$2,$3,$4,'OTHER',$5,$6,$6,NULL,NULL,NULL,$7::jsonb,'{}'::uuid[],'{}'::uuid[],$8,$9)`,
+    [companyId, receipt.id, ln.id, String(ln.description ?? ''), unit, qty, JSON.stringify({ rolls: 0, lots: 0, supplierSideUnit: unit, auto: true }), catalogItemId, opWhId]);
+  return true;
+}
+
 export async function confirmPurchaseInvoice(
   client: PoolClient,
   companyId: string,
@@ -1003,13 +1047,20 @@ export async function confirmPurchaseInvoice(
   );
 
   // «استلام عبر المخزن»: لا مخزون يُنشأ هنا فلا حاجة لمستودع أقمشة (مواد تشغيلية فقط مثلاً)
-  const targetWarehouseId = inv.receive_via_warehouse
-    ? ((inv.warehouse_id as string | null) ?? '')
-    : await resolveWarehouseForPurchaseInvoice(client, companyId, inv.warehouse_id ?? null);
+  // فاتورة كلها مواد تشغيلية ببند مرجعي: تذهب للمستودع التشغيلي ولا تحتاج مستودع أقمشة
+  const onlyOperatingLines = lines.rows.length > 0
+    && lines.rows.every((l) => String(l.material_kind ?? '') === 'OTHER' && l.catalog_item_id);
+  let targetWarehouseId: string;
+  if (inv.receive_via_warehouse) targetWarehouseId = (inv.warehouse_id as string | null) ?? '';
+  else if (onlyOperatingLines) targetWarehouseId = (inv.warehouse_id as string | null) ?? '';
+  else targetWarehouseId = await resolveWarehouseForPurchaseInvoice(client, companyId, inv.warehouse_id ?? null);
 
+  const autoReceipt: { id: string | null; no: string | null } = { id: null, no: null };
   for (const ln of lines.rows) {
     // «استلام عبر المخزن»: الفاتورة مالية فقط؛ يُنشئ المخزن الأتواب/الدفعات لاحقاً عند الاستلام (بلا قيد مالي مكرر).
     if (inv.receive_via_warehouse) continue;
+    // مواد تشغيلية (بند مرجعي + مستودع تشغيلي): تدخل المستودع التشغيلي مباشرة بدل دفعة خيط/تجاهل
+    if (!opts.skipStockMovement && await receiveOtherLineIntoOperatingStock(client, companyId, userId, inv, ln, autoReceipt)) continue;
     // طرد/قطعة: مواد غير قماش وغير خيط بالوزن؛ لا يُنشأ لها توب ولا دفعة (تُتبَّع كمياتها بالاستلام).
     if (['package', 'piece'].includes(String(ln.unit || '').toLowerCase())) continue;
     // يُحدَّث داخل فرع إنشاء التوب الجديد أدناه إن أُنشئت خامة جديدة؛ يبقى
@@ -1997,6 +2048,28 @@ export async function voidPurchaseInvoice(
     throw Object.assign(new Error(`لا يمكن إلغاء الفاتورة — خامات مرتبطة ببيع أو حركة${detail}`), {
       code: 'INVALID_STOCK',
     });
+  }
+
+  // استلام المواد التشغيلية التلقائي عند الاعتماد: يُعكس من المستودع التشغيلي (وإلا فالمادة صُرفت ولا يمكن الإلغاء)
+  const autoRecs = await client.query<{ id: string; receipt_no: string }>(
+    `SELECT id, receipt_no FROM purchase_receipts WHERE company_id=$1 AND invoice_id=$2 AND status='RECEIVED' AND notes LIKE 'استلام تلقائي عند اعتماد الفاتورة%' FOR UPDATE`,
+    [companyId, invoiceId]);
+  for (const rec of autoRecs.rows) {
+    const rls = await client.query<{ catalog_item_id: string; operating_warehouse_id: string; quantity: string; unit: string }>(
+      `SELECT catalog_item_id, operating_warehouse_id, quantity::text, unit FROM purchase_receipt_lines
+        WHERE company_id=$1 AND receipt_id=$2 AND operating_warehouse_id IS NOT NULL AND catalog_item_id IS NOT NULL`, [companyId, rec.id]);
+    for (const rl of rls.rows) {
+      const cur = await client.query<{ quantity: string }>('SELECT quantity::text FROM operating_stock WHERE warehouse_id=$1 AND catalog_item_id=$2 FOR UPDATE', [rl.operating_warehouse_id, rl.catalog_item_id]);
+      if (!cur.rows.length || Number(cur.rows[0].quantity) + 0.0005 < Number(rl.quantity)) {
+        throw Object.assign(new Error('لا يمكن إلغاء الفاتورة — جزء من موادها التشغيلية صُرف من المستودع التشغيلي'), { code: 'INVALID_STOCK' });
+      }
+      await client.query('UPDATE operating_stock SET quantity = quantity - $3::numeric, updated_at = now() WHERE warehouse_id=$1 AND catalog_item_id=$2', [rl.operating_warehouse_id, rl.catalog_item_id, rl.quantity]);
+      await client.query(
+        `INSERT INTO operating_stock_movements (company_id, warehouse_id, catalog_item_id, movement_type, quantity, unit, receipt_id, notes, created_by_user_id)
+         VALUES ($1,$2,$3,'OTHER_OUT',$4,$5,$6,$7,$8)`,
+        [companyId, rl.operating_warehouse_id, rl.catalog_item_id, rl.quantity, rl.unit, rec.id, `عكس استلام ${rec.receipt_no} — إلغاء فاتورة ${invoiceNo}`, userId]);
+    }
+    await client.query(`UPDATE purchase_receipts SET status='CANCELLED' WHERE id=$1 AND company_id=$2`, [rec.id, companyId]);
   }
 
   const rollIds = await collectPurchaseInvoiceRollIds(client, companyId, invoiceId, invoiceNo);

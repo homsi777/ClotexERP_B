@@ -99,5 +99,7 @@
   "summary.finalBalance": "Nihai Bakiye ({{type}})",
   "summary.fromServerStatementSuffix": "{{currency}} — hesap ekstresinden (sunucu)",
   "summary.quantityFromPurchasesSuffix": "dönemdeki alış faturalarından",
-  "summary.rollsFromPurchasesSuffix": "top — dönemdeki alış faturalarından"
+  "summary.rollsFromPurchasesSuffix": "top — dönemdeki alış faturalarından",
+  "filters.supplierSearchPlaceholder": "Tedarikçi adı veya telefon yazın",
+  "filters.supplierEmptyLabel": "Aramak için yazın, sonra tedarikçiyi seçin"
 }

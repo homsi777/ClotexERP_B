@@ -45,6 +45,7 @@ import { CurrencyStripsPanel } from '../../components/statements/CurrencyStripsP
 import { buildCurrencyStrips } from '../../lib/statements/currencySummary';
 import { buildCurrencyStripsHtmlForStatement } from '../../lib/printing/currencyStripsForStatement';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { SmartPartySearch } from '../../components/SmartPartySearch';
 
 interface SupplierFabricItem {
   id: string;
@@ -952,19 +953,16 @@ const SupplierStatementInner = () => {
         <div className="p-4 border-b border-slate-200 bg-slate-50 flex flex-wrap lg:flex-nowrap items-end gap-3">
           <div className="space-y-1 w-full lg:w-auto lg:flex-1 min-w-[220px]">
             <label className="block text-xs font-bold text-slate-600">{t('filters.chooseSupplierLabel')}</label>
-            <select
-              value={selectedSupplierId}
-              onChange={(event) => {
+            <SmartPartySearch
+              options={supplierOptions}
+              selectedId={selectedSupplierId}
+              placeholder={t('filters.supplierSearchPlaceholder')}
+              emptyLabel={t('filters.supplierEmptyLabel')}
+              onSelect={(id) => {
                 setDateAutoRange(true);
-                setSelectedSupplierId(event.target.value);
+                setSelectedSupplierId(id);
               }}
-              className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-sm text-sm"
-            >
-              <option value="">{t('filters.chooseSupplierOption')}</option>
-              {supplierOptions.map((supplier) => (
-                <option key={supplier.id} value={supplier.id}>{sameNameAs(supplier.name, supplier.company) ? supplier.name : `${supplier.name} (${supplier.company})`}</option>
-              ))}
-            </select>
+            />
           </div>
           <div className="space-y-1 w-full lg:w-auto min-w-[200px]">
             <label className="block text-xs font-bold text-slate-600">{t('filters.fromDateLabel')}</label>

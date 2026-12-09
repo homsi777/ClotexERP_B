@@ -2,6 +2,7 @@ import { useState } from 'react';
 import * as api from '../../lib/api/managementApi';
 import type { ImportOptions, ImportPreview, ImportRow, StockCostRow } from '../../lib/api/managementApi';
 import { ErrorLine, errMsg, nf } from './kit';
+import { DateInput } from '../../components/common/DateInput';
 
 const HEADERS = ['كود الخامة', 'كود اللون', 'باركود التوب', 'التكلفة', 'العملة', 'وحدة القياس', 'سعر البيع الافتراضي (USD)'];
 const unitLabel = (b: 'METER' | 'KG') => (b === 'KG' ? 'كيلو' : 'متر');
@@ -102,7 +103,7 @@ export function ImportDialog({ branchId, onClose, onDone }: { branchId: string; 
     <div className="flex flex-wrap items-center gap-4 text-sm">
       <label className="text-xs">تطبيق التكلفة على<select className="cx-input mt-1 block" value={opt.target} onChange={(e) => { setOpt({ ...opt, target: e.target.value as ImportOptions['target'] }); setPv(null); }}><option value="EXISTING">الأتواب الحالية فقط</option><option value="DEFAULT">افتراضية للأتواب الجديدة فقط</option><option value="BOTH">الحالية + افتراضية للجديدة</option></select></label>
       <label className="text-xs">الأتواب الحالية<select className="cx-input mt-1 block" value={opt.mode} onChange={(e) => { setOpt({ ...opt, mode: e.target.value as ImportOptions['mode'] }); setPv(null); }}><option value="MISSING_ONLY">غير المسعّرة فقط (الافتراضي)</option><option value="ALL">جميع المطابقة بما فيها المسعّرة</option></select></label>
-      {opt.target !== 'EXISTING' && <label className="text-xs">بداية سريان الافتراضية<input type="date" className="cx-input mt-1 block" value={opt.defaultFrom ?? ''} onChange={(e) => { setOpt({ ...opt, defaultFrom: e.target.value || null }); setPv(null); }} /></label>}
+      {opt.target !== 'EXISTING' && <label className="text-xs">بداية سريان الافتراضية<DateInput className="cx-input mt-1 block" value={opt.defaultFrom ?? ''} onChange={(e) => { setOpt({ ...opt, defaultFrom: e.target.value || null }); setPv(null); }} /></label>}
       <button type="button" className="cx-btn cx-btn-primary" disabled={!rows || busy} onClick={() => void preview()}>معاينة كاملة قبل الاعتماد</button>
     </div>
     {pv && <>

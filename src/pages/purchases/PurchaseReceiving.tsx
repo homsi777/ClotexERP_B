@@ -8,6 +8,7 @@ import { listSuppliers, type ApiSupplier } from '../../lib/api/suppliersApi';
 import { ReceiptRollActions } from '../../components/purchases/ReceiptRollActions';
 import { PrintRollsBar } from '../../components/inventory/PrintRollsBar';
 import { listCatalog, listOperatingWarehouses, type CatalogItem, type OperatingWarehouse } from '../../lib/api/purchaseCatalogApi';
+import { DateInput } from '../../components/common/DateInput';
 
 const nf = (n: number, d = 3) => n.toLocaleString('en-US', { maximumFractionDigits: d });
 const UNIT: Record<string, string> = { meter: 'م', yard: 'ياردة', kg: 'كغ', package: 'طرد', piece: 'قطعة' };
@@ -58,8 +59,8 @@ export function PurchaseReceiving() {
         <select value={f.materialKind ?? ''} onChange={(e) => setF({ ...f, materialKind: e.target.value || undefined })} className="rounded-lg border px-2 py-2 text-sm"><option value="">كل المواد</option>{Object.entries(KIND).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
         <select value={f.status ?? ''} onChange={(e) => setF({ ...f, status: e.target.value || undefined })} className="rounded-lg border px-2 py-2 text-sm"><option value="">كل حالات الاستلام</option>{(Object.keys(ST) as api.LineStatus[]).map((k) => <option key={k} value={k}>{ST[k].label}</option>)}</select>
         <select value={f.invoiceStatus ?? ''} onChange={(e) => setF({ ...f, invoiceStatus: e.target.value || undefined })} className="rounded-lg border px-2 py-2 text-sm"><option value="">كل حالات الفاتورة</option><option value="DRAFT">مسودة</option><option value="CONFIRMED">مؤكدة</option></select>
-        <input type="date" value={f.from ?? ''} onChange={(e) => setF({ ...f, from: e.target.value || undefined })} className="rounded-lg border px-2 py-2 text-sm" aria-label="من تاريخ" />
-        <input type="date" value={f.to ?? ''} onChange={(e) => setF({ ...f, to: e.target.value || undefined })} className="rounded-lg border px-2 py-2 text-sm" aria-label="إلى تاريخ" />
+        <DateInput value={f.from ?? ''} onChange={(e) => setF({ ...f, from: e.target.value || undefined })} className="rounded-lg border px-2 py-2 text-sm" aria-label="من تاريخ" />
+        <DateInput value={f.to ?? ''} onChange={(e) => setF({ ...f, to: e.target.value || undefined })} className="rounded-lg border px-2 py-2 text-sm" aria-label="إلى تاريخ" />
       </div>
       {loading && !rows.length && <div className="p-8 text-center"><Loader2 className="inline h-6 w-6 animate-spin" /></div>}
       {rows.map((inv) => <section key={inv.id} className="rounded-xl border bg-white">

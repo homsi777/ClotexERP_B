@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Loader2, X } from 'lucide-react';
 import { recordWageChange, type PayrollEmployeeDto } from '../../lib/api/payrollApi';
 import { useToast } from '../NonBlockingToast';
+import { DateInput } from '../common/DateInput';
 
 const inputCls = 'w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500';
 
@@ -55,7 +56,7 @@ export const WageChangeModal: React.FC<{ employee: PayrollEmployeeDto; onClose: 
               </select>
             </label>
             <label className="block text-xs font-bold text-slate-600">تاريخ السريان
-              <input type="date" value={effectiveFrom} onChange={(e) => setEffectiveFrom(e.target.value)} className={`${inputCls} mt-1`} />
+              <DateInput value={effectiveFrom} onChange={(e) => setEffectiveFrom(e.target.value)} className={`${inputCls} mt-1`} />
             </label>
             {components ? (
               <>

@@ -3,6 +3,7 @@ import { FileSpreadsheet, Loader2, X } from 'lucide-react';
 import { importCustomerOpeningBalances, IMPORT_STATUS_LABEL, type CustomersImportResult, type CustomersImportRow } from '../../lib/api/openingBalancesApi';
 import { useCurrencyWithBranchDefault } from '../../hooks/useDefaultCurrency';
 import { todayYmd } from '../../lib/businessDate';
+import { DateInput } from '../common/DateInput';
 
 const toNum = (v: unknown): number => {
   const s = String(v ?? '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[,\s٬]/g, '').replace('٫', '.');
@@ -109,7 +110,7 @@ export const CustomerOpeningImportModal: React.FC<{ open: boolean; onClose: () =
               <datalist id="ob-currencies">{['USD', 'EGP', 'TRY', 'SYP', 'EUR', 'SAR', 'AED'].map((c) => <option key={c} value={c} />)}</datalist>
             </label>
             <label className="text-xs font-bold text-slate-600">تاريخ الرصيد الافتتاحي
-              <input type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              <DateInput value={asOf} onChange={(e) => setAsOf(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
             </label>
             <label className="flex items-end gap-2 pb-2 text-sm text-slate-700">
               <input type="checkbox" checked={createMissing} onChange={(e) => setCreateMissing(e.target.checked)} /> إنشاء {nouns} غير الموجودين
