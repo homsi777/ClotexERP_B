@@ -1,6 +1,6 @@
 import type {PoolClient} from 'pg';
 
-export type ReservationOwner={type:'DRAFT_SALE'|'CUSTOMER_ORDER_LINE';id:string;number:string};
+export type ReservationOwner={type:'DRAFT_SALE'|'CUSTOMER_ORDER_LINE'|'STOCK_RESERVATION';id:string;number:string};
 const invalid=(message:string)=>Object.assign(new Error(message),{code:'INVALID_STOCK'});
 
 export async function getRollReservation(db:PoolClient,company:string,roll:string){

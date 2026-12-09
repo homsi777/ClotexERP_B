@@ -29,7 +29,8 @@ type SequentialDocumentKind =
   | 'SELL_BUY_ORDER'
   | 'EXTERNAL_COMPENSATION'
   | 'PARTNER_TXN'
-  | 'PARTNER_ACCOUNT';
+  | 'PARTNER_ACCOUNT'
+  | 'STOCK_RESERVATION';
 
 const SEQUENTIAL_DOCUMENTS: Record<
   SequentialDocumentKind,
@@ -56,6 +57,7 @@ const SEQUENTIAL_DOCUMENTS: Record<
   SELL_BUY_ORDER: { prefix: 'SB', width: 7, table: 'external_sell_buy_orders', column: 'order_no' },
   PARTNER_TXN: { prefix: 'PT', width: 6, table: 'partner_transactions', column: 'txn_no' },
   PARTNER_ACCOUNT: { prefix: 'PA', width: 4, table: 'partner_accounts', column: 'code' },
+  STOCK_RESERVATION: { prefix: 'RS', width: 6, table: 'stock_reservations', column: 'reservation_no' },
 };
 
 /** أرقام طلبيات العملاء — أرقام فقط (1، 2، 3…) مع دعم التسلسل القديم CO0000001 */

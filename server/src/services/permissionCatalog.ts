@@ -106,6 +106,11 @@ export const PERMISSION_MODULES: PermissionModule[] = [
   // تغيير وحدة التوب (متر/كيلو): تعديل = تغيير الوحدة؛ حذف/إلغاء = التراجع.
   { code: 'inventory.roll_unit', name: 'تغيير وحدة قياس التوب (متر/كيلو)', group: 'inventory', actions: ['view', 'edit', 'delete'], prefixes: [],
     legacy: { edit: W('inventory.change_roll_unit'), delete: W('inventory.undo_roll_unit') } },
+  // إدارة حجوزات البضاعة (المخزن): عرض/إنشاء/تعديل (أتواب، ربط أوردر، تمديد)/حذف = إلغاء الحجز وحذف المسودات/طباعة/تصدير/مراجعة = سجل العمليات.
+  { code: 'inventory.reservations', name: 'إدارة حجوزات البضاعة (المخزن)', group: 'inventory', actions: ['view', 'create', 'edit', 'delete', 'print', 'export', 'review'], prefixes: ['/api/stock-reservations'], legacyAny: ['inventory.view', 'inventory.manage'], needsView: ['inventory.rolls', 'customers', 'inventory.warehouses'],
+    legacy: { view: W('inventory.view'), create: W('inventory.manage'), edit: W('inventory.manage'), delete: W('inventory.manage') } },
+  // الجانب المحاسبي للحجز: عرض الطلبات المرسلة، بدء المعالجة، إعادة للمخزن، التسعير والأسعار، اعتماد البيع. لا تُمنح لموظف المخزن تلقائياً.
+  { code: 'inventory.reservations_accounting', name: 'حجوزات البضاعة — التسعير والفوترة (المحاسبة)', group: 'inventory', financial: true, actions: ['view', 'edit', 'price', 'approve'], prefixes: ['/api/stock-reservations/accounting'], needsView: ['inventory.reservations', 'sales.invoices'] },
   { code: 'inventory.transfers', name: 'تحويلات المخزون', group: 'inventory', actions: ['view', 'create', 'edit', 'delete', 'approve', 'print'], prefixes: ['/api/inventory/transfers'], legacyAny: ['inventory.view', 'inventory.manage'], needsView: ['inventory.rolls', 'inventory.warehouses'],
     legacy: { view: W('inventory.view'), create: W('inventory.manage'), edit: W('inventory.manage'), approve: W('inventory.manage') } },
   { code: 'inventory.waste', name: 'الهالك والإتلاف', group: 'inventory', actions: ['view', 'create', 'edit', 'delete', 'approve'], prefixes: ['/api/inventory/waste'], legacyAny: ['inventory.view', 'inventory.manage'], needsView: ['inventory.rolls'],
