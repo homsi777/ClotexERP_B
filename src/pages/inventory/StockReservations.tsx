@@ -7,7 +7,7 @@ import { usePermissions } from '../../hooks/usePermissions';
 import { ApiRequestError } from '../../lib/api/client';
 import { listCustomers, type ApiCustomer } from '../../lib/api/customersApi';
 import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
-import { listFabricRolls, type FabricRollDto } from '../../lib/api/fabricRollsApi';
+import { bulkLookupRolls, listFabricRolls, type FabricRollDto } from '../../lib/api/fabricRollsApi';
 import {
   STATUS_COLOR, STATUS_LABEL, adoptDraftSale, addReservationNote, assignRollLine, cancelReservation, requestCancellation, getLegacyReservation, changeRolls, createReservation, extendReservation, getReservation, linkOrder, listReservations,
   orderSummary, searchOrders, sendBack, sendToAccounting, startProcessing, updateReservation,
@@ -41,11 +41,13 @@ function StatusBadge({ s, overdue }: { s: ReservationRow['status']; overdue?: bo
 }
 
 // ───────────────────────── محرر الحجز (إنشاء/تعديل) ─────────────────────────
-type PickRoll = { id: string; barcode: string; name: string; color: string; lot: string; qty: string };
-const toPick = (r: FabricRollDto): PickRoll => ({
-  id: r.id, barcode: r.barcode, name: r.item_name ?? '', color: r.color_name_ar ?? r.color_code ?? '', lot: r.lot_no ?? r.batch_no ?? '',
-  qty: r.entry_basis === 'WEIGHT' ? `${Number(r.actual_weight_kg ?? r.calculated_weight_kg ?? r.length_m).toFixed(2)} كجم` : `${Number(r.length_m).toFixed(2)} م`,
-});
+type PickRoll = { id: string; barcode: string; name: string; code: string; color: string; colorCode: string; lot: string; weight: boolean; amount: number };
+const fmtQty = (r: Pick<PickRoll, 'weight' | 'amount'>) => `${r.amount.toFixed(2)} ${r.weight ? 'كجم' : 'م'}`;
+const toPick = (r: FabricRollDto): PickRoll => {
+  const weight = r.entry_basis === 'WEIGHT';
+  return { id: r.id, barcode: r.barcode, name: r.item_name ?? '', code: r.internal_code ?? '', color: r.color_name_ar ?? '', colorCode: r.color_code ?? '', lot: r.lot_no ?? r.batch_no ?? '',
+    weight, amount: Number(weight ? (r.actual_weight_kg ?? r.calculated_weight_kg ?? r.length_m) : r.length_m) || 0 };
+};
 
 function Editor({ detail, preset, customers, warehouses, onClose, onSaved }: {
   detail: ReservationDetail | null; preset: { customerId?: string; orderId?: string } | null; customers: ApiCustomer[]; warehouses: ApiWarehouse[];
@@ -64,7 +66,8 @@ function Editor({ detail, preset, customers, warehouses, onClose, onSaved }: {
   const [externalRef, setExternalRef] = useState(h?.externalRef ?? '');
   const [notes, setNotes] = useState(h?.notes ?? '');
   const [sel, setSel] = useState<Map<string, PickRoll>>(() => new Map((detail?.rolls ?? []).filter((r) => !r.removed && !r.sold).map((r) => [r.rollId, {
-    id: r.rollId, barcode: r.barcode, name: r.materialName ?? '', color: r.colorName ?? '', lot: r.lot ?? '', qty: r.entryBasis === 'WEIGHT' ? `${Number(r.weightKg ?? r.lengthM).toFixed(2)} كجم` : `${Number(r.lengthM).toFixed(2)} م`,
+    id: r.rollId, barcode: r.barcode, name: r.materialName ?? '', code: r.dsam ?? '', color: r.colorName ?? '', colorCode: r.colorCode ?? '', lot: r.lot ?? '',
+    weight: r.entryBasis === 'WEIGHT', amount: Number(r.entryBasis === 'WEIGHT' ? (r.weightKg ?? r.lengthM) : r.lengthM) || 0,
   }])));
   const original = useMemo(() => new Set((detail?.rolls ?? []).filter((r) => !r.removed && !r.sold).map((r) => r.rollId)), [detail]);
   const [rollQ, setRollQ] = useState('');
@@ -88,6 +91,38 @@ function Editor({ detail, preset, customers, warehouses, onClose, onSaved }: {
     return () => clearTimeout(t);
   }, [rollQ, warehouseId]);
 
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkText, setBulkText] = useState('');
+  const runBulk = async () => {
+    const codes = [...new Set(bulkText.split(/[\s,;،]+/).map((x) => x.trim()).filter(Boolean))];
+    if (!codes.length) return;
+    try {
+      const rows = await bulkLookupRolls(codes);
+      const byCode = new Map(rows.map((r) => [r.barcode.toLowerCase(), r]));
+      const missing: string[] = []; const unavailable: string[] = []; let added = 0;
+      setSel((m) => {
+        const n = new Map(m);
+        for (const c of codes) {
+          const r = byCode.get(c.toLowerCase());
+          if (!r) { missing.push(c); continue; }
+          if (r.status !== 'AVAILABLE' && !original.has(r.id)) { unavailable.push(c); continue; }
+          if (!n.has(r.id)) { n.set(r.id, toPick(r)); added++; }
+        }
+        return n;
+      });
+      setBulkText('');
+      showToast({ type: missing.length || unavailable.length ? 'info' : 'success', message: `أُضيف ${added} توب${missing.length ? ` — غير موجود: ${missing.slice(0, 5).join('، ')}${missing.length > 5 ? '…' : ''}` : ''}${unavailable.length ? ` — غير متاح/محجوز: ${unavailable.slice(0, 5).join('، ')}${unavailable.length > 5 ? '…' : ''}` : ''}` });
+    } catch (e) { showToast({ type: 'error', message: errMsg(e) }); }
+  };
+  const summaryRows = useMemo(() => {
+    const m = new Map<string, { name: string; code: string; color: string; colorCode: string; rolls: number; meters: number; kg: number }>();
+    for (const r of sel.values()) {
+      const k = `${r.name}|${r.code}|${r.color}|${r.colorCode}`;
+      const g = m.get(k) ?? { name: r.name, code: r.code, color: r.color, colorCode: r.colorCode, rolls: 0, meters: 0, kg: 0 };
+      g.rolls++; if (r.weight) g.kg += r.amount; else g.meters += r.amount; m.set(k, g);
+    }
+    return [...m.values()];
+  }, [sel]);
   const add = (r: FabricRollDto) => setSel((m) => new Map(m).set(r.id, toPick(r)));
   const scan = async (code: string) => {
     const c = code.trim(); if (!c) return;
@@ -176,12 +211,20 @@ function Editor({ detail, preset, customers, warehouses, onClose, onSaved }: {
               <div className="flex gap-1 mb-2">
                 <input ref={scanRef} className={`${inputCls} w-40 font-mono`} placeholder="امسح/اكتب الباركود ↵" onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void scan((e.target as HTMLInputElement).value); (e.target as HTMLInputElement).value = ''; } }} />
                 <input className={`${inputCls} flex-1`} placeholder="بحث: خامة / لون / لوط / باركود" value={rollQ} onChange={(e) => setRollQ(e.target.value)} />
+                <button type="button" className={`${btn} bg-white whitespace-nowrap`} onClick={() => setBulkOpen((o) => !o)}>باركود جماعي</button>
               </div>
+              {bulkOpen && (
+                <div className="mb-2 space-y-1">
+                  <textarea className={`${inputCls} w-full font-mono`} rows={4} dir="ltr" placeholder="الصق عدة باركودات (سطر لكل باركود أو مفصولة بفاصلة/مسافة)" value={bulkText} onChange={(e) => setBulkText(e.target.value)} />
+                  <button type="button" disabled={!bulkText.trim()} className={`${btn} bg-violet-700 text-white border-violet-700`} onClick={() => void runBulk()}>إضافة الباركودات</button>
+                </div>)}
               <div className="max-h-64 overflow-auto text-xs">
-                {found.map((r) => (
-                  <button key={r.id} type="button" disabled={sel.has(r.id)} onClick={() => add(r)} className="w-full text-start flex justify-between gap-2 p-1.5 border-b hover:bg-violet-50 disabled:opacity-40">
-                    <span className="font-mono">{r.barcode}</span><span className="flex-1 truncate">{r.item_name} {r.color_name_ar ?? ''}</span><span>{toPick(r).qty}</span><Plus size={14} />
-                  </button>))}
+                {found.map((r) => { const p = toPick(r); return (
+                  <button key={r.id} type="button" disabled={sel.has(r.id)} onClick={() => add(r)} className="w-full text-start grid grid-cols-[auto_1fr_auto_auto] items-center gap-x-2 p-1.5 border-b hover:bg-violet-50 disabled:opacity-40">
+                    <span className="font-mono font-bold">{p.barcode}</span>
+                    <span className="min-w-0"><b className="block truncate">{p.name}{p.code ? ` — ${p.code}` : ''}</b><span className="block text-slate-500 truncate">{p.color || '—'}{p.colorCode ? ` (${p.colorCode})` : ''}{p.lot ? ` · لوط ${p.lot}` : ''}</span></span>
+                    <span className="font-mono font-bold whitespace-nowrap">{fmtQty(p)}</span><Plus size={14} />
+                  </button>); })}
                 {!found.length && <p className="text-slate-400 p-2">لا أتواب متاحة مطابقة</p>}
               </div>
             </div>
@@ -189,12 +232,28 @@ function Editor({ detail, preset, customers, warehouses, onClose, onSaved }: {
               <div className="text-xs font-bold mb-1">أتواب الحجز ({sel.size}){addedIds.length ? ` — جديد ${addedIds.length}` : ''}{removedIds.length ? ` — يُحرَّر ${removedIds.length}` : ''}</div>
               <div className="max-h-64 overflow-auto text-xs">
                 {[...sel.values()].map((r) => (
-                  <div key={r.id} className={`flex justify-between gap-2 p-1.5 border-b ${original.has(r.id) ? '' : 'bg-emerald-50'}`}>
-                    <span className="font-mono">{r.barcode}</span><span className="flex-1 truncate">{r.name} {r.color} {r.lot ? `· ${r.lot}` : ''}</span><span>{r.qty}</span>
+                  <div key={r.id} className={`grid grid-cols-[auto_1fr_auto_auto] items-center gap-x-2 p-1.5 border-b ${original.has(r.id) ? '' : 'bg-emerald-50'}`}>
+                    <span className="font-mono font-bold">{r.barcode}</span>
+                    <span className="min-w-0"><b className="block truncate">{r.name}{r.code ? ` — ${r.code}` : ''}</b><span className="block text-slate-500 truncate">{r.color || '—'}{r.colorCode ? ` (${r.colorCode})` : ''}{r.lot ? ` · لوط ${r.lot}` : ''}</span></span>
+                    <span className="font-mono font-bold whitespace-nowrap">{fmtQty(r)}</span>
                     <button type="button" aria-label="إزالة" onClick={() => setSel((m) => { const n = new Map(m); n.delete(r.id); return n; })}><X size={14} className="text-rose-600" /></button>
                   </div>))}
                 {!sel.size && <p className="text-slate-400 p-2">لم تُضف أتواب بعد</p>}
               </div>
+              {sel.size > 0 && (
+                <div className="mt-2 border-t pt-2 text-xs" data-testid="selection-summary">
+                  <div className="font-bold mb-1">ملخص الأتواب المختارة</div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 mb-1.5">
+                    <span className="bg-slate-50 rounded p-1">الأتواب: <b>{sel.size}</b></span>
+                    <span className="bg-slate-50 rounded p-1">الخامات: <b>{new Set([...sel.values()].map((r) => `${r.name}|${r.code}`)).size}</b></span>
+                    <span className="bg-slate-50 rounded p-1">الألوان: <b>{new Set([...sel.values()].map((r) => `${r.name}|${r.code}|${r.color}|${r.colorCode}`)).size}</b></span>
+                    <span className="bg-violet-50 rounded p-1">{n2([...sel.values()].filter((r) => !r.weight).reduce((a, r) => a + r.amount, 0))} م{[...sel.values()].some((r) => r.weight) ? ` + ${n2([...sel.values()].filter((r) => r.weight).reduce((a, r) => a + r.amount, 0))} كجم` : ''}</span>
+                  </div>
+                  <div className="overflow-auto max-h-40">
+                    <table className="w-full border"><thead className="bg-slate-100"><tr><th className="p-1">الخامة</th><th>كود</th><th>اللون</th><th>أتواب</th><th>الأمتار</th><th>الكيلو</th></tr></thead>
+                      <tbody>{summaryRows.map((g, i) => <tr key={i} className="border-t"><td className="p-1">{g.name}</td><td className="text-center">{g.code}</td><td>{g.color}{g.colorCode ? ` (${g.colorCode})` : ''}</td><td className="text-center">{g.rolls}</td><td className="font-mono text-left" dir="ltr">{n2(g.meters)}</td><td className="font-mono text-left" dir="ltr">{n2(g.kg)}</td></tr>)}</tbody></table>
+                  </div>
+                </div>)}
             </div>
           </div>
           <label className="text-xs flex items-center gap-2"><input type="checkbox" checked={allowOver} onChange={(e) => setAllowOver(e.target.checked)} /> السماح بتجاوز كمية الأوردر (يحتاج صلاحية اعتماد المحاسبة/المدير)</label>
