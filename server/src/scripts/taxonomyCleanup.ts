@@ -61,6 +61,7 @@ try {
     .filter((r) => !beforeIds.has(r.id));
   const revived = created.filter((r) => removedNames.has(r.p));
   console.log(`المزامنة بعد التنظيف ستنشئ ${syncRes.totalCreated} عقدة (غير محفوظة هنا) | عادت منها عقد محذوفة: ${revived.length}`);
+  for (const r of created) console.log('  + ستُنشأ:', r.p);
   if (revived.length) throw new Error(`المزامنة تُعيد عقداً محذوفة: ${revived.slice(0, 5).map((r) => r.p).join(' | ')} — تراجع كامل`);
   await db.query('ROLLBACK TO SAVEPOINT sync_check');
   if (apply) { await db.query('COMMIT'); console.log('نُفّذ وحُفظ. العملية:', report.operationId); }
