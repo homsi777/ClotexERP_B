@@ -50,3 +50,30 @@ export function isRollInDraftSalesInvoice(roll: FabricRollDto | Record<string, u
 export function isFabricRollStockRow(stock: Record<string, unknown>): boolean {
   return Boolean(String(stock.barcode ?? '').trim());
 }
+
+export interface RollAvailabilitySummary {
+  rolls: { physical: number; reserved: number; available: number };
+  meters: { physical: number; reserved: number; available: number };
+  kg: { physical: number; reserved: number; available: number };
+}
+
+/**
+ * مصدر التوفر الموحّد على العميل (يطابق inventoryAvailabilityService على الخادم):
+ * الفعلي = AVAILABLE + RESERVED بطول موجب؛ المحجوز = RESERVED؛ المتاح = AVAILABLE. أتواب الوزن بالكيلو لا تدخل الأمتار.
+ */
+export function summarizeRollAvailability(rolls: Array<FabricRollDto | Record<string, unknown>>): RollAvailabilitySummary {
+  const out: RollAvailabilitySummary = {
+    rolls: { physical: 0, reserved: 0, available: 0 }, meters: { physical: 0, reserved: 0, available: 0 }, kg: { physical: 0, reserved: 0, available: 0 },
+  };
+  for (const roll of rolls) {
+    const st = rollStatus(roll);
+    if ((st !== 'AVAILABLE' && st !== 'RESERVED') || getRollLengthMeters(roll) <= LEN_EPS) continue;
+    const r = roll as Record<string, unknown>;
+    const weight = r.entry_basis === 'WEIGHT';
+    const q = weight ? Number(r.actual_weight_kg ?? r.calculated_weight_kg ?? r.length_m ?? 0) || 0 : getRollLengthMeters(roll);
+    const bucket = weight ? out.kg : out.meters;
+    const keys: Array<'physical' | 'reserved' | 'available'> = st === 'RESERVED' ? ['physical', 'reserved'] : ['physical', 'available'];
+    for (const k of keys) { out.rolls[k] += 1; bucket[k] += q; }
+  }
+  return out;
+}

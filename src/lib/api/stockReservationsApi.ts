@@ -49,6 +49,12 @@ export interface OrderSummary {
   ordered: { meters: number; kg: number }; reserved: { meters: number; kg: number }; sold: { meters: number; kg: number }; remaining: { meters: number; kg: number };
   over: { meters: boolean; kg: boolean };
   reservations: Array<{ id: string; reservationNo: string; status: ReservationStatus; salesInvoiceId: string | null; invoiceNo: string | null }>;
+  perLine: Array<{ id: string; lineNo: number; materialName: string; dsam: string; colorCode: string; colorName: string; unit: 'meter' | 'kg'; ordered: number; reserved: number; reservedRolls: number; sold: number; remaining: number }>;
+  unassigned: { rolls: number; meters: number; kg: number };
+}
+export interface AvailabilityTotals {
+  rolls: { physical: number; reserved: number; available: number }; meters: { physical: number; reserved: number; available: number };
+  kg: { physical: number; reserved: number; available: number }; reservedBy: { reservation: number; draftSale: number; order: number };
 }
 export interface ReservationNotice { id: string; reservationId: string; kind: string; audience: string; title: string; detail: string | null; createdAt: string; read: boolean }
 
@@ -81,7 +87,16 @@ export const changeRolls = (id: string, body: { add?: string[]; remove?: string[
 export const linkOrder = (id: string, orderId: string | null, allowOverOrder = false) =>
   apiFetch<{ ok: boolean; data: { overOrder: boolean } }>(`${B}/order-link/${id}`, patch({ orderId, allowOverOrder })).then((r) => r.data);
 export const extendReservation = (id: string, expiresOn: string, reason?: string) => apiFetch<{ ok: boolean }>(`${B}/extend/${id}`, patch({ expiresOn, reason }));
-export const cancelReservation = (id: string, reason: string) => apiFetch<{ ok: boolean }>(`${B}/${id}/cancel`, json({ reason }));
+export const cancelReservation = (id: string, reason: string, cancelDraftInvoice = false) =>
+  apiFetch<{ ok: boolean; data: { released: number; cancelledDraftInvoice: string | null } }>(`${B}/${id}/cancel`, json({ reason, ...(cancelDraftInvoice ? { cancelDraftInvoice: true } : {}) }));
+export const requestCancellation = (id: string, reason: string) => apiFetch<{ ok: boolean }>(`${B}/${id}/cancel-request`, json({ reason }));
+export const getLegacyReservation = (kind: 'DRAFT_SALE' | 'ORDER', id: string) => apiFetch<{ ok: boolean; data: ReservationDetail }>(`${B}/legacy/${kind}/${id}`).then((r) => r.data);
+export const adoptDraftSale = (invoiceId: string) => apiFetch<{ ok: boolean; data: { id: string; reservationNo: string; invoiceNo: string } }>(`${B}/adopt/${invoiceId}`, json({})).then((r) => r.data);
+export const assignRollLine = (id: string, rollId: string, orderLineId: string | null) => apiFetch<{ ok: boolean }>(`${B}/order-link/${id}/roll`, patch({ rollId, orderLineId }));
+export const getAvailability = (q: { itemId?: string; colorId?: string; warehouseId?: string; barcode?: string; lot?: string } = {}) => {
+  const p = new URLSearchParams(); Object.entries(q).forEach(([k, v]) => { if (v) p.set(k, v); });
+  return apiFetch<{ ok: boolean; data: AvailabilityTotals }>(`${B}/availability?${p}`).then((r) => r.data);
+};
 export const sendToAccounting = (id: string) => apiFetch<{ ok: boolean; data: { invoiceId: string | null; invoiceNo: string | null } }>(`${B}/send/${id}`, json({})).then((r) => r.data);
 export const addReservationNote = (id: string, body: string, accounting = false) => apiFetch<{ ok: boolean }>(`${B}${accounting ? '/accounting' : ''}/${id}/notes`, json({ body }));
 export const startProcessing = (id: string) => apiFetch<{ ok: boolean }>(`${B}/accounting/${id}/start`, json({}));

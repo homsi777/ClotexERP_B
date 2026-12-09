@@ -9,7 +9,7 @@ import { listCustomers, type ApiCustomer } from '../../lib/api/customersApi';
 import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
 import { listFabricRolls, type FabricRollDto } from '../../lib/api/fabricRollsApi';
 import {
-  STATUS_COLOR, STATUS_LABEL, addReservationNote, cancelReservation, changeRolls, createReservation, extendReservation, getReservation, linkOrder, listReservations,
+  STATUS_COLOR, STATUS_LABEL, adoptDraftSale, addReservationNote, assignRollLine, cancelReservation, requestCancellation, getLegacyReservation, changeRolls, createReservation, extendReservation, getReservation, linkOrder, listReservations,
   orderSummary, searchOrders, sendBack, sendToAccounting, startProcessing, updateReservation,
   type OrderSummary, type ReservationDetail, type ReservationFilters, type ReservationRow, type ReservationSummary,
 } from '../../lib/api/stockReservationsApi';
@@ -210,20 +210,38 @@ function Editor({ detail, preset, customers, warehouses, onClose, onSaved }: {
 }
 
 // ───────────────────────── المعاينة والإجراءات ─────────────────────────
-function Preview({ id, onClose, onChanged, onEdit, prefs, branch }: { id: string; onClose: () => void; onChanged: () => void; onEdit: (d: ReservationDetail) => void; prefs: Prefs; branch?: string }) {
+function Preview({ id, legacyKind, onClose, onChanged, onEdit, prefs, branch }: { id: string; legacyKind?: 'DRAFT_SALE' | 'ORDER'; onClose: () => void; onChanged: () => void; onEdit: (d: ReservationDetail) => void; prefs: Prefs; branch?: string }) {
   const { showToast } = useToast();
   const navigate = useNavigate();
   const [d, setD] = useState<ReservationDetail | null>(null);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  const [lines, setLines] = useState<OrderSummary['perLine']>([]);
   const load = useCallback(async () => {
+    if (legacyKind) { try { setD(await getLegacyReservation(legacyKind, id)); } catch (e) { showToast({ type: 'error', message: errMsg(e) }); } return; }
     try { setD(await getReservation(id, true)); } catch { try { setD(await getReservation(id)); } catch (e) { showToast({ type: 'error', message: errMsg(e) }); } }
-  }, [id, showToast]);
+  }, [id, legacyKind, showToast]);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => { const oid = d?.header.orderId; if (!oid || legacyKind) { setLines([]); return; } void orderSummary(oid).then((s) => setLines(s.perLine)).catch(() => setLines([])); }, [d?.header.orderId, d?.rolls.length, legacyKind]);
   if (!d) return <div className="fixed inset-0 z-50 bg-black/30 flex items-center justify-center text-white">جارٍ التحميل…</div>;
   const h = d.header;
-  const active = !['SOLD', 'CANCELLED'].includes(h.status);
+  const legacy = !!legacyKind;
+  const active = !legacy && !['SOLD', 'CANCELLED'].includes(h.status);
   const warehouseEditable = ['DRAFT', 'RESERVED', 'RETURNED', 'PARTIALLY_SOLD'].includes(h.status);
+  const doCancel = async () => {
+    const v = window.prompt(h.status === 'DRAFT' ? 'سبب حذف المسودة' : 'سبب إلغاء الحجز (تُحرَّر الأتواب غير المباعة)'); if (!v?.trim()) return;
+    const reason = v.trim(); setBusy(true);
+    try {
+      try { await cancelReservation(h.id, reason); }
+      catch (e) {
+        const code = e instanceof ApiRequestError ? e.body?.code : undefined;
+        if (code === 'DRAFT_INVOICE_LINKED') { if (!window.confirm(`${(e as Error).message}\n\nستُحذف المسودة وتُحرَّر الأتواب غير المباعة ويُسجَّل السبب ويُبلَّغ المحاسب.`)) return; await cancelReservation(h.id, reason, true); }
+        else if (code === 'ACCOUNTING_APPROVAL') { if (!window.confirm(`${(e as Error).message}\n\nإرسال طلب إلغاء للمحاسبة؟`)) return; await requestCancellation(h.id, reason); showToast({ type: 'success', message: 'أُرسل طلب الإلغاء للمحاسبة' }); await load(); onChanged(); return; }
+        else throw e;
+      }
+      showToast({ type: 'success', message: h.status === 'DRAFT' ? 'حُذفت المسودة' : 'أُلغي الحجز' }); await load(); onChanged();
+    } catch (e) { showToast({ type: 'error', message: errMsg(e) }); } finally { setBusy(false); }
+  };
   const run = async (fn: () => Promise<unknown>, ok: string) => {
     setBusy(true);
     try { await fn(); showToast({ type: 'success', message: ok }); await load(); onChanged(); } catch (e) { showToast({ type: 'error', message: errMsg(e) }); } finally { setBusy(false); }
@@ -250,14 +268,17 @@ function Preview({ id, onClose, onChanged, onEdit, prefs, branch }: { id: string
             {d.finance && <div><span className="text-slate-500">إجمالي المسودة:</span> <b>{n2(d.finance.total)} {d.finance.currency}</b></div>}
             {h.cancelReason && <div className="col-span-2 text-rose-700">سبب الإلغاء: {h.cancelReason}</div>}
           </div>
+          {legacy && <p className="text-xs bg-amber-50 border border-amber-200 rounded p-2">حجز قديم ({legacyKind === 'DRAFT_SALE' ? 'مسودة بيع حاجزة' : 'حجز سطور أوردر'}) — يُعرض كما هو دون تغيير رقمه أو روابطه. {legacyKind === 'DRAFT_SALE' ? 'للتعديل والإرسال للمحاسبة والإلغاء حوّله إلى حجز مُدار (نفس المسودة، بلا نسخ).' : 'يُدار هذا الحجز من شاشة الأوردر.'}</p>}
           <div className="flex flex-wrap gap-1.5">
+            {legacy && legacyKind === 'DRAFT_SALE' && <button disabled={busy} className={`${btn} bg-violet-600 text-white border-violet-600`} onClick={() => { if (window.confirm('تحويل هذه المسودة إلى حجز مُدار؟ يبقى رقم المسودة وأتوابها كما هي ولا تُنشأ فاتورة جديدة.')) void run(async () => { const r = await adoptDraftSale(h.id); showToast({ type: 'success', message: `صار الحجز ${r.reservationNo}` }); onClose(); }, 'تم التحويل'); }}>تحويل إلى حجز مُدار</button>}
+            {legacy && h.invoiceId && <Link className={`${btn} bg-white`} to={`/invoices/sales/${h.invoiceId}/edit`}>فتح المسودة</Link>}
             {active && warehouseEditable && <button className={`${btn} bg-white`} onClick={() => onEdit(d)}><Pencil size={13} /> تعديل / أتواب / ربط أوردر</button>}
             {active && warehouseEditable && h.status !== 'DRAFT' && <button disabled={busy} className={`${btn} bg-amber-500 text-white border-amber-500`} onClick={() => void run(() => sendToAccounting(h.id), 'أُرسل للمحاسبة للتسعير والفوترة')}><Send size={13} /> إرسال للمحاسبة للتسعير والفوترة</button>}
             {active && !['PENDING_PRICING', 'IN_PROCESS'].includes(h.status) && <button disabled={busy} className={`${btn} bg-white`} onClick={() => { const v = window.prompt('تاريخ التمديد الجديد (YYYY-MM-DD)', h.expiresOn ?? ''); if (v) void run(() => extendReservation(h.id, v, 'تمديد'), 'تم التمديد'); }}>تمديد</button>}
             {h.status === 'PENDING_PRICING' && <button disabled={busy} className={`${btn} bg-sky-600 text-white border-sky-600`} onClick={() => void run(async () => { await startProcessing(h.id); if (h.invoiceId) navigate(`/invoices/sales/${h.invoiceId}/edit`); }, 'بدأت المعالجة')}>بدء المعالجة وفتح الفاتورة</button>}
             {h.status === 'IN_PROCESS' && h.invoiceId && <Link className={`${btn} bg-sky-600 text-white border-sky-600`} to={`/invoices/sales/${h.invoiceId}/edit`}>فتح المسودة للتسعير</Link>}
-            {['PENDING_PRICING', 'IN_PROCESS'].includes(h.status) && <button disabled={busy} className={`${btn} bg-white text-rose-700`} onClick={() => { const v = window.prompt('سبب الإعادة للمخزن (تُحذف مسودة الفاتورة وتبقى الأتواب محجوزة)'); if (v?.trim()) void run(() => sendBack(h.id, v.trim()), 'أُعيد للمخزن'); }}>إعادة للمخزن</button>}
-            {active && !['PENDING_PRICING', 'IN_PROCESS'].includes(h.status) && <button disabled={busy} className={`${btn} bg-white text-rose-700`} onClick={() => { const v = window.prompt(h.status === 'DRAFT' ? 'سبب حذف المسودة' : 'سبب إلغاء الحجز (تُحرَّر الأتواب غير المباعة)'); if (v?.trim()) void run(() => cancelReservation(h.id, v.trim()), h.status === 'DRAFT' ? 'حُذفت المسودة' : 'أُلغي الحجز'); }}>{h.status === 'DRAFT' ? 'حذف المسودة' : 'إلغاء الحجز'}</button>}
+            {['PENDING_PRICING', 'IN_PROCESS'].includes(h.status) && <button disabled={busy} className={`${btn} bg-white text-rose-700`} onClick={() => { const v = window.prompt('سبب الإعادة للمخزن (تبقى الأتواب محجوزة وتبقى مسودة الفاتورة بأسعارها)'); if (v?.trim()) void run(() => sendBack(h.id, v.trim()), 'أُعيد للمخزن'); }}>إعادة للمخزن</button>}
+            {active && <button disabled={busy} className={`${btn} bg-white text-rose-700`} onClick={() => void doCancel()}>{h.status === 'DRAFT' ? 'حذف المسودة' : ['PENDING_PRICING', 'IN_PROCESS'].includes(h.status) ? 'إلغاء / طلب إلغاء' : 'إلغاء الحجز'}</button>}
             <span className="flex-1" />
             <button className={`${btn} bg-white`} onClick={() => printDoc(prefs.docMode)}><Printer size={13} /> مستند</button>
             <button className={`${btn} bg-white`} onClick={() => printDoc('DISPATCH')}><Printer size={13} /> إرسالية</button>
@@ -272,7 +293,7 @@ function Preview({ id, onClose, onChanged, onEdit, prefs, branch }: { id: string
                   const m = g.reduce((a, r) => a + (r.entryBasis === 'WEIGHT' ? 0 : r.lengthM), 0); const kg = g.reduce((a, r) => a + (r.entryBasis === 'WEIGHT' ? Number(r.weightKg ?? r.lengthM) : 0), 0);
                   return (
                     <React.Fragment key={gi}>
-                      {g.map((r) => <tr key={r.rollId} className="border-t"><td className="p-1 text-center">{r.seq}</td><td>{r.materialName}</td><td>{r.dsam}</td><td>{r.colorName} {r.colorCode ? `(${r.colorCode})` : ''}</td><td className="text-center">{r.lot ?? '—'}</td><td className="font-mono">{r.barcode}</td><td className="font-mono text-left" dir="ltr">{r.entryBasis === 'WEIGHT' ? '—' : n2(r.lengthM)}</td><td className="font-mono text-left" dir="ltr">{r.entryBasis === 'WEIGHT' ? n2(Number(r.weightKg ?? r.lengthM)) : '—'}</td><td className="text-center text-emerald-700">{r.sold ? 'مباع' : ''}</td></tr>)}
+                      {g.map((r) => <tr key={r.rollId} className="border-t"><td className="p-1 text-center">{r.seq}</td><td>{r.materialName}</td><td>{r.dsam}</td><td>{r.colorName} {r.colorCode ? `(${r.colorCode})` : ''}</td><td className="text-center">{r.lot ?? '—'}</td><td className="font-mono">{r.barcode}</td><td className="font-mono text-left" dir="ltr">{r.entryBasis === 'WEIGHT' ? '—' : n2(r.lengthM)}</td><td className="font-mono text-left" dir="ltr">{r.entryBasis === 'WEIGHT' ? n2(Number(r.weightKg ?? r.lengthM)) : '—'}</td><td className="text-center text-emerald-700">{r.sold ? 'مباع' : ''}{h.orderId && !legacy && !r.sold && lines.length > 0 && <select className="border rounded text-[11px] max-w-[9rem]" value={r.orderLineId ?? ''} onChange={(e) => void run(() => assignRollLine(h.id, r.rollId, e.target.value || null), 'تم ربط التوب بالسطر')}><option value="">— سطر الأوردر —</option>{lines.map((l) => <option key={l.id} value={l.id}>{l.lineNo}. {l.materialName} {l.colorName || l.colorCode}</option>)}</select>}</td></tr>)}
                       <tr className="bg-slate-100 font-bold"><td colSpan={6} className="p-1">إجمالي {g[0].materialName} — {g[0].colorName} ({g.length} توب)</td><td className="font-mono text-left" dir="ltr">{n2(m)}</td><td className="font-mono text-left" dir="ltr">{n2(kg)}</td><td /></tr>
                     </React.Fragment>);
                 })}
@@ -280,6 +301,12 @@ function Preview({ id, onClose, onChanged, onEdit, prefs, branch }: { id: string
               </tbody>
             </table>
           </div>
+          {lines.length > 0 && (
+            <div className="overflow-auto">
+              <div className="text-xs font-bold mb-1">أسطر الأوردر (مطلوب / محجوز / مباع / متبقٍ — التوب يُحتسب على سطر واحد)</div>
+              <table className="w-full text-xs border"><thead className="bg-slate-100"><tr><th className="p-1">#</th><th>الخامة</th><th>اللون</th><th>الوحدة</th><th>المطلوب</th><th>المحجوز</th><th>أتواب</th><th>المباع</th><th>المتبقي</th></tr></thead>
+                <tbody>{lines.map((l) => <tr key={l.id} className="border-t"><td className="p-1 text-center">{l.lineNo}</td><td>{l.materialName} {l.dsam}</td><td>{l.colorName} {l.colorCode}</td><td className="text-center">{l.unit === 'kg' ? 'كجم' : 'م'}</td><td className="font-mono text-left" dir="ltr">{n2(l.ordered)}</td><td className="font-mono text-left" dir="ltr">{n2(l.reserved)}</td><td className="text-center">{l.reservedRolls}</td><td className="font-mono text-left" dir="ltr">{n2(l.sold)}</td><td className={`font-mono text-left ${l.remaining > 0 ? 'text-amber-700' : 'text-emerald-700'}`} dir="ltr">{n2(l.remaining)}</td></tr>)}</tbody></table>
+            </div>)}
           {h.notes && <p className="text-xs bg-slate-50 rounded p-2"><b>ملاحظات:</b> {h.notes}</p>}
           <div>
             <div className="text-xs font-bold mb-1">ملاحظات متبادلة (مخزن ↔ محاسبة)</div>
@@ -314,6 +341,7 @@ export const StockReservations = () => {
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [previewId, setPreviewId] = useState<string | null>(params.get('open'));
+  const [legacyView, setLegacyView] = useState<{ kind: 'DRAFT_SALE' | 'ORDER'; id: string } | null>(null);
   const [editor, setEditor] = useState<{ detail: ReservationDetail | null; preset: { customerId?: string; orderId?: string } | null } | null>(
     params.get('new') ? { detail: null, preset: { orderId: params.get('orderId') ?? undefined, customerId: params.get('customerId') ?? undefined } } : null);
   const [customers, setCustomers] = useState<ApiCustomer[]>([]);
@@ -424,7 +452,7 @@ export const StockReservations = () => {
                 <td className="p-1.5 whitespace-nowrap">
                   {r.kind === 'RESERVATION'
                     ? <button className={`${btn} bg-white`} onClick={() => setPreviewId(r.id)}><Eye size={12} /> معاينة</button>
-                    : r.kind === 'DRAFT_SALE' ? <Link className={`${btn} bg-white`} to={`/invoices/sales/${r.id}/edit`}>فتح المسودة</Link> : <Link className={`${btn} bg-white`} to={`/orders?order=${r.id}`}>فتح الأوردر</Link>}
+                    : <><button className={`${btn} bg-white`} onClick={() => setLegacyView({ kind: r.kind as 'DRAFT_SALE' | 'ORDER', id: r.id })}><Eye size={12} /> معاينة</button>{r.kind === 'DRAFT_SALE' ? <Link className={`${btn} bg-white`} to={`/invoices/sales/${r.id}/edit`}>المسودة</Link> : <Link className={`${btn} bg-white`} to={`/orders?order=${r.id}`}>الأوردر</Link>}</>}
                 </td>
               </tr>))}
             {!items.length && <tr><td colSpan={18} className="p-6 text-center text-slate-400">{loading ? 'جارٍ التحميل…' : 'لا حجوزات مطابقة'}</td></tr>}
@@ -437,13 +465,16 @@ export const StockReservations = () => {
             <div className="flex justify-between items-center"><b className="font-mono">{r.no}</b><StatusBadge s={r.status} overdue={r.overdue} /></div>
             <div className="mt-1">{r.customerName}{r.orderNo ? ` — أوردر ${r.orderNo}` : ''}</div>
             <div className="text-slate-500 mt-0.5">{r.rolls} توب · {n2(r.meters)} م{r.kg ? ` · ${n2(r.kg)} كجم` : ''} · عمر {r.ageDays} يوم</div>
-            <div className="mt-1.5 flex gap-1.5">{r.kind === 'RESERVATION' ? <button className={`${btn} bg-white`} onClick={() => setPreviewId(r.id)}><Eye size={12} /> معاينة</button> : <Link className={`${btn} bg-white`} to={r.kind === 'DRAFT_SALE' ? `/invoices/sales/${r.id}/edit` : `/orders?order=${r.id}`}>فتح</Link>}</div>
+            <div className="mt-1.5 flex gap-1.5"><button className={`${btn} bg-white`} onClick={() => (r.kind === 'RESERVATION' ? setPreviewId(r.id) : setLegacyView({ kind: r.kind as 'DRAFT_SALE' | 'ORDER', id: r.id }))}><Eye size={12} /> معاينة</button></div>
           </div>))}
         {!items.length && <p className="text-center text-slate-400 p-6">{loading ? 'جارٍ التحميل…' : 'لا حجوزات مطابقة'}</p>}
       </div>
 
       {previewId && !editor && (
         <Preview id={previewId} prefs={prefs} branch={branch} onClose={() => setPreviewId(null)} onChanged={() => void load()} onEdit={(d) => setEditor({ detail: d, preset: null })} />
+      )}
+      {legacyView && !editor && (
+        <Preview id={legacyView.id} legacyKind={legacyView.kind} prefs={prefs} branch={branch} onClose={() => setLegacyView(null)} onChanged={() => void load()} onEdit={() => undefined} />
       )}
       {editor && (
         <Editor detail={editor.detail} preset={editor.preset} customers={customers} warehouses={warehouses} onClose={() => setEditor(null)}

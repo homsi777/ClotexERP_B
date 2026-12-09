@@ -37,7 +37,7 @@ import {
   displayInventoryMaterialCode,
 } from '../lib/importDisplay';
 import { rollColorSwatch } from '../lib/colorDisplay';
-import { getRollLengthMeters, isRollInDraftSalesInvoice } from '../lib/inventory/rollAvailability';
+import { getRollLengthMeters, isRollInDraftSalesInvoice, summarizeRollAvailability } from '../lib/inventory/rollAvailability';
 import { RollsReportModal } from '../components/inventory/RollsReportModal';
 import { listPatterns, SEASON_LABELS, type FabricPattern } from '../lib/api/seasonApi';
 import { RepairVoidedPurchaseRollsButton } from '../components/purchases/RepairVoidedPurchaseRollsButton';
@@ -826,6 +826,7 @@ export const Inventory = () => {
     meters: rolls.filter((r) => r.entry_basis !== 'WEIGHT').reduce((s, r) => s + parseFloat(r.length_m || '0'), 0),
     kg: rolls.reduce((s, r) => s + parseFloat(r.actual_weight_kg ?? r.calculated_weight_kg ?? '0'), 0),
   };
+  const availabilitySummary = useMemo(() => summarizeRollAvailability(rolls), [rolls]);
   const draftSaleRollCount = useMemo(
     () => rolls.filter((roll) => isRollInDraftSalesInvoice(roll)).length,
     [rolls],
@@ -1257,6 +1258,15 @@ return (
           value={stats.kg.toFixed(2)}
         />
       </div>
+
+      {availabilitySummary.rolls.physical > 0 && (
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1 rounded-xl border border-violet-200 bg-violet-50/70 px-4 py-2 text-sm" data-testid="availability-strip" dir="rtl">
+          <span className="font-bold text-violet-900">التوفر ({SCOPE_LABELS[inventoryScope]}):</span>
+          <span>الفعلي <b>{availabilitySummary.rolls.physical.toLocaleString()}</b> توب · {availabilitySummary.meters.physical.toFixed(2)} م{availabilitySummary.kg.physical > 0 ? ` · ${availabilitySummary.kg.physical.toFixed(2)} كجم` : ''}</span>
+          <span className="text-violet-800">المحجوز <b>{availabilitySummary.rolls.reserved.toLocaleString()}</b> · {availabilitySummary.meters.reserved.toFixed(2)} م{availabilitySummary.kg.reserved > 0 ? ` · ${availabilitySummary.kg.reserved.toFixed(2)} كجم` : ''}</span>
+          <span className="text-emerald-800">المتاح <b>{availabilitySummary.rolls.available.toLocaleString()}</b> · {availabilitySummary.meters.available.toFixed(2)} م{availabilitySummary.kg.available > 0 ? ` · ${availabilitySummary.kg.available.toFixed(2)} كجم` : ''}</span>
+        </div>
+      )}
 
       {draftSaleRollCount > 0 && (
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-2.5 text-sm text-amber-950">
