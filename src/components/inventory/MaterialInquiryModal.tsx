@@ -49,6 +49,13 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
   const { t } = useTranslation('materialInquiry');
   const inputRef = useRef<HTMLInputElement>(null);
   const requestIdRef = useRef(0);
+  // قراءة السكانر: نكتشف دفعة أحرف سريعة؛ بعدها يُحدَّد النص كاملاً ليحل التوب التالي محله.
+  const lastKeyAtRef = useRef(0);
+  const burstRef = useRef(0);
+  const scannedRef = useRef(false);
+  const coarsePointer = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+  // على الهاتف/السكانر المحمول: لا لوحة مفاتيح حتى يلمس المستخدم الحقل بنفسه.
+  const [softKeyboard, setSoftKeyboard] = useState(!coarsePointer);
 
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
@@ -105,6 +112,41 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
     }
   };
 
+  const clearSearch = () => {
+    requestIdRef.current += 1;
+    scannedRef.current = false;
+    setLoading(false);
+    setQuery('');
+    setFocus(null);
+    inputRef.current?.focus();
+  };
+
+  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    const now = Date.now();
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const value = e.currentTarget.value.trim();
+      if (value) {
+        if (burstRef.current >= 3) scannedRef.current = true;
+        void runSearch(value);
+        if (scannedRef.current) e.currentTarget.select();
+      }
+      burstRef.current = 0;
+      return;
+    }
+    if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey) return;
+    const gap = now - lastKeyAtRef.current;
+    lastKeyAtRef.current = now;
+    if (scannedRef.current && gap > 150) {
+      // بداية قراءة جديدة بعد قراءة سابقة: استبدال النص القديم بالكامل.
+      e.currentTarget.select();
+      scannedRef.current = false;
+      burstRef.current = 0;
+    }
+    burstRef.current = gap < 60 ? burstRef.current + 1 : 1;
+    if (burstRef.current >= 4) scannedRef.current = true;
+  };
+
   const runSearch = useCallback(async (raw: string) => {
     const value = raw.trim();
     const requestId = ++requestIdRef.current;
@@ -144,7 +186,12 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
       setCartela(cartelaData);
       setSearched(true);
     } finally {
-      if (requestId === requestIdRef.current) setLoading(false);
+      if (requestId === requestIdRef.current) {
+        setLoading(false);
+        // أبقِ التركيز على الحقل لتكون القراءة التالية جاهزة دون لمس الشاشة.
+        const ae = document.activeElement;
+        if (!ae || ae === document.body || ae === inputRef.current) inputRef.current?.focus();
+      }
     }
   }, [classFilter]);
 
@@ -296,14 +343,40 @@ export const MaterialInquiryModal: React.FC<Props> = ({ open, onClose }) => {
           <div>
             <div className="relative">
               <Search className="pointer-events-none absolute right-3 top-3 h-5 w-5 text-slate-400" />
-              {loading && <Loader2 className="absolute left-3 top-3 h-5 w-5 animate-spin text-emerald-600" />}
+              {loading && <Loader2 className="absolute left-11 top-3 h-5 w-5 animate-spin text-emerald-600" />}
+              {query && (
+                <button
+                  type="button"
+                  data-testid="inquiry-clear"
+                  aria-label="مسح"
+                  title="مسح"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={clearSearch}
+                  className="absolute left-2 top-2 rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              )}
               <input
                 ref={inputRef}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={handleInputKeyDown}
+                onPointerDown={() => {
+                  if (!softKeyboard) {
+                    setSoftKeyboard(true);
+                    window.setTimeout(() => { inputRef.current?.blur(); inputRef.current?.focus(); }, 0);
+                  }
+                  scannedRef.current = false;
+                }}
+                inputMode={softKeyboard ? 'text' : 'none'}
+                enterKeyHint="search"
                 placeholder={t('search.placeholder')}
                 autoComplete="off"
-                className="w-full rounded-xl border-2 border-emerald-200 bg-white py-3 pr-11 pl-11 text-base font-bold text-slate-900 outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/15"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                className="w-full rounded-xl border-2 border-emerald-200 bg-white py-3 pr-11 pl-20 text-base font-bold text-slate-900 outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/15"
               />
             </div>
             <p className="mt-1.5 text-xs text-slate-500">
