@@ -1,10 +1,11 @@
 import { listPartnerAccounts, type PartnerAccount } from '../lib/api/partnerAccountsApi';
 import { DateInput } from '../components/common/DateInput';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useCurrencyWithBranchDefault } from '../hooks/useDefaultCurrency';
 import { useTranslation } from 'react-i18next';
 import { Printer, FileText, Search, CreditCard, Loader2, Plus, Trash2 } from 'lucide-react';
-import { createVoucher, confirmVoucher, getVoucher, type VoucherLineInput, type VoucherLinePaymentMethod, type VoucherRow } from '../lib/api/vouchersApi';
+import { createVoucher, updateVoucher, confirmVoucher, getVoucher, type VoucherLineInput, type VoucherLinePaymentMethod, type VoucherRow } from '../lib/api/vouchersApi';
 import { listCashboxes, type CashboxAccountKind, type CashboxDto } from '../lib/api/cashboxesApi';
 import { listChecks, type CheckDto } from '../lib/api/checksApi';
 import { listCustomers, type ApiCustomer } from '../lib/api/customersApi';
@@ -64,6 +65,7 @@ export const PaymentBonds = () => {
   const [voucherDate, setVoucherDate] = useState(() => todayYmd());
   const [cashboxId, setCashboxId] = useState('');
   const [partyKind, setPartyKind] = useState<PartyKind>('SUPPLIER');
+  const skipPartyResetRef = useRef(false);
   const [partnerAccounts, setPartnerAccounts] = useState<PartnerAccount[]>([]);
   useEffect(() => {
     // قد لا يملك المستخدم صلاحية الشركاء: يبقى الخيار فارغاً بلا إزعاج
@@ -203,6 +205,7 @@ export const PaymentBonds = () => {
   }, []);
 
   useEffect(() => {
+    if (skipPartyResetRef.current) { skipPartyResetRef.current = false; return; }
     setPartyId('');
     setPartyName('');
   }, [partyKind]);
@@ -226,6 +229,50 @@ export const PaymentBonds = () => {
     const rateRow = exchangeRates.find((r) => r.currency_code === currencyCode);
     setExchangeRateToUsd(String(rateRow?.exchange_rate_to_usd ?? exchangeRateToUsd));
   }, [currencyCode, exchangeRates]);
+
+  // ───── تعديل سند مسودة: /bonds/...?edit=<id> (لا تُعدَّل السندات المعتمدة مباشرة) ─────
+  const [editParams] = useSearchParams();
+  const editId = editParams.get('edit');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!editId || loadingMeta) return;
+    void (async () => {
+      try {
+        const v = (await getVoucher(editId)).data;
+        if (v.status !== 'DRAFT') { showToast({ type: 'warning', message: 'لا يُعدَّل إلا السند المحفوظ كمسودة. السند المعتمد يُلغى ثم يُنشأ سند جديد.' }); return; }
+        if (v.voucher_type !== 'PAYMENT') { showToast({ type: 'warning', message: 'هذا السند من نوع آخر: افتحه من شاشته.' }); return; }
+        const kind: PartyKind = v.party_type === 'CUSTOMER' || v.party_type === 'SUPPLIER' || v.party_type === 'PARTNER' ? v.party_type : 'OTHER';
+        if (kind !== partyKind) skipPartyResetRef.current = true;
+        setEditingId(v.id);
+        setVoucherNo(v.voucher_no);
+        setAmount(String(Number(v.amount)));
+        setVoucherDate(String(v.voucher_date).slice(0, 10));
+        setCashboxId(v.cashbox_id || '');
+        setPartyKind(kind);
+        setPartyId(v.party_id || '');
+        setPartyName(v.party_name || '');
+        setPurpose(((v.purpose as VoucherPurpose) || 'INVOICE_PAYMENT'));
+        setDescription(v.description || '');
+        
+        setCurrencyCode(String(v.currency_code).toUpperCase() as typeof currencyCode);
+        if (v.lines && v.lines.length > 0) {
+          setSplitMode(true);
+        setSplitLines(v.lines.map((l) => ({ localId: nextSplitLineId(), cashboxId: l.cashbox_id, amount: String(Number(l.amount)), transactionRef: l.transaction_ref || '', transactionDate: String(l.transaction_date || '').slice(0, 10), isCheck: l.payment_method === 'CHECK', checkId: l.check_id || '' })));
+        }
+        // تتأخر هذه القيم قليلاً كي لا تمحوها تأثيرات اختيار الخزينة/العملة
+        setTimeout(() => {
+          setExchangeRateToUsd(String(v.exchange_rate_to_usd ?? '1'));
+          setManualRate(String(v.currency_code).toUpperCase() !== 'USD' && Number(v.amount_usd) > 0);
+          if (v.convert_to_currency_code) setConversion({ enabled: true, code: v.convert_to_currency_code, rate: String(v.convert_rate ?? '') });
+        }, 150);
+        showToast({ type: 'info', message: `تعديل المسودة ${v.voucher_no}` });
+      } catch (e) {
+        showToast({ type: 'error', message: e instanceof ApiRequestError ? e.message : 'تعذّر تحميل السند' });
+      }
+    })();
+  }, [editId, loadingMeta]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** حفظ: تعديل المسودة إن كنا في وضع التعديل وإلا إنشاء جديد */
+  const persistVoucher = (p: Parameters<typeof createVoucher>[0]) => (editingId ? updateVoucher(editingId, p) : createVoucher(p));
 
   const resolveParty = () => {
     if (partyKind === 'CUSTOMER') {
@@ -288,7 +335,7 @@ export const PaymentBonds = () => {
         setErr(t('errors.invalidRate'));
         return;
       }
-      const res = await createVoucher({
+      const res = await persistVoucher({
         voucherType: 'PAYMENT',
         voucherDate,
         cashboxId: splitMode ? null : cashboxId || null,
@@ -348,7 +395,7 @@ export const PaymentBonds = () => {
         showToast({ type: 'error', message: t('errors.invalidRate') });
         return;
       }
-      const created = await createVoucher({
+      const created = await persistVoucher({
         voucherType: 'PAYMENT',
         voucherDate,
         cashboxId: splitMode ? null : cashboxId,
@@ -384,6 +431,7 @@ export const PaymentBonds = () => {
       setPurpose('INVOICE_PAYMENT');
       setSplitMode(false);
       setSplitLines([]);
+      setEditingId(null);
       try {
         const refreshed = await listChecks({ status: 'RECEIVED', sortBy: 'dueDate', pageSize: 200 });
         setAvailableChecks(refreshed.rows);

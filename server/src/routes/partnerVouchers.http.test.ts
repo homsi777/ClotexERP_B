@@ -107,6 +107,46 @@ test('partners via real routes: draft voucher edit (PUT), personal expense paid 
     for (const t of tb.totals) assert.ok(t.balanced, `ميزان المراجعة متوازن بعملة ${t.currency_code}`);
     assert.ok(tb.rows.some((r) => r.code === '3201') && tb.rows.some((r) => r.code === '2301'), 'حسابات الشركاء ظاهرة بالميزان');
 
+    // ── 4) الميزانية العمومية: تصنيف بطبيعة الرصيد، تفكيك لكل شريك، لكل عملة بلا تحويل
+    const boxUsd = randomUUID();
+    await q("INSERT INTO cashboxes(id,company_id,code,name,currency_code) VALUES ($1,$2,'B2','صندوق دولار','USD')", [boxUsd, co]);
+    const wd = await call('POST', '/api/vouchers', voucherBody('PAYMENT', P1.id, 50));
+    assert.equal((await call('PATCH', `/api/vouchers/${wd.json().data.id}/confirm`, {})).statusCode, 200);
+    const usd = await call('POST', '/api/vouchers', { ...voucherBody('RECEIPT', P2.id, 70), cashboxId: boxUsd, currencyCode: 'USD', convertToUsd: true, amountUsd: 70 });
+    assert.equal(usd.statusCode, 201, usd.body);
+    assert.equal((await call('PATCH', `/api/vouchers/${usd.json().data.id}/confirm`, {})).statusCode, 200);
+    const bsRes = await call('GET', '/api/finance/balance-sheet?asOf=2026-12-31');
+    assert.equal(bsRes.statusCode, 200, bsRes.body);
+    const bs = bsRes.json().data as import('../services/balanceSheetService.js').BalanceSheet;
+    const tryS = bs.currencies.find((c) => c.currency === 'TRY')!, usdS = bs.currencies.find((c) => c.currency === 'USD')!;
+    assert.ok(tryS.balanced && usdS.balanced, 'متوازنة لكل عملة: ' + JSON.stringify(bs.currencies.map((c) => [c.currency, c.difference])));
+    assert.equal(tryS.assets.total, 950); assert.equal(tryS.liabilities.total, 300); assert.equal(tryS.equity.total, 650);
+    assert.ok(tryS.assets.lines.some((l) => l.name.includes('مستحق من شريك 1') && l.amount === 50), 'جاري الشريك المدين أصل لا يُقاص مع غيره');
+    assert.ok(tryS.equity.lines.some((l) => l.name.includes('شريك 2') && l.amount === 650), 'جاري الشريك الدائن ضمن حقوق الملكية');
+    assert.ok(tryS.liabilities.lines.some((l) => l.name.includes('ممول') && l.amount === 300), 'التمويل بصفة قرض التزام لا حقوق ملكية');
+    assert.equal(usdS.equity.total, 70); assert.equal(usdS.assets.total, 70, 'الدولار مستقل عن الليرة');
+    // تاريخ قبل أي حركة = لا شيء؛ وفلتر العملة
+    assert.deepEqual((await call('GET', '/api/finance/balance-sheet?asOf=2026-12-01')).json().data.currencies, []);
+    const onlyUsd = (await call('GET', '/api/finance/balance-sheet?asOf=2026-12-31&currency=USD')).json().data.currencies;
+    assert.deepEqual(onlyUsd.map((c: { currency: string }) => c.currency), ['USD']);
+    assert.equal((await call('GET', '/api/finance/balance-sheet/print?asOf=2026-12-31')).statusCode, 200);
+    assert.equal((await call('GET', '/api/finance/balance-sheet/export?asOf=2026-12-31')).statusCode, 200);
+
+    // نتيجة الفترة (إيراد/مصروف غير مقفل) وأصل برصيد دائن (يُعرض التزاماً)
+    const { getGlAccountIdByKey, GL_KEYS } = await import('../services/glCoaService.js');
+    const cashGl = await getGlAccountIdByKey(fakeClient as never, co, GL_KEYS.CASH);
+    const revGl = await getGlAccountIdByKey(fakeClient as never, co, GL_KEYS.SALES_REVENUE);
+    const arGl = await getGlAccountIdByKey(fakeClient as never, co, GL_KEYS.AR);
+    const je = (await q("INSERT INTO journal_entries (company_id, entry_no, entry_date, description, source_type, status) VALUES ($1,'JE-BS-1','2026-12-06','t','MANUAL','POSTED') RETURNING id", [co]))[0].id;
+    const ln = (no: number, gl: string, d: number, c: number) => q("INSERT INTO journal_lines (company_id, entry_id, line_no, gl_account_id, debit, credit, currency_code) VALUES ($1,$2,$3,$4,$5,$6,'TRY')", [co, je, no, gl, d, c]);
+    await ln(1, cashGl, 500, 0); await ln(2, revGl, 0, 800); await ln(3, arGl, 300, 0);
+    const je2 = (await q("INSERT INTO journal_entries (company_id, entry_no, entry_date, description, source_type, status) VALUES ($1,'JE-BS-2','2026-12-07','t','MANUAL','POSTED') RETURNING id", [co]))[0].id;
+    await q("INSERT INTO journal_lines (company_id, entry_id, line_no, gl_account_id, debit, credit, currency_code) VALUES ($1,$2,1,$3,0,400,'TRY'),($1,$2,2,$4,400,0,'TRY')", [co, je2, arGl, cashGl]);
+    const bs2 = (await call('GET', '/api/finance/balance-sheet?asOf=2026-12-31&currency=TRY')).json().data.currencies[0];
+    assert.ok(bs2.balanced, 'متوازنة بعد الإيراد: ' + bs2.difference);
+    assert.ok(bs2.equity.lines.some((l: { name: string; amount: number }) => l.name.includes('أرباح') && l.amount === 800), 'نتيجة الفترة ضمن حقوق الملكية');
+    assert.ok(bs2.liabilities.lines.some((l: { note?: string; amount: number }) => l.note === 'أصل برصيد دائن' && l.amount === 100), 'العملاء برصيد دائن (300−400) يظهر التزاماً');
+
     await app.close();
   } finally {
     setPoolOverrideForTests(null);

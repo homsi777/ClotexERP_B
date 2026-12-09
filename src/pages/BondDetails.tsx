@@ -180,6 +180,16 @@ export const BondDetails = () => {
                 <button
                   type="button"
                   disabled={busy}
+                  onClick={() => navigate(`${bond.voucher_type === 'PAYMENT' ? '/bonds/payment' : '/bonds/collection'}?edit=${bond.id}`)}
+                  className="px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-800 text-sm font-semibold hover:bg-slate-50 disabled:opacity-60"
+                >
+                  تعديل
+                </button>
+              )}
+              {bond.status === 'DRAFT' && (
+                <button
+                  type="button"
+                  disabled={busy}
                   onClick={() => void doConfirm()}
                   className="px-3 py-2 rounded-lg bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 disabled:opacity-60"
                 >

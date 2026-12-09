@@ -168,3 +168,32 @@ export async function cancelVoucher(id: string) {
     body: '{}',
   });
 }
+
+/** تعديل سند مسودة فقط (الخادم يرفض أي حالة أخرى). نفس حمولة الإنشاء. */
+export async function updateVoucher(id: string, payload: Parameters<typeof createVoucher>[0]) {
+  return apiFetch<{ ok: boolean; data: VoucherRow }>(`/api/vouchers/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify({
+      voucherType: payload.voucherType,
+      voucherDate: payload.voucherDate,
+      cashboxId: payload.cashboxId ?? null,
+      partyType: payload.partyType ?? null,
+      partyId: payload.partyId ?? null,
+      partyName: payload.partyName,
+      amount: payload.amount,
+      currencyCode: payload.currencyCode ?? 'USD',
+      exchangeRateToUsd: payload.exchangeRateToUsd,
+      convertToUsd: payload.convertToUsd,
+      amountUsd: payload.amountUsd,
+      convertToCurrencyCode: payload.convertToCurrencyCode ?? null,
+      convertRate: payload.convertRate ?? null,
+      paymentMethod: payload.paymentMethod ?? 'CASH',
+      purpose: payload.purpose ?? 'INVOICE_PAYMENT',
+      description: payload.description ?? null,
+      notes: payload.notes ?? null,
+      referenceDocumentType: payload.referenceDocumentType ?? null,
+      referenceDocumentNo: payload.referenceDocumentNo ?? null,
+      lines: payload.lines && payload.lines.length > 0 ? payload.lines : undefined,
+    }),
+  });
+}

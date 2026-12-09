@@ -254,6 +254,7 @@ import { ExternalCompensations } from './pages/purchases/ExternalCompensations';
 import { ExternalServicesSettings } from './pages/purchases/ExternalServicesSettings';
 import { Expenses } from './pages/Expenses';
 import { Accounting } from './pages/Accounting';
+import { BalanceSheet } from './pages/BalanceSheet';
 import { Journal } from './pages/Journal';
 import { Manufacturing } from './pages/Manufacturing';
 import { Partners } from './pages/Partners';
@@ -400,6 +401,7 @@ export default function App() {
             <Route path="expenses" element={<Expenses />} />
 
             <Route path="chart-of-accounts" element={<Accounting />} />
+            <Route path="balance-sheet" element={<BalanceSheet />} />
             <Route path="journal" element={<Journal />} />
             <Route path="manufacturing" element={<Manufacturing />} />
             <Route path="partners" element={<Partners />} />

@@ -5,6 +5,7 @@ import { sendError } from '../middleware/errorHandler.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { getPool } from '../db/pool.js';
 import { getGlChartOfAccounts, getGlJournalLines } from '../services/glReportService.js';
+import { getBalanceSheet } from '../services/balanceSheetService.js';
 import { postManualJournal } from '../services/glPostingService.js';
 import { ensureCompanyGlCoa } from '../services/glCoaService.js';
 
@@ -58,6 +59,17 @@ export const financeRoutes: FastifyPluginAsync = async (app) => {
       },
     });
   });
+
+  // الميزانية العمومية: عرض /balance-sheet، وطباعة /balance-sheet/print، وتصدير PDF /balance-sheet/export — نفس البيانات بصلاحيات مختلفة
+  const balanceSheet = async (req: import('fastify').FastifyRequest, reply: import('fastify').FastifyReply) => {
+    const { companyId } = req.user!;
+    const q = req.query as Record<string, string>;
+    reply.header('Cache-Control', 'no-store');
+    return reply.send({ ok: true, data: await getBalanceSheet(companyId, { asOf: q.asOf, currency: q.currency }) });
+  };
+  app.get('/balance-sheet', { preHandler: authenticateRequest }, balanceSheet);
+  app.get('/balance-sheet/print', { preHandler: authenticateRequest }, balanceSheet);
+  app.get('/balance-sheet/export', { preHandler: authenticateRequest }, balanceSheet);
 
   app.get('/gl-accounts', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
