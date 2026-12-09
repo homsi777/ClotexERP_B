@@ -7,6 +7,7 @@ import { sendError } from '../middleware/errorHandler.js';
 import { allocateCartelaSerialNo, resolveCartelaSerialNo, validateManualCartelaSerialNo } from '../services/cartelaSerialService.js';
 import { SiblingError, cloneCartelaToSiblings, listSiblingColors } from '../services/cartelaSiblingService.js';
 import { upsertFabricItemCartelaSpecs } from '../services/fabricItemCartelaSpecsService.js';
+import { cleanCartelaDesignNo } from '../utils/cartelaDesignNo.js';
 import { ensureFabricVariantForColor } from '../services/fabricItemVariantLinkService.js';
 import {
   allocateNextColorNo,
@@ -404,7 +405,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
         // معاً يُعتبَر "نفس الكارتيله موجودة أصلاً" ويُمنَع تكرارها بتحذير
         // واضح، لا إنشاء صامت لنسخة مكررة.
         const art = d.artCode.trim();
-        const design = d.designNo.trim();
+        const design = cleanCartelaDesignNo(d.designNo);
         const colour = d.colour.trim();
         if (art) {
           const dupExternal = await client.query(
@@ -454,7 +455,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
           companyId,
           d.title.trim(),
           d.artCode.trim(),
-          d.designNo.trim(),
+          cleanCartelaDesignNo(d.designNo),
           d.colour.trim(),
           d.widthValue.trim(),
           d.widthUnit.trim(),
@@ -541,7 +542,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
         const resolvedSerial = serial || (await allocateCartelaSerialNo(client, companyId));
         const title = d.title.trim() || d.artCode.trim() || resolvedSerial;
         const artCode = d.artCode.trim() || title;
-        const designNo = d.designNo.trim();
+        const designNo = cleanCartelaDesignNo(d.designNo);
 
         const row = await client.query(
           `INSERT INTO cartela_labels (
@@ -1035,7 +1036,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
           companyId,
           d.title.trim(),
           d.artCode.trim(),
-          d.designNo.trim(),
+          cleanCartelaDesignNo(d.designNo),
           d.colour.trim(),
           d.widthValue.trim(),
           d.widthUnit.trim(),
@@ -1184,7 +1185,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
           companyId,
           d.title.trim(),
           d.artCode.trim(),
-          d.designNo.trim(),
+          cleanCartelaDesignNo(d.designNo),
           d.colour.trim(),
           d.widthValue.trim(),
           d.widthUnit.trim(),

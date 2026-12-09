@@ -1,3 +1,4 @@
+import { cleanCartelaDesignNo } from '../utils/cartelaDesignNo.js';
 import type { PoolClient } from 'pg';
 import { validateManualCartelaSerialNo } from './cartelaSerialService.js';
 
@@ -48,7 +49,7 @@ export async function ensureCartelaDraftsFromOrderLines(
     );
     if (existing.rows.length) continue;
 
-    const designNo = (line.rollNo ?? '').trim();
+    const designNo = cleanCartelaDesignNo(line.rollNo);
     const artCode = (line.dsamNumber ?? '').trim() || (line.materialName ?? '').trim() || designNo;
     const title = (line.materialName ?? '').trim() || artCode || serial;
 

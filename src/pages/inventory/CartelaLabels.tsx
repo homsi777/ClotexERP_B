@@ -346,7 +346,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
       ...current,
       title: item.name || current.title,
       artCode: item.design_code || item.name || '',
-      designNo: item.design_no || item.internal_code || '',
+      designNo: item.design_no || displayItemCode(item.internal_code, (item as { supplier_code?: string | null }).supplier_code),
       compositionLines: lines.length ? lines : current.compositionLines,
       careSymbols: item.care_symbols?.length ? (item.care_symbols as CartelaCareSymbolId[]) : current.careSymbols,
       widthValue: item.width_value || current.widthValue,

@@ -45,7 +45,10 @@ export function displayInventoryMaterialCode(roll: {
   }
   if (supplier && noStage === supplier && noStage !== internal) return supplier;
   if (internal && !isGeneratedImportInternalCode(internal)) return internal;
-  return supplier;
+  if (supplier) return supplier;
+  // IMP-<اسم الخامة>-<الكود> (يُولَّد عند تصادم الكود بين خامتين): الكود وحده هو آخر مقطع
+  const imp = /^IMP-(?!AUTO-).+-([^-]+)$/i.exec(internal);
+  return imp ? imp[1].trim() : '';
 }
 
 /**

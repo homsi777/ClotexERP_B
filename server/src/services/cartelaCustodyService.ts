@@ -594,7 +594,7 @@ const toStockRow = (r: any, kind: 'cartela' | 'color'): StockRow => {
  * وإلا art_code إن لم يكن نسخة من اسم الكارتيلة (المسودات السريعة تملأ art_code بالاسم عند غياب الكود).
  */
 const CARTELA_DISPLAY_CODE_SQL = `COALESCE(
-  NULLIF(CASE WHEN fi.id IS NULL THEN '' WHEN fi.internal_code LIKE 'IMP-AUTO-%' THEN COALESCE(fi.supplier_code, '') ELSE fi.internal_code END, ''),
+  NULLIF(CASE WHEN fi.id IS NULL THEN '' WHEN fi.internal_code LIKE 'IMP-%' OR fi.internal_code LIKE 'AUTO-%' THEN COALESCE(fi.supplier_code, '') WHEN fi.internal_code LIKE '%::%' THEN split_part(fi.internal_code, '::', 2) ELSE fi.internal_code END, ''),
   CASE WHEN lower(btrim(cl.art_code)) = lower(btrim(cl.title)) THEN '' ELSE cl.art_code END
 )`;
 const CARTELA_FI_JOIN = `LEFT JOIN fabric_items fi ON fi.id = cl.fabric_item_id AND fi.company_id = cl.company_id`;
