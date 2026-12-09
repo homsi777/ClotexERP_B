@@ -24,7 +24,7 @@ const CURRENCIES = ['USD', 'SYP', 'TRY', 'EGP'];
 // عمليات نقدية تمر عبر السندات والخزائن الحالية
 const CASH_OPS = [
   { key: 'DEPOSIT', label: 'إيداع / تمويل من الشريك (سند قبض)', type: 'RECEIPT' as const },
-  { key: 'WITHDRAW', label: 'سحب شخصي / تسديد مستحقات (سند دفع)', type: 'PAYMENT' as const },
+  { key: 'WITHDRAW', label: 'سحب شخصي / مصروف شخصي تدفعه الشركة / تسديد مستحقات (سند دفع)', type: 'PAYMENT' as const },
   { key: 'COLLECT', label: 'تحصيل مبلغ مستحق على الحساب (سند قبض)', type: 'RECEIPT' as const },
 ];
 const today = () => new Date().toISOString().slice(0, 10);
