@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   ArrowRightLeft,
+  Bookmark,
   BadgePercent,
   Boxes,
   Cable,
@@ -42,6 +43,7 @@ const SECTIONS: Section[] = [
       { to: '/inventory/cut-dispatches', icon: Scissors, labelKey: 'inventory.cutDispatches' },
       { to: '/inventory/yarn', icon: Cable, labelKey: 'inventory.yarn' },
       { to: '/inventory/stocktake', icon: ClipboardCheck, labelKey: 'inventory.stocktake' },
+      { to: '/inventory/reservations', icon: Bookmark, labelKey: 'inventory.reservations' },
     ],
   },
   {

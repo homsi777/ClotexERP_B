@@ -3,6 +3,9 @@ import { z } from 'zod';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import { todayYmd } from '../utils/businessDate.js';
 import { releaseRollReservation, reserveRoll } from './rollReservationService.js';
+import { createDraftSalesInvoiceForRolls } from './draftSaleFromRollsService.js';
+import { deleteSalesInvoiceDraft } from './salesInvoiceService.js';
+import { notifyReservation } from './stockReservationInvoiceHooks.js';
 
 /**
  * حجوزات البضاعة: ترويسة (stock_reservations) فوق قفل الأتواب الحالي (inventory_roll_reservations، مالك STOCK_RESERVATION).
@@ -334,7 +337,7 @@ export async function listReservations(db: PoolClient, company: string, f: ListF
   const items = rows.map((r) => ({
     kind: r.kind as 'RESERVATION' | 'DRAFT_SALE' | 'ORDER', id: r.id as string, no: r.no as string, status: r.status as string,
     customerId: r.customer_id as string, customerName: r.customer_name as string, orderId: r.order_id as string | null, orderNo: r.order_no as string | null,
-    externalRef: r.external_ref as string | null, createdAt: r.created_at, updatedAt: r.updated_at, userName: r.user_name as string | null,
+    externalRef: r.external_ref as string | null, createdAt: r.created_at, updatedAt: r.updated_at, userId: r.user_id as string | null, userName: r.user_name as string | null,
     expiresOn: r.expires_on ? new Date(r.expires_on).toISOString().slice(0, 10) : null, notes: r.notes as string | null,
     invoiceId: r.invoice_id as string | null, invoiceNo: r.invoice_no as string | null, sentToAccountingAt: r.sent_to_accounting_at,
     materials: Number(r.materials), rolls: Number(r.rolls), meters: Number(r.meters), kg: Number(r.kg), warehouseNames: r.warehouse_names as string | null, ageDays: Number(r.age_days),
@@ -396,4 +399,93 @@ export async function getRollReservationInfo(db: PoolClient, company: string, ro
        LEFT JOIN customers c ON c.id=sr.customer_id LEFT JOIN customer_orders o ON o.id=sr.customer_order_id
       WHERE ir.company_id=$1 AND ir.roll_id=$2 AND ir.released_at IS NULL`, [company, rollId])).rows[0];
   return r ? { type: r.reference_type as string, no: r.reference_no as string, reservationId: r.res_id as string | null, customerName: r.customer_name as string | null, orderNo: r.order_no as string | null } : null;
+}
+
+
+// ───────────────────────── دورة المخزن ↔ المحاسبة ─────────────────────────
+/** إرسال الحجز للتسعير والفوترة: تبقى الأتواب محجوزة، وتُنشأ مسودة بيع واحدة مرتبطة (لا نسخ مكررة). */
+export async function sendToAccounting(db: PoolClient, company: string, user: string | null, id: string) {
+  const res = await loadForUpdate(db, company, id);
+  if (res.status === 'DRAFT') fail('أكّد الحجز أولاً ثم أرسله للمحاسبة', 'INVALID_STATE');
+  if (!['RESERVED', 'RETURNED', 'PARTIALLY_SOLD'].includes(res.status)) fail('لا يمكن الإرسال للمحاسبة في هذه الحالة', 'INVALID_STATE');
+  const rolls = (await db.query(
+    `SELECT rr.roll_id,rr.order_line_id FROM stock_reservation_rolls rr WHERE rr.reservation_id=$1 AND rr.removed_at IS NULL AND rr.sold_at IS NULL ORDER BY rr.seq`, [id])).rows;
+  if (!rolls.length) fail('لا توجد أتواب غير مباعة في الحجز');
+  let invoiceId: string | null = res.sales_invoice_id;
+  if (invoiceId) {
+    const st = (await db.query('SELECT document_status FROM sales_invoices WHERE company_id=$1 AND id=$2', [company, invoiceId])).rows[0]?.document_status;
+    if (st !== 'DRAFT') invoiceId = null; // فاتورة سابقة معتمدة (بيع جزئي): تُنشأ مسودة جديدة للمتبقي
+  }
+  let invoiceNo: string | null = null;
+  if (!invoiceId) {
+    const inv = await createDraftSalesInvoiceForRolls(db, company, user, {
+      customerId: res.customer_id, customerOrderId: res.customer_order_id, stockReservationId: id,
+      notes: `مسودة بيع من حجز البضاعة ${res.reservation_no}`,
+      rolls: rolls.map((r) => ({ rollId: r.roll_id, customerOrderLineId: r.order_line_id })),
+    });
+    invoiceId = inv.id; invoiceNo = inv.invoiceNo;
+  } else {
+    invoiceNo = (await db.query('SELECT invoice_no FROM sales_invoices WHERE id=$1', [invoiceId])).rows[0]?.invoice_no ?? null;
+  }
+  await touch(db, company, user, id, `status='PENDING_PRICING',sales_invoice_id=$3,sent_to_accounting_at=clock_timestamp(),sent_to_accounting_by=$4`, [invoiceId, user]);
+  await logEvent(db, company, user, id, 'SENT_TO_ACCOUNTING', { invoiceId, invoiceNo, rolls: rolls.length });
+  await notifyReservation(db, company, id, 'SENT', 'ACCOUNTING', null,
+    `طلب بانتظار التسعير — الحجز ${res.reservation_no}`,
+    `العميل: ${(await db.query('SELECT name FROM customers WHERE id=$1', [res.customer_id])).rows[0]?.name ?? ''}${res.customer_order_id ? ` · أوردر ${(await db.query('SELECT order_no FROM customer_orders WHERE id=$1', [res.customer_order_id])).rows[0]?.order_no}` : ''}`);
+  return { invoiceId, invoiceNo };
+}
+
+export async function startProcessing(db: PoolClient, company: string, user: string | null, id: string) {
+  const res = await loadForUpdate(db, company, id);
+  if (res.status === 'IN_PROCESS') return; // بدء مكرر لا يضر
+  if (res.status !== 'PENDING_PRICING') fail('الطلب ليس بانتظار التسعير', 'INVALID_STATE');
+  await touch(db, company, user, id, `status='IN_PROCESS'`);
+  await logEvent(db, company, user, id, 'PROCESSING_STARTED', {});
+  await notifyReservation(db, company, id, 'PROCESSING', 'USER', res.created_by_user_id, `بدأ المحاسب معالجة الحجز ${res.reservation_no}`, null);
+}
+
+/** إعادة الطلب للمخزن للتعديل: الأتواب تبقى محجوزة، ومسودة الفاتورة تُحذف (غير مرحّلة) لأنها ستُنشأ من جديد بعد التعديل. */
+export async function sendBackToWarehouse(db: PoolClient, company: string, user: string | null, id: string, reason: string) {
+  const res = await loadForUpdate(db, company, id);
+  if (!['PENDING_PRICING', 'IN_PROCESS'].includes(res.status)) fail('الطلب ليس لدى المحاسبة', 'INVALID_STATE');
+  if (!reason.trim()) fail('سبب الإعادة مطلوب');
+  let discarded: string | null = null;
+  if (res.sales_invoice_id) {
+    const inv = (await db.query('SELECT invoice_no,document_status FROM sales_invoices WHERE company_id=$1 AND id=$2', [company, res.sales_invoice_id])).rows[0];
+    if (inv?.document_status === 'DRAFT') { discarded = inv.invoice_no; await deleteSalesInvoiceDraft(db, company, res.sales_invoice_id); }
+  }
+  await touch(db, company, user, id, `status='RETURNED',sales_invoice_id=NULL`);
+  await db.query('INSERT INTO stock_reservation_notes(company_id,reservation_id,body,user_id) VALUES($1,$2,$3,$4)', [company, id, `إعادة للمخزن: ${reason.trim()}`, user]);
+  await logEvent(db, company, user, id, 'RETURNED_TO_WAREHOUSE', { reason: reason.trim(), discardedDraftInvoice: discarded });
+  await notifyReservation(db, company, id, 'RETURNED', 'USER', res.created_by_user_id, `أُعيد الحجز ${res.reservation_no} للمخزن`, reason.trim());
+}
+
+export async function addNote(db: PoolClient, company: string, user: string | null, id: string, body: string) {
+  await loadForUpdate(db, company, id);
+  const text = body.trim();
+  if (!text) fail('نص الملاحظة مطلوب');
+  if (text.length > 1000) fail('الملاحظة طويلة');
+  const n = (await db.query('INSERT INTO stock_reservation_notes(company_id,reservation_id,body,user_id) VALUES($1,$2,$3,$4) RETURNING id', [company, id, text, user])).rows[0];
+  await logEvent(db, company, user, id, 'NOTE_ADDED', {});
+  return { id: n.id as string };
+}
+
+export async function listNotifications(db: PoolClient, company: string, user: string, isAccounting: boolean) {
+  const rows = (await db.query(
+    `SELECT n.id,n.reservation_id,n.kind,n.audience,n.title,n.detail,n.created_at,(r.user_id IS NOT NULL) AS read
+       FROM stock_reservation_notifications n LEFT JOIN stock_reservation_notification_reads r ON r.notification_id=n.id AND r.user_id=$2
+      WHERE n.company_id=$1 AND ((n.audience='ACCOUNTING' AND $3::boolean) OR (n.audience='USER' AND n.target_user_id=$2))
+      ORDER BY n.created_at DESC LIMIT 50`, [company, user, isAccounting])).rows;
+  return { items: rows.map((r) => ({ id: r.id, reservationId: r.reservation_id, kind: r.kind, audience: r.audience, title: r.title, detail: r.detail, createdAt: r.created_at, read: r.read })), unread: rows.filter((r) => !r.read).length };
+}
+
+export async function markNotificationRead(db: PoolClient, company: string, user: string, id: string) {
+  await db.query(`INSERT INTO stock_reservation_notification_reads(notification_id,user_id) SELECT n.id,$3 FROM stock_reservation_notifications n WHERE n.company_id=$1 AND n.id=$2 ON CONFLICT DO NOTHING`, [company, id, user]);
+}
+
+/** ملخص مالي لمن يملك التسعير فقط: إجمالي مسودة/فاتورة البيع المرتبطة. */
+export async function getInvoiceFinance(db: PoolClient, company: string, invoiceId: string | null) {
+  if (!invoiceId) return null;
+  const r = (await db.query('SELECT id,invoice_no,document_status,total_amount::float AS total,currency_code FROM sales_invoices WHERE company_id=$1 AND id=$2', [company, invoiceId])).rows[0];
+  return r ? { id: r.id, invoiceNo: r.invoice_no, status: r.document_status, total: r.total, currency: r.currency_code } : null;
 }

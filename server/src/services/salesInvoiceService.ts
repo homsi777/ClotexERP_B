@@ -1,4 +1,5 @@
 import { SALES_NEEDS_PRICING_SQL } from './pricingQueueService.js';
+import { onSalesInvoiceConfirmedForReservation, onSalesInvoiceDraftDeletedForReservation } from './stockReservationInvoiceHooks.js';
 import {reserveRoll,releaseRollReservation,getRollReservation,assertReservationForInvoice,consumeRollReservation} from './rollReservationService.js';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
@@ -556,6 +557,10 @@ async function reserveDraftSalesRoll(
   await assertNoQualityHold(client,companyId,rollId);
   const line = (await client.query('SELECT customer_order_line_id FROM sales_invoice_lines WHERE company_id=$1 AND invoice_id=$2 AND fabric_roll_id=$3 LIMIT 1',[companyId,invoiceId,rollId])).rows[0];
   const current=await getRollReservation(client,companyId,rollId);
+  if(current?.reference_type==='STOCK_RESERVATION'){
+    await assertReservationForInvoice(client,companyId,rollId,invoiceId,null);
+    return;
+  }
   if(current?.reference_type==='CUSTOMER_ORDER_LINE'){
     await assertReservationForInvoice(client,companyId,rollId,invoiceId,line?.customer_order_line_id??null);
     if(await rollLinkedToOtherDraftSale(client,companyId,rollId,invoiceId)) throw Object.assign(new Error('Roll linked to another draft sale'),{code:'INVALID_STOCK'});
@@ -809,6 +814,8 @@ export async function createSalesInvoice(
   companyId: string,
   userId: string | null,
   raw: unknown,
+  /** داخلي فقط (لا يأتي من الطلب): مسودة منشأة من حجز بضاعة تبقى أتوابها محجوزة له */
+  opts: { stockReservationId?: string } = {},
 ): Promise<{ id: string; invoiceNo: string; documentStatus: string }> {
   const parsed = salesInvoiceCreateSchema.safeParse(raw);
   if (!parsed.success) {
@@ -886,6 +893,9 @@ export async function createSalesInvoice(
   );
 
   const invoiceId = ins.rows[0].id;
+  if (opts.stockReservationId) {
+    await client.query('UPDATE sales_invoices SET stock_reservation_id=$3 WHERE company_id=$1 AND id=$2', [companyId, invoiceId, opts.stockReservationId]);
+  }
   // مندوب الزبون وقت إنشاء الفاتورة (يُحدَّث عند تعديل المسودة وعند التأكيد، ثم يثبت)
   await client.query(
     `UPDATE sales_invoices si SET sales_rep_id = (SELECT c.sales_rep_id FROM customers c WHERE c.id = si.customer_id AND c.company_id = si.company_id)
@@ -1481,6 +1491,7 @@ export async function deleteSalesInvoiceDraft(client: PoolClient, companyId: str
     throw Object.assign(new Error('لا يمكن حذف فاتورة مؤكدة. استخدم الإلغاء.'), { code: 'INVALID_STATE' });
   }
   await releaseAllDraftSalesInvoiceRollReservations(client, companyId, null, invoiceId);
+  await onSalesInvoiceDraftDeletedForReservation(client, companyId, invoiceId);
   await client.query(`DELETE FROM sales_invoices WHERE id=$1 AND company_id=$2`, [invoiceId, companyId]);
 }
 
@@ -1876,6 +1887,7 @@ export async function confirmSalesInvoice(
   }
 
   await syncCustomerOrderFulfillmentForInvoice(client, companyId, invoiceId, userId);
+  await onSalesInvoiceConfirmedForReservation(client, companyId, userId, invoiceId);
 }
 
 type VoucherReceiptRef = {

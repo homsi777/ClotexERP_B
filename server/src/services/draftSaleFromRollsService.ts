@@ -13,7 +13,7 @@ const fail = (message: string, code = 'VALIDATION'): never => { throw Object.ass
  */
 export async function createDraftSalesInvoiceForRolls(
   client: PoolClient, companyId: string, userId: string | null,
-  input: { customerId: string; rolls: Array<{ rollId: string; unitPrice?: number }>; notes: string },
+  input: { customerId: string; rolls: Array<{ rollId: string; unitPrice?: number; customerOrderLineId?: string | null }>; notes: string; customerOrderId?: string | null; stockReservationId?: string },
 ): Promise<{ id: string; invoiceNo: string }> {
   if (!input.rolls.length) fail('لا أتواب للبيع');
   if (new Set(input.rolls.map((r) => r.rollId)).size !== input.rolls.length) fail('توب مكرر في البيع');
@@ -23,15 +23,21 @@ export async function createDraftSalesInvoiceForRolls(
     `SELECT id, barcode, status, warehouse_id, entry_basis, length_m::float AS length_m, COALESCE(actual_weight_kg, calculated_weight_kg)::float AS kg
        FROM fabric_rolls WHERE company_id=$1 AND id = ANY($2::uuid[]) FOR UPDATE`, [companyId, input.rolls.map((r) => r.rollId)])).rows;
   if (rows.length !== input.rolls.length) fail('أحد الأتواب غير موجود', 'NOT_FOUND');
+  const ownHeld = new Map<string, boolean>();
+  if (input.stockReservationId) {
+    for (const h of (await client.query(`SELECT roll_id FROM inventory_roll_reservations WHERE company_id=$1 AND reference_type='STOCK_RESERVATION' AND reference_id=$2 AND released_at IS NULL`, [companyId, input.stockReservationId])).rows) ownHeld.set(h.roll_id, true);
+  }
+  const lineOf = new Map(input.rolls.map((r) => [r.rollId, r.customerOrderLineId ?? null]));
   const price = new Map(input.rolls.map((r) => [r.rollId, Math.max(0, Number(r.unitPrice) || 0)]));
   const lines = input.rolls.map((x) => {
     const r = rows.find((y) => y.id === x.rollId)!;
-    if (r.status !== 'AVAILABLE') fail(`التوب ${r.barcode} غير متاح للبيع (الحالة: ${r.status})`, 'INVALID_STATE');
+    const heldByOwnReservation = r.status === 'RESERVED' && !!input.stockReservationId && !!ownHeld.get(r.id);
+    if (r.status !== 'AVAILABLE' && !heldByOwnReservation) fail(`التوب ${r.barcode} غير متاح للبيع (الحالة: ${r.status})`, 'INVALID_STATE');
     const kg = r.entry_basis === 'WEIGHT';
     const quantity = kg ? Number(r.kg) || 0 : Number(r.length_m) || 0;
     const unitPrice = price.get(r.id) ?? 0;
     return {
-      fabricRollId: r.id, quantity, unit: (kg ? 'kg' : 'meter') as 'kg' | 'meter', ...(kg ? { commodityType: 'FABRIC' as const } : {}),
+      fabricRollId: r.id, ...(lineOf.get(r.id) ? { customerOrderLineId: lineOf.get(r.id) } : {}), quantity, unit: (kg ? 'kg' : 'meter') as 'kg' | 'meter', ...(kg ? { commodityType: 'FABRIC' as const } : {}),
       unitPrice, lineTotal: Math.round(quantity * unitPrice * 100) / 100,
     };
   });
@@ -40,7 +46,7 @@ export async function createDraftSalesInvoiceForRolls(
   const inv = await createSalesInvoice(client, companyId, userId, {
     invoiceNo: 'AUTO', invoiceDate: todayYmd(), customerId: input.customerId, warehouseId: rows[0].warehouse_id, currencyCode: cur,
     subtotal, discountTotal: 0, taxTotal: 0, totalAmount: subtotal, paidAmount: 0, remainingAmount: subtotal,
-    notes: input.notes, lines, confirm: false,
-  });
+    notes: input.notes, lines, confirm: false, ...(input.customerOrderId ? { customerOrderId: input.customerOrderId } : {}),
+  }, input.stockReservationId ? { stockReservationId: input.stockReservationId } : {});
   return { id: inv.id, invoiceNo: inv.invoiceNo };
 }

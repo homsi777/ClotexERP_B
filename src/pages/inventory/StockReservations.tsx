@@ -1,0 +1,456 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Bookmark, Plus, Search, Printer, FileDown, FileSpreadsheet, Eye, Pencil, Send, X, RefreshCw, AlertTriangle } from 'lucide-react';
+import { useToast } from '../../components/NonBlockingToast';
+import { DateInput } from '../../components/common/DateInput';
+import { usePermissions } from '../../hooks/usePermissions';
+import { ApiRequestError } from '../../lib/api/client';
+import { listCustomers, type ApiCustomer } from '../../lib/api/customersApi';
+import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
+import { listFabricRolls, type FabricRollDto } from '../../lib/api/fabricRollsApi';
+import {
+  STATUS_COLOR, STATUS_LABEL, addReservationNote, cancelReservation, changeRolls, createReservation, extendReservation, getReservation, linkOrder, listReservations,
+  orderSummary, searchOrders, sendBack, sendToAccounting, startProcessing, updateReservation,
+  type OrderSummary, type ReservationDetail, type ReservationFilters, type ReservationRow, type ReservationSummary,
+} from '../../lib/api/stockReservationsApi';
+import { exportPrintHtmlToPdf, openDocumentPrintWindow } from '../../lib/printing/documentPrint';
+import { renderReservationDocsHtml, renderReservationsListHtml, type Orientation } from '../../lib/printing/renderReservationDocs';
+import { exportReservationExcel, exportReservationsListExcel } from '../../lib/reservationExport';
+
+const errMsg = (e: unknown) => (e instanceof ApiRequestError || e instanceof Error ? e.message : 'تعذّر تنفيذ العملية');
+const n2 = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const dtShort = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString('en-GB', { hour12: false }).replace(',', '').slice(0, 16) : '—');
+const inputCls = 'p-2 bg-slate-50 border border-slate-200 rounded-lg text-sm';
+const btn = 'inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold border transition';
+const FILTERS_KEY = 'clotex.reservations.filters';
+const PRINT_KEY = 'clotex.reservations.print';
+const STATUSES = Object.keys(STATUS_LABEL) as Array<keyof typeof STATUS_LABEL>;
+
+type Prefs = { orientation: Orientation; docMode: 'DETAILED' | 'SUMMARY' };
+const loadPrefs = (): Prefs => { try { return { orientation: 'portrait', docMode: 'DETAILED', ...(JSON.parse(localStorage.getItem(PRINT_KEY) ?? '{}') as Partial<Prefs>) }; } catch { return { orientation: 'portrait', docMode: 'DETAILED' }; } };
+
+/** يجلب تفاصيل عدة حجوزات (بالتوازي المحدود) لطباعة/تصدير جماعي. */
+async function loadDetails(ids: string[]): Promise<ReservationDetail[]> {
+  const out: ReservationDetail[] = [];
+  for (let i = 0; i < ids.length; i += 5) out.push(...(await Promise.all(ids.slice(i, i + 5).map((id) => getReservation(id)))));
+  return out;
+}
+
+function StatusBadge({ s, overdue }: { s: ReservationRow['status']; overdue?: boolean }) {
+  return <span className={`inline-block px-2 py-0.5 rounded text-[11px] font-bold whitespace-nowrap ${STATUS_COLOR[s]}`}>{STATUS_LABEL[s]}{overdue ? ' ⚠' : ''}</span>;
+}
+
+// ───────────────────────── محرر الحجز (إنشاء/تعديل) ─────────────────────────
+type PickRoll = { id: string; barcode: string; name: string; color: string; lot: string; qty: string };
+const toPick = (r: FabricRollDto): PickRoll => ({
+  id: r.id, barcode: r.barcode, name: r.item_name ?? '', color: r.color_name_ar ?? r.color_code ?? '', lot: r.lot_no ?? r.batch_no ?? '',
+  qty: r.entry_basis === 'WEIGHT' ? `${Number(r.actual_weight_kg ?? r.calculated_weight_kg ?? r.length_m).toFixed(2)} كجم` : `${Number(r.length_m).toFixed(2)} م`,
+});
+
+function Editor({ detail, preset, customers, warehouses, onClose, onSaved }: {
+  detail: ReservationDetail | null; preset: { customerId?: string; orderId?: string } | null; customers: ApiCustomer[]; warehouses: ApiWarehouse[];
+  onClose: () => void; onSaved: (id: string) => void;
+}) {
+  const { showToast } = useToast();
+  const h = detail?.header;
+  const locked = Boolean(h && (h.invoiceId));
+  const [customerId, setCustomerId] = useState(h?.customerId ?? preset?.customerId ?? '');
+  const [orderId, setOrderId] = useState<string | null>(h?.orderId ?? preset?.orderId ?? null);
+  const [orderQ, setOrderQ] = useState('');
+  const [orderOptions, setOrderOptions] = useState<Array<{ id: string; orderNo: string; customerName: string }>>([]);
+  const [summary, setSummary] = useState<OrderSummary | null>(null);
+  const [warehouseId, setWarehouseId] = useState(h?.warehouseId ?? '');
+  const [expiresOn, setExpiresOn] = useState(h?.expiresOn ?? '');
+  const [externalRef, setExternalRef] = useState(h?.externalRef ?? '');
+  const [notes, setNotes] = useState(h?.notes ?? '');
+  const [sel, setSel] = useState<Map<string, PickRoll>>(() => new Map((detail?.rolls ?? []).filter((r) => !r.removed && !r.sold).map((r) => [r.rollId, {
+    id: r.rollId, barcode: r.barcode, name: r.materialName ?? '', color: r.colorName ?? '', lot: r.lot ?? '', qty: r.entryBasis === 'WEIGHT' ? `${Number(r.weightKg ?? r.lengthM).toFixed(2)} كجم` : `${Number(r.lengthM).toFixed(2)} م`,
+  }])));
+  const original = useMemo(() => new Set((detail?.rolls ?? []).filter((r) => !r.removed && !r.sold).map((r) => r.rollId)), [detail]);
+  const [rollQ, setRollQ] = useState('');
+  const [found, setFound] = useState<FabricRollDto[]>([]);
+  const [allowOver, setAllowOver] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const scanRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const t = setTimeout(() => { void searchOrders(orderQ, customerId || undefined).then(setOrderOptions).catch(() => setOrderOptions([])); }, 250);
+    return () => clearTimeout(t);
+  }, [orderQ, customerId]);
+  useEffect(() => { if (orderId) void orderSummary(orderId).then(setSummary).catch(() => setSummary(null)); else setSummary(null); }, [orderId]);
+  useEffect(() => {
+    if (preset?.orderId && !customerId && summary) setCustomerId(summary.order.customer_id);
+  }, [preset, summary, customerId]);
+  useEffect(() => {
+    const t = setTimeout(() => {
+      void listFabricRolls({ search: rollQ || undefined, onlyAvailable: true, warehouseId: warehouseId || undefined, pageSize: 25 }).then((r) => setFound(r.data)).catch(() => setFound([]));
+    }, 300);
+    return () => clearTimeout(t);
+  }, [rollQ, warehouseId]);
+
+  const add = (r: FabricRollDto) => setSel((m) => new Map(m).set(r.id, toPick(r)));
+  const scan = async (code: string) => {
+    const c = code.trim(); if (!c) return;
+    try {
+      const r = await listFabricRolls({ barcode: c, pageSize: 5 });
+      const roll = r.data.find((x) => x.barcode.toLowerCase() === c.toLowerCase());
+      if (!roll) { showToast({ type: 'error', message: `الباركود ${c} غير موجود` }); return; }
+      if (roll.status !== 'AVAILABLE' && !original.has(roll.id)) { showToast({ type: 'error', message: `التوب ${c} غير متاح (${roll.reservation_no ? 'محجوز ' + roll.reservation_no : roll.status})` }); return; }
+      add(roll);
+    } catch (e) { showToast({ type: 'error', message: errMsg(e) }); }
+  };
+
+  const addedIds = [...sel.keys()].filter((id) => !original.has(id));
+  const removedIds = [...original].filter((id) => !sel.has(id));
+
+  const save = async (confirm: boolean) => {
+    if (!customerId) { showToast({ type: 'error', message: 'اختر العميل' }); return; }
+    setSaving(true);
+    try {
+      if (!detail) {
+        const r = await createReservation({
+          customerId, customerOrderId: orderId, externalRef: externalRef || null, warehouseId: warehouseId || null, expiresOn: expiresOn || null,
+          notes: notes || null, rollIds: [...sel.keys()], confirm, allowOverOrder: allowOver,
+        });
+        showToast({ type: 'success', message: `تم ${confirm ? 'حفظ الحجز' : 'حفظ المسودة'} ${r.reservationNo}${r.overOrder ? ' — تنبيه: تجاوز كمية الأوردر' : ''}` });
+        onSaved(r.id);
+      } else {
+        await updateReservation(detail.header.id, { externalRef: externalRef || null, notes: notes || null, expiresOn: expiresOn || null, warehouseId: warehouseId || null, ...(customerId !== h!.customerId ? { customerId } : {}), ...(confirm && h!.status === 'DRAFT' ? { confirm: true } : {}) });
+        if (orderId !== (h!.orderId ?? null)) await linkOrder(detail.header.id, orderId, allowOver);
+        if (addedIds.length || removedIds.length) await changeRolls(detail.header.id, { add: addedIds, remove: removedIds, allowOverOrder: allowOver });
+        showToast({ type: 'success', message: 'تم حفظ التعديل' });
+        onSaved(detail.header.id);
+      }
+    } catch (e) {
+      const m = errMsg(e);
+      showToast({ type: 'error', message: m });
+      if (/تتجاوز المطلوب/.test(m)) setAllowOver(false);
+    } finally { setSaving(false); }
+  };
+
+  const orderBlock = summary && (
+    <div className={`rounded-lg border p-2 text-xs ${summary.over.meters || summary.over.kg ? 'border-rose-300 bg-rose-50' : 'border-violet-200 bg-violet-50'}`}>
+      <div className="font-bold mb-1">أوردر {summary.order.order_no} — {summary.order.customer_name}</div>
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1">
+        <span>المطلوب: <b>{n2(summary.ordered.meters)} م{summary.ordered.kg ? ` / ${n2(summary.ordered.kg)} كجم` : ''}</b></span>
+        <span>المحجوز: <b>{n2(summary.reserved.meters)} م</b></span>
+        <span>المباع: <b>{n2(summary.sold.meters)} م</b></span>
+        <span>المتبقي للتجهيز: <b>{n2(summary.remaining.meters)} م</b></span>
+      </div>
+      <ul className="mt-1 text-slate-600">{summary.lines.map((l) => <li key={l.id}>{l.line_no}. {l.material_name} {l.dsam_number} {l.color_name || l.color_code} — {n2(l.qty)} {l.unit_type === 'kg' ? 'كجم' : l.unit_type === 'yard' ? 'ياردة' : 'م'}</li>)}</ul>
+      {(summary.over.meters || summary.over.kg) && <div className="text-rose-700 font-bold mt-1 flex items-center gap-1"><AlertTriangle size={14} /> الكمية المحجوزة تتجاوز المطلوب — التجاوز يحتاج صلاحية اعتماد</div>}
+    </div>
+  );
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-start justify-center overflow-auto p-2 sm:p-6" dir="rtl">
+      <div className="bg-white rounded-2xl w-full max-w-5xl shadow-2xl">
+        <div className="flex items-center justify-between p-3 border-b"><h3 className="font-bold">{detail ? `تعديل الحجز ${h!.reservationNo}` : 'حجز جديد'}</h3><button onClick={onClose} aria-label="إغلاق"><X size={18} /></button></div>
+        <div className="p-3 space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <label className="text-xs">العميل
+              <select className={`${inputCls} w-full`} value={customerId} disabled={locked || Boolean(orderId && summary)} onChange={(e) => { setCustomerId(e.target.value); setOrderId(null); }}>
+                <option value="">— اختر —</option>{customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select></label>
+            <label className="text-xs">المستودع (اختياري)
+              <select className={`${inputCls} w-full`} value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)}>
+                <option value="">كل المستودعات</option>{warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+              </select></label>
+            <label className="text-xs">ينتهي الحجز في (اختياري)<DateInput className={`${inputCls} w-full`} value={expiresOn} onChange={(e) => setExpiresOn(e.target.value)} /></label>
+            <label className="text-xs sm:col-span-2">ربط بأوردر (اختياري — أوردرات العميل نفسه فقط)
+              <div className="flex gap-1">
+                <input className={`${inputCls} flex-1`} placeholder="بحث برقم الأوردر أو اسم العميل" value={orderQ} onChange={(e) => setOrderQ(e.target.value)} disabled={locked} />
+                <select className={`${inputCls} w-48`} value={orderId ?? ''} disabled={locked} onChange={(e) => setOrderId(e.target.value || null)}>
+                  <option value="">بلا أوردر</option>
+                  {orderId && !orderOptions.some((o) => o.id === orderId) && <option value={orderId}>{summary?.order.order_no ?? h?.orderNo ?? 'الأوردر المحدد'}</option>}
+                  {orderOptions.map((o) => <option key={o.id} value={o.id}>{o.orderNo} — {o.customerName}</option>)}
+                </select>
+              </div></label>
+            <label className="text-xs">رقم مرجعي خارجي / طلب العميل<input className={`${inputCls} w-full`} value={externalRef} maxLength={120} onChange={(e) => setExternalRef(e.target.value)} /></label>
+          </div>
+          {orderBlock}
+          <label className="text-xs block">ملاحظات<textarea className={`${inputCls} w-full`} rows={2} maxLength={1000} value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
+
+          <div className="grid md:grid-cols-2 gap-3">
+            <div className="border rounded-lg p-2">
+              <div className="flex gap-1 mb-2">
+                <input ref={scanRef} className={`${inputCls} w-40 font-mono`} placeholder="امسح/اكتب الباركود ↵" onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void scan((e.target as HTMLInputElement).value); (e.target as HTMLInputElement).value = ''; } }} />
+                <input className={`${inputCls} flex-1`} placeholder="بحث: خامة / لون / لوط / باركود" value={rollQ} onChange={(e) => setRollQ(e.target.value)} />
+              </div>
+              <div className="max-h-64 overflow-auto text-xs">
+                {found.map((r) => (
+                  <button key={r.id} type="button" disabled={sel.has(r.id)} onClick={() => add(r)} className="w-full text-start flex justify-between gap-2 p-1.5 border-b hover:bg-violet-50 disabled:opacity-40">
+                    <span className="font-mono">{r.barcode}</span><span className="flex-1 truncate">{r.item_name} {r.color_name_ar ?? ''}</span><span>{toPick(r).qty}</span><Plus size={14} />
+                  </button>))}
+                {!found.length && <p className="text-slate-400 p-2">لا أتواب متاحة مطابقة</p>}
+              </div>
+            </div>
+            <div className="border rounded-lg p-2">
+              <div className="text-xs font-bold mb-1">أتواب الحجز ({sel.size}){addedIds.length ? ` — جديد ${addedIds.length}` : ''}{removedIds.length ? ` — يُحرَّر ${removedIds.length}` : ''}</div>
+              <div className="max-h-64 overflow-auto text-xs">
+                {[...sel.values()].map((r) => (
+                  <div key={r.id} className={`flex justify-between gap-2 p-1.5 border-b ${original.has(r.id) ? '' : 'bg-emerald-50'}`}>
+                    <span className="font-mono">{r.barcode}</span><span className="flex-1 truncate">{r.name} {r.color} {r.lot ? `· ${r.lot}` : ''}</span><span>{r.qty}</span>
+                    <button type="button" aria-label="إزالة" onClick={() => setSel((m) => { const n = new Map(m); n.delete(r.id); return n; })}><X size={14} className="text-rose-600" /></button>
+                  </div>))}
+                {!sel.size && <p className="text-slate-400 p-2">لم تُضف أتواب بعد</p>}
+              </div>
+            </div>
+          </div>
+          <label className="text-xs flex items-center gap-2"><input type="checkbox" checked={allowOver} onChange={(e) => setAllowOver(e.target.checked)} /> السماح بتجاوز كمية الأوردر (يحتاج صلاحية اعتماد المحاسبة/المدير)</label>
+        </div>
+        <div className="flex flex-wrap gap-2 justify-end p-3 border-t">
+          <button className={`${btn} bg-slate-100`} onClick={onClose}>إلغاء</button>
+          {(!detail || h!.status === 'DRAFT') && <button disabled={saving} className={`${btn} bg-slate-200`} onClick={() => void save(false)}>حفظ كمسودة</button>}
+          <button disabled={saving} className={`${btn} bg-violet-700 text-white border-violet-700`} onClick={() => void save(true)}>{detail ? 'حفظ التعديل' : 'حفظ وحجز الأتواب'}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ───────────────────────── المعاينة والإجراءات ─────────────────────────
+function Preview({ id, onClose, onChanged, onEdit, prefs, branch }: { id: string; onClose: () => void; onChanged: () => void; onEdit: (d: ReservationDetail) => void; prefs: Prefs; branch?: string }) {
+  const { showToast } = useToast();
+  const navigate = useNavigate();
+  const [d, setD] = useState<ReservationDetail | null>(null);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => {
+    try { setD(await getReservation(id, true)); } catch { try { setD(await getReservation(id)); } catch (e) { showToast({ type: 'error', message: errMsg(e) }); } }
+  }, [id, showToast]);
+  useEffect(() => { void load(); }, [load]);
+  if (!d) return <div className="fixed inset-0 z-50 bg-black/30 flex items-center justify-center text-white">جارٍ التحميل…</div>;
+  const h = d.header;
+  const active = !['SOLD', 'CANCELLED'].includes(h.status);
+  const warehouseEditable = ['DRAFT', 'RESERVED', 'RETURNED', 'PARTIALLY_SOLD'].includes(h.status);
+  const run = async (fn: () => Promise<unknown>, ok: string) => {
+    setBusy(true);
+    try { await fn(); showToast({ type: 'success', message: ok }); await load(); onChanged(); } catch (e) { showToast({ type: 'error', message: errMsg(e) }); } finally { setBusy(false); }
+  };
+  const printDoc = (mode: 'DETAILED' | 'SUMMARY' | 'DISPATCH') => openDocumentPrintWindow(renderReservationDocsHtml([d], mode, prefs.orientation, branch), mode === 'DISPATCH' ? 'إرسالية حجز بضاعة' : 'مستند حجز');
+  const pdfDoc = (mode: 'DETAILED' | 'SUMMARY' | 'DISPATCH') => exportPrintHtmlToPdf(renderReservationDocsHtml([d], mode, prefs.orientation, branch), `${mode === 'DISPATCH' ? 'إرسالية' : 'حجز'}_${h.reservationNo}`).catch((e) => showToast({ type: 'error', message: errMsg(e) }));
+  const groupsMap = new Map<string, ReservationDetail['rolls']>();
+  for (const r of d.rolls.filter((x) => !x.removed)) { const k = `${r.itemId}|${r.colorId ?? ''}`; groupsMap.set(k, [...(groupsMap.get(k) ?? []), r]); }
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-start justify-center overflow-auto p-2 sm:p-6" dir="rtl">
+      <div className="bg-white rounded-2xl w-full max-w-5xl shadow-2xl">
+        <div className="flex items-center justify-between p-3 border-b">
+          <h3 className="font-bold flex items-center gap-2">حجز {h.reservationNo} <StatusBadge s={h.status} /></h3><button onClick={onClose} aria-label="إغلاق"><X size={18} /></button>
+        </div>
+        <div className="p-3 space-y-3 text-sm">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
+            <div><span className="text-slate-500">العميل:</span> <b>{h.customerName}</b></div>
+            <div><span className="text-slate-500">الأوردر:</span> {h.orderId ? <Link className="text-indigo-700 font-bold" to={`/orders?order=${h.orderId}`}>{h.orderNo}</Link> : '—'}</div>
+            <div><span className="text-slate-500">التاريخ:</span> {dtShort(h.createdAt)}</div><div><span className="text-slate-500">الموظف:</span> {h.userName ?? '—'}</div>
+            <div><span className="text-slate-500">المستودع:</span> {h.warehouseName ?? '—'}</div><div><span className="text-slate-500">ينتهي:</span> {h.expiresOn ?? '—'}</div>
+            <div><span className="text-slate-500">مرجع خارجي:</span> {h.externalRef ?? '—'}</div>
+            <div><span className="text-slate-500">فاتورة البيع:</span> {h.invoiceId ? <Link className="text-indigo-700 font-bold" to={`/invoices/sales/${h.invoiceId}/edit`}>{h.invoiceNo}</Link> : '—'}</div>
+            {d.finance && <div><span className="text-slate-500">إجمالي المسودة:</span> <b>{n2(d.finance.total)} {d.finance.currency}</b></div>}
+            {h.cancelReason && <div className="col-span-2 text-rose-700">سبب الإلغاء: {h.cancelReason}</div>}
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {active && warehouseEditable && <button className={`${btn} bg-white`} onClick={() => onEdit(d)}><Pencil size={13} /> تعديل / أتواب / ربط أوردر</button>}
+            {active && warehouseEditable && h.status !== 'DRAFT' && <button disabled={busy} className={`${btn} bg-amber-500 text-white border-amber-500`} onClick={() => void run(() => sendToAccounting(h.id), 'أُرسل للمحاسبة للتسعير والفوترة')}><Send size={13} /> إرسال للمحاسبة للتسعير والفوترة</button>}
+            {active && !['PENDING_PRICING', 'IN_PROCESS'].includes(h.status) && <button disabled={busy} className={`${btn} bg-white`} onClick={() => { const v = window.prompt('تاريخ التمديد الجديد (YYYY-MM-DD)', h.expiresOn ?? ''); if (v) void run(() => extendReservation(h.id, v, 'تمديد'), 'تم التمديد'); }}>تمديد</button>}
+            {h.status === 'PENDING_PRICING' && <button disabled={busy} className={`${btn} bg-sky-600 text-white border-sky-600`} onClick={() => void run(async () => { await startProcessing(h.id); if (h.invoiceId) navigate(`/invoices/sales/${h.invoiceId}/edit`); }, 'بدأت المعالجة')}>بدء المعالجة وفتح الفاتورة</button>}
+            {h.status === 'IN_PROCESS' && h.invoiceId && <Link className={`${btn} bg-sky-600 text-white border-sky-600`} to={`/invoices/sales/${h.invoiceId}/edit`}>فتح المسودة للتسعير</Link>}
+            {['PENDING_PRICING', 'IN_PROCESS'].includes(h.status) && <button disabled={busy} className={`${btn} bg-white text-rose-700`} onClick={() => { const v = window.prompt('سبب الإعادة للمخزن (تُحذف مسودة الفاتورة وتبقى الأتواب محجوزة)'); if (v?.trim()) void run(() => sendBack(h.id, v.trim()), 'أُعيد للمخزن'); }}>إعادة للمخزن</button>}
+            {active && !['PENDING_PRICING', 'IN_PROCESS'].includes(h.status) && <button disabled={busy} className={`${btn} bg-white text-rose-700`} onClick={() => { const v = window.prompt(h.status === 'DRAFT' ? 'سبب حذف المسودة' : 'سبب إلغاء الحجز (تُحرَّر الأتواب غير المباعة)'); if (v?.trim()) void run(() => cancelReservation(h.id, v.trim()), h.status === 'DRAFT' ? 'حُذفت المسودة' : 'أُلغي الحجز'); }}>{h.status === 'DRAFT' ? 'حذف المسودة' : 'إلغاء الحجز'}</button>}
+            <span className="flex-1" />
+            <button className={`${btn} bg-white`} onClick={() => printDoc(prefs.docMode)}><Printer size={13} /> مستند</button>
+            <button className={`${btn} bg-white`} onClick={() => printDoc('DISPATCH')}><Printer size={13} /> إرسالية</button>
+            <button className={`${btn} bg-white`} onClick={() => void pdfDoc(prefs.docMode)}><FileDown size={13} /> PDF</button>
+            <button className={`${btn} bg-white`} onClick={() => exportReservationExcel(d)}><FileSpreadsheet size={13} /> Excel</button>
+          </div>
+          <div className="overflow-auto">
+            <table className="w-full text-xs border">
+              <thead className="bg-violet-700 text-white"><tr><th className="p-1.5">#</th><th>الخامة</th><th>الدسان</th><th>اللون</th><th>اللوط</th><th>الباركود</th><th>الطول (م)</th><th>الوزن (كجم)</th><th></th></tr></thead>
+              <tbody>
+                {[...groupsMap.values()].map((g, gi) => {
+                  const m = g.reduce((a, r) => a + (r.entryBasis === 'WEIGHT' ? 0 : r.lengthM), 0); const kg = g.reduce((a, r) => a + (r.entryBasis === 'WEIGHT' ? Number(r.weightKg ?? r.lengthM) : 0), 0);
+                  return (
+                    <React.Fragment key={gi}>
+                      {g.map((r) => <tr key={r.rollId} className="border-t"><td className="p-1 text-center">{r.seq}</td><td>{r.materialName}</td><td>{r.dsam}</td><td>{r.colorName} {r.colorCode ? `(${r.colorCode})` : ''}</td><td className="text-center">{r.lot ?? '—'}</td><td className="font-mono">{r.barcode}</td><td className="font-mono text-left" dir="ltr">{r.entryBasis === 'WEIGHT' ? '—' : n2(r.lengthM)}</td><td className="font-mono text-left" dir="ltr">{r.entryBasis === 'WEIGHT' ? n2(Number(r.weightKg ?? r.lengthM)) : '—'}</td><td className="text-center text-emerald-700">{r.sold ? 'مباع' : ''}</td></tr>)}
+                      <tr className="bg-slate-100 font-bold"><td colSpan={6} className="p-1">إجمالي {g[0].materialName} — {g[0].colorName} ({g.length} توب)</td><td className="font-mono text-left" dir="ltr">{n2(m)}</td><td className="font-mono text-left" dir="ltr">{n2(kg)}</td><td /></tr>
+                    </React.Fragment>);
+                })}
+                <tr className="bg-violet-100 font-bold"><td colSpan={6} className="p-1.5">الإجمالي العام — {d.totals.rolls} توب</td><td className="font-mono text-left" dir="ltr">{n2(d.totals.meters)}</td><td className="font-mono text-left" dir="ltr">{n2(d.totals.kg)}</td><td /></tr>
+              </tbody>
+            </table>
+          </div>
+          {h.notes && <p className="text-xs bg-slate-50 rounded p-2"><b>ملاحظات:</b> {h.notes}</p>}
+          <div>
+            <div className="text-xs font-bold mb-1">ملاحظات متبادلة (مخزن ↔ محاسبة)</div>
+            <div className="space-y-1 max-h-40 overflow-auto">{d.notes.map((n) => <div key={n.id} className="text-xs bg-slate-50 rounded p-1.5"><b>{n.user_name ?? '—'}</b> <span className="text-slate-400">{dtShort(n.created_at)}</span><div>{n.body}</div></div>)}{!d.notes.length && <p className="text-xs text-slate-400">لا ملاحظات</p>}</div>
+            {active && <div className="flex gap-1 mt-1"><input className={`${inputCls} flex-1`} placeholder="أضف ملاحظة…" value={note} onChange={(e) => setNote(e.target.value)} /><button disabled={busy || !note.trim()} className={`${btn} bg-white`} onClick={() => void run(async () => { await addReservationNote(h.id, note.trim()).catch(() => addReservationNote(h.id, note.trim(), true)); setNote(''); }, 'أُضيفت الملاحظة')}>إضافة</button></div>}
+          </div>
+          {d.events && (
+            <details><summary className="text-xs font-bold cursor-pointer">سجل العمليات ({d.events.length})</summary>
+              <ul className="text-xs mt-1 space-y-0.5 max-h-48 overflow-auto">{d.events.map((e) => <li key={e.id}><span className="text-slate-400">{dtShort(e.created_at)}</span> — <b>{e.user_name ?? 'النظام'}</b> — {EVENT_LABEL[e.event_type] ?? e.event_type} <span className="text-slate-400">{summ(e.details)}</span></li>)}</ul></details>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+const EVENT_LABEL: Record<string, string> = {
+  CREATED: 'إنشاء الحجز', UPDATED: 'تعديل البيانات', ROLLS_ADDED: 'إضافة أتواب', ROLLS_REMOVED: 'إزالة أتواب', ORDER_LINKED: 'ربط بأوردر', ORDER_RELINKED: 'تغيير الأوردر', ORDER_UNLINKED: 'فك ارتباط الأوردر',
+  EXTENDED: 'تمديد', CANCELLED: 'إلغاء', DRAFT_DELETED: 'حذف مسودة', SENT_TO_ACCOUNTING: 'إرسال للمحاسبة', PROCESSING_STARTED: 'بدء المعالجة', RETURNED_TO_WAREHOUSE: 'إعادة للمخزن',
+  INVOICE_APPROVED: 'اعتماد فاتورة البيع', INVOICE_DRAFT_DELETED: 'حذف مسودة الفاتورة', NOTE_ADDED: 'ملاحظة',
+};
+const summ = (d: Record<string, unknown>) => { const bits: string[] = []; if (d.reason) bits.push(String(d.reason)); if (d.invoiceNo) bits.push(`فاتورة ${d.invoiceNo}`); if (Array.isArray(d.rollIds)) bits.push(`${d.rollIds.length} توب`); if (d.after && d.before !== undefined && typeof d.after !== 'object') bits.push(`${d.before ?? '—'} ← ${d.after}`); return bits.join(' · '); };
+
+// ───────────────────────── الصفحة ─────────────────────────
+export const StockReservations = () => {
+  const { showToast } = useToast();
+  const { user } = usePermissions();
+  const [params, setParams] = useSearchParams();
+  const branch = (user as { companyName?: string } | null)?.companyName;
+  const [filters, setFilters] = useState<ReservationFilters>(() => { try { return { sort: 'desc', ...(JSON.parse(sessionStorage.getItem(FILTERS_KEY) ?? '{}') as ReservationFilters) }; } catch { return { sort: 'desc' }; } });
+  const [items, setItems] = useState<ReservationRow[]>([]);
+  const [summary, setSummary] = useState<ReservationSummary | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [previewId, setPreviewId] = useState<string | null>(params.get('open'));
+  const [editor, setEditor] = useState<{ detail: ReservationDetail | null; preset: { customerId?: string; orderId?: string } | null } | null>(
+    params.get('new') ? { detail: null, preset: { orderId: params.get('orderId') ?? undefined, customerId: params.get('customerId') ?? undefined } } : null);
+  const [customers, setCustomers] = useState<ApiCustomer[]>([]);
+  const [warehouses, setWarehouses] = useState<ApiWarehouse[]>([]);
+  const [prefs, setPrefs] = useState<Prefs>(loadPrefs);
+  const [printBusy, setPrintBusy] = useState(false);
+  const [searchText, setSearchText] = useState(filters.search ?? '');
+
+  useEffect(() => { void listCustomers({ pageSize: 500 }).then((r) => setCustomers(r.data)).catch(() => undefined); void listWarehouses().then(setWarehouses).catch(() => undefined); }, []);
+  useEffect(() => { try { sessionStorage.setItem(FILTERS_KEY, JSON.stringify(filters)); } catch { /* ignore */ } }, [filters]);
+  useEffect(() => { try { localStorage.setItem(PRINT_KEY, JSON.stringify(prefs)); } catch { /* ignore */ } }, [prefs]);
+  useEffect(() => { const t = setTimeout(() => setFilters((f) => (f.search === (searchText || undefined) ? f : { ...f, search: searchText || undefined })), 350); return () => clearTimeout(t); }, [searchText]);
+  useEffect(() => { if (params.get('new') || params.get('open')) setParams({}, { replace: true }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try { const r = await listReservations(filters); setItems(r.items); setSummary(r.summary); setSelected((s) => new Set([...s].filter((id) => r.items.some((i) => i.id === id)))); }
+    catch (e) { showToast({ type: 'error', message: errMsg(e) }); } finally { setLoading(false); }
+  }, [filters, showToast]);
+  useEffect(() => { void load(); }, [load]);
+
+  const employees = useMemo(() => { const m = new Map<string, string>(); items.forEach((i) => i.userId && i.userName && m.set(i.userId, i.userName)); return [...m.entries()]; }, [items]);
+  const setF = (patch: Partial<ReservationFilters>) => setFilters((f) => ({ ...f, ...patch }));
+  const allSel = items.length > 0 && items.every((i) => selected.has(i.id));
+  const target = (scope: 'ALL' | 'SELECTED') => (scope === 'SELECTED' ? items.filter((i) => selected.has(i.id)) : items);
+  const noteOf = (scope: 'ALL' | 'SELECTED') => (scope === 'SELECTED' ? `الحجوزات المحددة (${selected.size})` : Object.keys(filters).some((k) => k !== 'sort' && (filters as Record<string, unknown>)[k]) ? 'نتائج الفلاتر الحالية' : 'كل الحجوزات');
+
+  const guard = async (fn: () => Promise<void>) => { setPrintBusy(true); try { await fn(); } catch (e) { showToast({ type: 'error', message: errMsg(e) }); } finally { setPrintBusy(false); } };
+  const listPrint = (scope: 'ALL' | 'SELECTED') => { const rows = target(scope); if (!rows.length) return showToast({ type: 'info', message: 'لا حجوزات' }); const sm = summary ?? ({} as ReservationSummary); openDocumentPrintWindow(renderReservationsListHtml(rows, { ...sm, customers: new Set(rows.map((r) => r.customerId)).size }, noteOf(scope), 'landscape', branch), 'قائمة حجوزات البضاعة'); };
+  const listPdf = (scope: 'ALL' | 'SELECTED') => guard(async () => { const rows = target(scope); await exportPrintHtmlToPdf(renderReservationsListHtml(rows, { ...(summary as ReservationSummary), customers: new Set(rows.map((r) => r.customerId)).size }, noteOf(scope), 'landscape', branch), 'قائمة_حجوزات_البضاعة'); });
+  const listExcel = (scope: 'ALL' | 'SELECTED') => { const rows = target(scope); if (!rows.length) return showToast({ type: 'info', message: 'لا حجوزات' }); exportReservationsListExcel(rows); };
+  const docsPrint = (scope: 'ALL' | 'SELECTED' | 'ACTIVE', mode: 'DETAILED' | 'SUMMARY' | 'DISPATCH') => guard(async () => {
+    const rows = (scope === 'ACTIVE' ? items.filter((i) => !['SOLD', 'CANCELLED'].includes(i.status)) : target(scope)).filter((i) => i.kind === 'RESERVATION');
+    if (!rows.length) { showToast({ type: 'info', message: 'لا حجوزات (المستندات للحجوزات الجديدة فقط؛ القديمة تُطبع من فاتورتها)' }); return; }
+    if (rows.length > 150 && !window.confirm(`سيتم تحميل ${rows.length} حجز للطباعة. متابعة؟`)) return;
+    const details = await loadDetails(rows.map((r) => r.id));
+    openDocumentPrintWindow(renderReservationDocsHtml(details, mode, prefs.orientation, branch), mode === 'DISPATCH' ? 'إرساليات الحجوزات' : 'مستندات الحجوزات');
+  });
+
+  const cards: Array<[string, string | number]> = summary ? [
+    ['الحجوزات النشطة', summary.activeCount], ['العملاء', summary.customers], ['الأتواب المحجوزة', summary.rolls], ['الأمتار', n2(summary.meters)], ['الكيلو', n2(summary.kg)],
+    ['مرتبطة بأوردر', summary.linkedToOrder], ['غير مرتبطة', summary.notLinked], ['بانتظار التسعير', summary.pendingPricing], ['قيد المعالجة', summary.inProcess], ['متأخرة', summary.overdue],
+  ] : [];
+
+  return (
+    <div className="p-2 sm:p-4 space-y-3" dir="rtl">
+      <div className="flex flex-wrap items-center gap-2">
+        <h1 className="text-lg font-bold flex items-center gap-2"><Bookmark size={20} className="text-violet-700" /> إدارة حجوزات البضاعة</h1>
+        <button className={`${btn} bg-violet-700 text-white border-violet-700`} onClick={() => setEditor({ detail: null, preset: null })}><Plus size={14} /> حجز جديد</button>
+        <button className={`${btn} bg-white`} onClick={() => void load()} disabled={loading}><RefreshCw size={13} className={loading ? 'animate-spin' : ''} /> تحديث</button>
+      </div>
+      <div className="grid grid-cols-2 sm:grid-cols-5 xl:grid-cols-10 gap-2">
+        {cards.map(([l, v]) => <div key={l} className="bg-white border rounded-xl px-2 py-1.5 text-center"><div className="text-[11px] text-slate-500">{l}</div><div className="font-bold text-sm font-mono">{v}</div></div>)}
+      </div>
+
+      <div className="bg-white border rounded-xl p-2 grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-2 items-end">
+        <label className="col-span-2 text-[11px]">بحث شامل<div className="relative"><Search size={14} className="absolute top-2.5 start-2 text-slate-400" /><input className={`${inputCls} w-full ps-7`} placeholder="رقم حجز/أوردر/عميل/باركود/لوط/دسان/لون/موظف/فاتورة" value={searchText} onChange={(e) => setSearchText(e.target.value)} /></div></label>
+        <label className="text-[11px]">العميل<select className={`${inputCls} w-full`} value={filters.customerId ?? ''} onChange={(e) => setF({ customerId: e.target.value || undefined })}><option value="">الكل</option>{customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+        <label className="text-[11px]">المستودع<select className={`${inputCls} w-full`} value={filters.warehouseId ?? ''} onChange={(e) => setF({ warehouseId: e.target.value || undefined })}><option value="">الكل</option>{warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
+        <label className="text-[11px]">الموظف<select className={`${inputCls} w-full`} value={filters.userId ?? ''} onChange={(e) => setF({ userId: e.target.value || undefined })}><option value="">الكل</option>{employees.map(([id, n]) => <option key={id} value={id}>{n}</option>)}</select></label>
+        <label className="text-[11px]">الحالة<select className={`${inputCls} w-full`} value={filters.status?.[0] ?? ''} onChange={(e) => setF({ status: e.target.value ? [e.target.value] : undefined })}><option value="">الكل</option>{STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}</select></label>
+        <label className="text-[11px]">الأوردر<select className={`${inputCls} w-full`} value={filters.orderLinked === undefined ? '' : String(filters.orderLinked)} onChange={(e) => setF({ orderLinked: e.target.value === '' ? undefined : e.target.value === 'true' })}><option value="">الكل</option><option value="true">مرتبطة بأوردر</option><option value="false">غير مرتبطة</option></select></label>
+        <label className="text-[11px]">من تاريخ<DateInput className={`${inputCls} w-full`} value={filters.dateFrom ?? ''} onChange={(e) => setF({ dateFrom: e.target.value || undefined })} /></label>
+        <label className="text-[11px]">إلى تاريخ<DateInput className={`${inputCls} w-full`} value={filters.dateTo ?? ''} onChange={(e) => setF({ dateTo: e.target.value || undefined })} /></label>
+        <label className="text-[11px]">عمر الحجز ≥ (يوم)<input type="number" min={0} className={`${inputCls} w-full`} value={filters.minAgeDays ?? ''} onChange={(e) => setF({ minAgeDays: e.target.value ? Number(e.target.value) : undefined })} /></label>
+        <label className="text-[11px] flex items-center gap-1 pb-2"><input type="checkbox" checked={Boolean(filters.overdue)} onChange={(e) => setF({ overdue: e.target.checked || undefined })} /> المتأخرة</label>
+        <label className="text-[11px] flex items-center gap-1 pb-2"><input type="checkbox" checked={Boolean(filters.pendingAccounting)} onChange={(e) => setF({ pendingAccounting: e.target.checked || undefined })} /> بانتظار المحاسبة</label>
+        <button className={`${btn} bg-white`} onClick={() => setF({ sort: filters.sort === 'asc' ? 'desc' : 'asc' })}>{filters.sort === 'asc' ? 'الأقدم أولاً ↑' : 'الأحدث أولاً ↓'}</button>
+        <button className={`${btn} bg-white`} onClick={() => { setSearchText(''); setFilters({ sort: 'desc' }); }}>مسح الفلاتر</button>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5 bg-violet-50 border border-violet-200 rounded-xl p-2 text-xs">
+        <span className="font-bold">{items.length} حجز{selected.size ? ` — محدد ${selected.size}` : ''}</span>
+        <span className="flex-1" />
+        <select className={inputCls} value={prefs.orientation} onChange={(e) => setPrefs((p) => ({ ...p, orientation: e.target.value as Orientation }))} aria-label="اتجاه الطباعة"><option value="portrait">طباعة عمودية</option><option value="landscape">طباعة أفقية</option></select>
+        <select className={inputCls} value={prefs.docMode} onChange={(e) => setPrefs((p) => ({ ...p, docMode: e.target.value as Prefs['docMode'] }))} aria-label="نوع المستند"><option value="DETAILED">مستند تفصيلي</option><option value="SUMMARY">مستند إجمالي</option></select>
+        {(['ALL', 'SELECTED'] as const).map((sc) => (
+          <span key={sc} className="inline-flex gap-1 items-center border-s ps-1.5">
+            <b>{sc === 'ALL' ? 'الكل' : 'المحدد'}:</b>
+            <button disabled={printBusy || (sc === 'SELECTED' && !selected.size)} className={`${btn} bg-white`} onClick={() => listPrint(sc)}><Printer size={12} /> قائمة</button>
+            <button disabled={printBusy || (sc === 'SELECTED' && !selected.size)} className={`${btn} bg-white`} onClick={() => void listPdf(sc)}><FileDown size={12} /> PDF</button>
+            <button disabled={printBusy || (sc === 'SELECTED' && !selected.size)} className={`${btn} bg-white`} onClick={() => listExcel(sc)}><FileSpreadsheet size={12} /> Excel</button>
+            <button disabled={printBusy || (sc === 'SELECTED' && !selected.size)} className={`${btn} bg-white`} onClick={() => void docsPrint(sc, prefs.docMode)}>مستندات</button>
+            <button disabled={printBusy || (sc === 'SELECTED' && !selected.size)} className={`${btn} bg-white`} onClick={() => void docsPrint(sc, 'DISPATCH')}>إرساليات</button>
+          </span>))}
+        <button disabled={printBusy} className={`${btn} bg-white`} onClick={() => void docsPrint('ACTIVE', prefs.docMode)}>مستندات كل النشطة</button>
+      </div>
+
+      <div className="hidden md:block bg-white border rounded-xl overflow-auto">
+        <table className="w-full text-xs">
+          <thead className="bg-violet-700 text-white sticky top-0"><tr>
+            <th className="p-1.5"><input type="checkbox" checked={allSel} onChange={(e) => setSelected(e.target.checked ? new Set(items.map((i) => i.id)) : new Set())} aria-label="تحديد الكل" /></th>
+            {['رقم الحجز', 'العميل', 'الأوردر', 'التاريخ', 'الموظف', 'المستودع', 'خامات', 'أتواب', 'أمتار', 'كيلو', 'العمر', 'ينتهي', 'الحالة', 'فاتورة البيع', 'آخر تحديث', ''].map((h) => <th key={h} className="p-1.5 text-start whitespace-nowrap">{h}</th>)}
+          </tr></thead>
+          <tbody>
+            {items.map((r) => (
+              <tr key={`${r.kind}${r.id}`} className={`border-t hover:bg-violet-50 ${r.overdue ? 'bg-rose-50' : ''}`}>
+                <td className="p-1.5"><input type="checkbox" checked={selected.has(r.id)} onChange={(e) => setSelected((s) => { const n = new Set(s); if (e.target.checked) n.add(r.id); else n.delete(r.id); return n; })} aria-label="تحديد" /></td>
+                <td className="p-1.5 font-mono font-bold">{r.no}{r.kind !== 'RESERVATION' && <span className="text-[10px] text-slate-400 font-sans"> {r.kind === 'DRAFT_SALE' ? '(مسودة بيع)' : '(حجز أوردر)'}</span>}</td>
+                <td className="p-1.5">{r.customerName}</td>
+                <td className="p-1.5">{r.orderId ? <Link className="text-indigo-700 font-bold" to={`/orders?order=${r.orderId}`}>{r.orderNo}</Link> : '—'}</td>
+                <td className="p-1.5 whitespace-nowrap">{dtShort(r.createdAt)}</td><td className="p-1.5">{r.userName ?? '—'}</td><td className="p-1.5">{r.warehouseNames ?? '—'}</td>
+                <td className="p-1.5 text-center">{r.materials}</td><td className="p-1.5 text-center">{r.rolls}</td><td className="p-1.5 font-mono">{n2(r.meters)}</td><td className="p-1.5 font-mono">{n2(r.kg)}</td>
+                <td className={`p-1.5 text-center ${r.ageDays > 14 ? 'text-rose-700 font-bold' : ''}`}>{r.ageDays}</td><td className="p-1.5 whitespace-nowrap">{r.expiresOn ?? '—'}</td>
+                <td className="p-1.5"><StatusBadge s={r.status} overdue={r.overdue} /></td>
+                <td className="p-1.5">{r.invoiceId ? <Link className="text-indigo-700 font-bold" to={`/invoices/sales/${r.invoiceId}/edit`}>{r.invoiceNo}</Link> : '—'}</td>
+                <td className="p-1.5 whitespace-nowrap">{dtShort(r.updatedAt)}</td>
+                <td className="p-1.5 whitespace-nowrap">
+                  {r.kind === 'RESERVATION'
+                    ? <button className={`${btn} bg-white`} onClick={() => setPreviewId(r.id)}><Eye size={12} /> معاينة</button>
+                    : r.kind === 'DRAFT_SALE' ? <Link className={`${btn} bg-white`} to={`/invoices/sales/${r.id}/edit`}>فتح المسودة</Link> : <Link className={`${btn} bg-white`} to={`/orders?order=${r.id}`}>فتح الأوردر</Link>}
+                </td>
+              </tr>))}
+            {!items.length && <tr><td colSpan={18} className="p-6 text-center text-slate-400">{loading ? 'جارٍ التحميل…' : 'لا حجوزات مطابقة'}</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      <div className="md:hidden space-y-2">
+        {items.map((r) => (
+          <div key={`${r.kind}${r.id}`} className={`bg-white border rounded-xl p-2 text-xs ${r.overdue ? 'border-rose-300' : ''}`}>
+            <div className="flex justify-between items-center"><b className="font-mono">{r.no}</b><StatusBadge s={r.status} overdue={r.overdue} /></div>
+            <div className="mt-1">{r.customerName}{r.orderNo ? ` — أوردر ${r.orderNo}` : ''}</div>
+            <div className="text-slate-500 mt-0.5">{r.rolls} توب · {n2(r.meters)} م{r.kg ? ` · ${n2(r.kg)} كجم` : ''} · عمر {r.ageDays} يوم</div>
+            <div className="mt-1.5 flex gap-1.5">{r.kind === 'RESERVATION' ? <button className={`${btn} bg-white`} onClick={() => setPreviewId(r.id)}><Eye size={12} /> معاينة</button> : <Link className={`${btn} bg-white`} to={r.kind === 'DRAFT_SALE' ? `/invoices/sales/${r.id}/edit` : `/orders?order=${r.id}`}>فتح</Link>}</div>
+          </div>))}
+        {!items.length && <p className="text-center text-slate-400 p-6">{loading ? 'جارٍ التحميل…' : 'لا حجوزات مطابقة'}</p>}
+      </div>
+
+      {previewId && !editor && (
+        <Preview id={previewId} prefs={prefs} branch={branch} onClose={() => setPreviewId(null)} onChanged={() => void load()} onEdit={(d) => setEditor({ detail: d, preset: null })} />
+      )}
+      {editor && (
+        <Editor detail={editor.detail} preset={editor.preset} customers={customers} warehouses={warehouses} onClose={() => setEditor(null)}
+          onSaved={(id) => { setEditor(null); setPreviewId(id); void load(); }} />
+      )}
+    </div>
+  );
+};
+
+export default StockReservations;

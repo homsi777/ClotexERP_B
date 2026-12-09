@@ -179,6 +179,10 @@ const ROLL_COLUMNS = `
   wl.name          AS location_name,
   draft_sale.draft_sales_invoice_id,
   draft_sale.draft_sales_invoice_no,
+  stock_res.reservation_id AS reservation_id,
+  stock_res.reservation_no AS reservation_no,
+  stock_res.reservation_customer_name AS reservation_customer_name,
+  stock_res.reservation_order_no AS reservation_order_no,
   -- الكمية المحجوزة فعلياً (كشف الجرد): التوب المحجوز بالكامل = كامل كميته؛ وإن كان بند المسودة بجزء منه فالجزء فقط.
   -- كمية توب الوزن بالكيلو (length_m)، وغيره بالمتر؛ بند اليارد يُحوَّل للمتر. غير المحجوز = 0.
   CASE WHEN fr.status = 'RESERVED' THEN
@@ -204,6 +208,15 @@ const ROLL_JOINS = `
     WHERE printed.company_id = fr.company_id AND printed.roll_id = fr.id
   ) pl ON true
   ${DRAFT_SALE_LATERAL_JOIN}
+  LEFT JOIN LATERAL (
+    SELECT sr.id AS reservation_id, sr.reservation_no, rc.name AS reservation_customer_name, ro.order_no AS reservation_order_no
+      FROM inventory_roll_reservations irr
+      JOIN stock_reservations sr ON sr.id = irr.reference_id AND sr.company_id = irr.company_id
+      JOIN customers rc ON rc.id = sr.customer_id
+      LEFT JOIN customer_orders ro ON ro.id = sr.customer_order_id
+     WHERE irr.company_id = fr.company_id AND irr.roll_id = fr.id AND irr.released_at IS NULL AND irr.reference_type = 'STOCK_RESERVATION'
+     LIMIT 1
+  ) stock_res ON true
 `;
 
 // ─── Route plugin ────────────────────────────────────────────────────────────

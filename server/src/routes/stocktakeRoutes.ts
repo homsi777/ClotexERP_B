@@ -30,11 +30,13 @@ export const stocktakeRoutes: FastifyPluginAsync = async (app) => {
   };
 
   const counts = async (companyId: string, s: { id: string; warehouse_id: string }, cls: Record<string, string | undefined> = {}) => {
+    // «المتاح للبيع فقط»: الأتواب المحجوزة تُستبعد من المتوقَّع والمجرود (الجرد الشامل يشملها ويميّزها)
     const f = classFilterSql(cls, 'fr.item_id');
+    const av = cls.availableOnly === 'true' ? " AND fr.status = 'AVAILABLE'" : '';
     const c = await getPool().query(
       `SELECT
-         (SELECT count(*)::int FROM fabric_rolls fr WHERE fr.company_id = $1 AND fr.warehouse_id = $3 AND fr.status IN ${OPEN_STATUSES}${f}) AS expected,
-         (SELECT count(*)::int FROM stocktake_scans x JOIN fabric_rolls fr ON fr.id = x.roll_id WHERE x.session_id = $2 AND x.result = 'COUNTED'${f}) AS counted,
+         (SELECT count(*)::int FROM fabric_rolls fr WHERE fr.company_id = $1 AND fr.warehouse_id = $3 AND fr.status IN ${OPEN_STATUSES}${f}${av}) AS expected,
+         (SELECT count(*)::int FROM stocktake_scans x JOIN fabric_rolls fr ON fr.id = x.roll_id WHERE x.session_id = $2 AND x.result = 'COUNTED'${f}${av}) AS counted,
          (SELECT count(*)::int FROM stocktake_scans x LEFT JOIN fabric_rolls fr ON fr.id = x.roll_id WHERE x.session_id = $2 AND x.result <> 'COUNTED'${f ? f.replace('AND EXISTS', 'AND fr.id IS NOT NULL AND EXISTS') : ''}) AS extras`,
       [companyId, s.id, s.warehouse_id],
     );
@@ -139,11 +141,12 @@ export const stocktakeRoutes: FastifyPluginAsync = async (app) => {
     if (!s) return sendError(reply, 404, 'جلسة الجرد غير موجودة', 'NOT_FOUND');
     const cls = req.query as Record<string, string | undefined>;
     const fr = classFilterSql(cls, 'fr.item_id');
-    const rollSql = `fr.barcode, fi.name AS item_name, ${itemCodeDisplaySql('fi')} AS internal_code, COALESCE(fc.name_ar, fc.name_tr, fc.color_code) AS color_name, fr.length_m::float AS length_m, fr.status, wh.name AS warehouse_name`;
+    const av = cls.availableOnly === 'true' ? " AND fr.status = 'AVAILABLE'" : '';
+    const rollSql = `(SELECT sr.reservation_no FROM inventory_roll_reservations irr JOIN stock_reservations sr ON sr.id = irr.reference_id WHERE irr.company_id = fr.company_id AND irr.roll_id = fr.id AND irr.released_at IS NULL AND irr.reference_type = 'STOCK_RESERVATION') AS reservation_no, fr.barcode, fi.name AS item_name, ${itemCodeDisplaySql('fi')} AS internal_code, COALESCE(fc.name_ar, fc.name_tr, fc.color_code) AS color_name, fr.length_m::float AS length_m, fr.status, wh.name AS warehouse_name`;
     const joins = `LEFT JOIN fabric_items fi ON fi.id = fr.item_id LEFT JOIN fabric_colors fc ON fc.id = fr.color_id LEFT JOIN warehouses wh ON wh.id = fr.warehouse_id`;
     const missing = await getPool().query(
       `SELECT ${rollSql} FROM fabric_rolls fr ${joins}
-        WHERE fr.company_id = $1 AND fr.warehouse_id = $2 AND fr.status IN ${OPEN_STATUSES}${fr}
+        WHERE fr.company_id = $1 AND fr.warehouse_id = $2 AND fr.status IN ${OPEN_STATUSES}${fr}${av}
           AND NOT EXISTS (SELECT 1 FROM stocktake_scans x WHERE x.session_id = $3 AND x.roll_id = fr.id)
         ORDER BY fi.name, fr.barcode LIMIT 5000`,
       [companyId, s.warehouse_id, s.id],
@@ -157,7 +160,7 @@ export const stocktakeRoutes: FastifyPluginAsync = async (app) => {
     );
     const counted = await getPool().query(
       `SELECT ${rollSql}, x.scanned_at FROM stocktake_scans x JOIN fabric_rolls fr ON fr.id = x.roll_id ${joins}
-        WHERE x.session_id = $1 AND x.result = 'COUNTED'${fr} ORDER BY x.scanned_at DESC LIMIT 5000`,
+        WHERE x.session_id = $1 AND x.result = 'COUNTED'${fr}${av} ORDER BY x.scanned_at DESC LIMIT 5000`,
       [s.id],
     );
     return reply.send({ ok: true, data: { session: shape(s, await counts(companyId, s, cls)), missing: missing.rows, extras: extras.rows, counted: counted.rows } });

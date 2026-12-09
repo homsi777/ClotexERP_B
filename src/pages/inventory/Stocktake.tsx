@@ -83,6 +83,7 @@ export const StocktakeDetailPage = () => {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [report, setReport] = useState<StocktakeReport | null>(null);
+  const [availableOnly, setAvailableOnly] = useState(false);
   const [classFilter, setClassFilter] = useState<ClassFilter>(EMPTY_CLASS_FILTER);
   const [tab, setTab] = useState<'missing' | 'extras' | 'counted'>('missing');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -102,7 +103,7 @@ export const StocktakeDetailPage = () => {
     } catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر المسح'); }
     finally { setBusy(false); }
   };
-  const loadReport = async () => { setBusy(true); try { setReport(await getStocktakeReport(id, classFilterParams(classFilter))); } catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر التقرير'); } finally { setBusy(false); } };
+  const loadReport = async (avail = availableOnly) => { setBusy(true); try { setReport(await getStocktakeReport(id, { season: classFilterParams(classFilter).season, patternId: classFilterParams(classFilter).patternId, availableOnly: avail })); } catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر التقرير'); } finally { setBusy(false); } };
   const close = async () => {
     if (!window.confirm('إغلاق الجرد؟ لن يمكن المسح بعد الإغلاق.')) return;
     setBusy(true);
@@ -163,11 +164,12 @@ export const StocktakeDetailPage = () => {
 
       <div className="flex flex-wrap gap-2">
         <button type="button" disabled={busy} onClick={() => void loadReport()} className="rounded-lg border bg-white px-4 py-2 text-sm font-black hover:bg-slate-50">عرض تقرير الناقص والزائد</button>
+        {report && <label className="inline-flex items-center gap-2 rounded-lg border bg-white px-3 py-2 text-sm font-bold"><input type="checkbox" checked={availableOnly} onChange={(e) => { setAvailableOnly(e.target.checked); void loadReport(e.target.checked); }} /> المتاح للبيع فقط (استبعاد المحجوز)</label>}
         {report && <button type="button" onClick={() => void exportXlsx()} className="inline-flex items-center gap-2 rounded-lg border bg-white px-4 py-2 text-sm font-black hover:bg-slate-50"><FileSpreadsheet className="h-4 w-4" /> تصدير Excel</button>}
         {open && <button type="button" disabled={busy} onClick={() => void close()} className="rounded-lg bg-slate-800 px-4 py-2 text-sm font-black text-white hover:bg-slate-900">إغلاق الجرد</button>}
       </div>
 
-      {report && <ClassificationFilter value={classFilter} onChange={(v) => { setClassFilter(v); void getStocktakeReport(id, classFilterParams(v)).then(setReport).catch(() => undefined); }} />}
+      {report && <ClassificationFilter value={classFilter} onChange={(v) => { setClassFilter(v); void getStocktakeReport(id, { season: classFilterParams(v).season, patternId: classFilterParams(v).patternId, availableOnly }).then(setReport).catch(() => undefined); }} />}
       {report && (
         <div className="rounded-xl border bg-white">
           <div className="flex gap-1 border-b p-2">
@@ -185,7 +187,7 @@ export const StocktakeDetailPage = () => {
               ) : (
                 <>
                   <thead className="sticky top-0 bg-slate-50"><tr><th className="p-2 text-right">الباركود</th><th className="p-2 text-right">الخامة</th><th className="p-2 text-right">اللون</th><th className="p-2">الطول (م)</th></tr></thead>
-                  <tbody>{(tab === 'missing' ? report.missing : report.counted).map((r) => <tr key={r.barcode} className="border-t"><td className="p-2 font-mono">{r.barcode}</td><td className="p-2">{r.item_name ?? '—'}</td><td className="p-2">{r.color_name ?? '—'}</td><td className="p-2 text-center font-mono">{nf(r.length_m)}</td></tr>)}</tbody>
+                  <tbody>{(tab === 'missing' ? report.missing : report.counted).map((r) => <tr key={r.barcode} className={`border-t ${r.status === 'RESERVED' ? 'bg-violet-50' : ''}`}><td className="p-2 font-mono">{r.barcode}{r.status === 'RESERVED' && <span className="ms-2 rounded bg-violet-200 px-1.5 text-[10px] font-bold text-violet-900">محجوز{r.reservation_no ? ` ${r.reservation_no}` : ''}</span>}</td><td className="p-2">{r.item_name ?? '—'}</td><td className="p-2">{r.color_name ?? '—'}</td><td className="p-2 text-center font-mono">{nf(r.length_m)}</td></tr>)}</tbody>
                 </>
               )}
             </table>

@@ -46,7 +46,9 @@ export async function assertReservationForInvoice(db:PoolClient,company:string,r
   if(!owner)throw invalid('حجز الرول بلا مرجع معروف؛ راجع الحجز قبل البيع');
   const ownInvoice=owner.reference_type==='DRAFT_SALE'&&owner.reference_id===invoice;
   const ownOrder=owner.reference_type==='CUSTOMER_ORDER_LINE'&&line&&owner.reference_id===line;
-  if(!ownInvoice&&!ownOrder)throw invalid('الرول محجوز لأوردر أو فاتورة أخرى');
+  // حجز بضاعة (STOCK_RESERVATION): تبقى الأتواب محجوزة للحجز نفسه أثناء التسعير، وتُباع فقط عبر المسودة المرتبطة به
+  const ownStock=owner.reference_type==='STOCK_RESERVATION'&&!!(await db.query('SELECT 1 FROM sales_invoices WHERE company_id=$1 AND id=$2 AND stock_reservation_id=$3',[company,invoice,owner.reference_id])).rows.length;
+  if(!ownInvoice&&!ownOrder&&!ownStock)throw invalid('الرول محجوز لأوردر أو فاتورة أخرى');
 }
 
 export async function consumeRollReservation(db:PoolClient,company:string,user:string|null,roll:string){

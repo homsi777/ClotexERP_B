@@ -1694,6 +1694,11 @@ return (
                         >
                           {inDraftSale ? t('main.draftSaleStatusBadge') : STATUS_LABELS[roll.status]}
                         </span>
+                        {roll.reservation_no && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded font-bold bg-violet-100 text-violet-800" title={`حجز ${roll.reservation_no}${roll.reservation_customer_name ? ' — ' + roll.reservation_customer_name : ''}${roll.reservation_order_no ? ' — أوردر ' + roll.reservation_order_no : ''}`}>
+                            {roll.reservation_no}{roll.reservation_customer_name ? ` · ${roll.reservation_customer_name}` : ''}
+                          </span>
+                        )}
                       </div>
                     </td>
                     <td className="py-2.5 px-4 text-slate-900 font-medium">{roll.item_name ?? '—'}</td>

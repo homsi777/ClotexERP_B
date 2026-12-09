@@ -15,6 +15,7 @@ const PATH_MODULES: [string, string[]][] = [
   ['/inventory/stocktake', ['inventory.rolls']],
   ['/inventory/yarn-classes', ['inventory.yarn']],
   ['/inventory/transfers', ['inventory.transfers']],
+  ['/inventory/reservations', ['inventory.reservations', 'inventory.reservations_accounting']],
   ['/inventory/depreciation', ['inventory.waste']],
   ['/inventory', ['inventory.rolls', 'inventory.items']],
   ['/inventory-hub', ['inventory.rolls', 'inventory.items', 'inventory.warehouses', 'inventory.transfers', 'inventory.waste', 'inventory.yarn']],

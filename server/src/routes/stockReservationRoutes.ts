@@ -4,7 +4,8 @@ import { getPool } from '../db/pool.js';
 import { authenticateRequest, canPrice, userCan } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
 import {
-  addRolls, cancelReservation, createReservation, extendReservation, getOrderReservationSummary, getReservationDetail, getRollReservationInfo,
+  addNote, addRolls, cancelReservation, getInvoiceFinance, listNotifications, markNotificationRead, sendBackToWarehouse, sendToAccounting, startProcessing,
+  createReservation, extendReservation, getOrderReservationSummary, getReservationDetail, getRollReservationInfo,
   linkOrder, listReservations, removeRolls, reservationCreateSchema, reservationUpdateSchema, RESERVATION_STATUSES, updateReservation,
 } from '../services/stockReservationService.js';
 
@@ -48,6 +49,25 @@ export const stockReservationRoutes: FastifyPluginAsync = async (app) => {
   app.addHook('preHandler', async (req, reply) => {
     const p = req.params as { id?: string; orderId?: string } | undefined;
     for (const v of [p?.id, p?.orderId]) if (v && !uuid.safeParse(v).success) return sendError(reply, 400, 'معرّف غير صالح', 'VALIDATION');
+  });
+  // وضع الدور (غير المخصّص): الحارس المركزي لا يعمل، فنفرض هنا الفصل بين المخزن والمحاسبة.
+  // المخصّص: يتولاه الحارس المركزي بوحدتي inventory.reservations / inventory.reservations_accounting.
+  app.addHook('preHandler', async (req, reply) => {
+    const u = req.user!;
+    if (u.customPerms || u.role === 'admin') return;
+    const url = req.url.split('?')[0];
+    if (url.includes('/accounting/')) {
+      if (!['accountant', 'manager'].includes(u.role)) return sendError(reply, 403, 'هذا الإجراء للمحاسبة فقط', 'FORBIDDEN');
+      return;
+    }
+    const write = req.method !== 'GET';
+    if (!u.permissions.includes(write ? 'inventory.manage' : 'inventory.view') && !['accountant', 'manager'].includes(u.role)) {
+      return sendError(reply, 403, 'ليست لديك صلاحية إدارة الحجوزات', 'FORBIDDEN');
+    }
+    // المحاسب/المدير في وضع الدور يقرؤون الحجوزات لكن لا يعدّلونها من جانب المخزن إلا بصلاحية المخزون
+    if (write && !u.permissions.includes('inventory.manage') && !url.includes('/notifications')) {
+      return sendError(reply, 403, 'تعديل الحجوزات لموظفي المخزن', 'FORBIDDEN');
+    }
   });
   const canOverride = (req: { user?: Parameters<typeof canPrice>[0] }) => canPrice(req.user, 'inventory.reservations_accounting');
 
@@ -100,6 +120,63 @@ export const stockReservationRoutes: FastifyPluginAsync = async (app) => {
     if (!uuid.safeParse(rollId).success) return sendError(reply, 400, 'معرّف غير صالح', 'VALIDATION');
     const db = await getPool().connect();
     try { return { ok: true, data: await getRollReservationInfo(db, companyId, rollId) }; } finally { db.release(); }
+  });
+
+  // ───────── الإشعارات الداخلية (مخزن ↔ محاسبة) ─────────
+  app.get('/notifications', async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const db = await getPool().connect();
+    try { return { ok: true, data: await listNotifications(db, req.user!.companyId, req.user!.sub, canPrice(req.user, 'inventory.reservations_accounting')) }; } finally { db.release(); }
+  });
+  app.post('/notifications/:id/resolve', async (req, reply) => {
+    const id = (req.params as { id: string }).id;
+    const db = await getPool().connect();
+    try { await markNotificationRead(db, req.user!.companyId, req.user!.sub, id); return { ok: true }; } finally { db.release(); }
+  });
+
+  // ───────── جانب المحاسبة (وحدة inventory.reservations_accounting) ─────────
+  app.get('/accounting/queue', async (req, reply) => {
+    const { companyId } = req.user!;
+    reply.header('Cache-Control', 'no-store');
+    const db = await getPool().connect();
+    try { return { ok: true, data: await listReservations(db, companyId, { kind: 'RESERVATION', statuses: ['PENDING_PRICING', 'IN_PROCESS'], sort: 'asc' }) }; } finally { db.release(); }
+  });
+  app.get('/accounting/:id', async (req, reply) => {
+    const { companyId } = req.user!;
+    reply.header('Cache-Control', 'no-store');
+    const db = await getPool().connect();
+    try {
+      const d = await getReservationDetail(db, companyId, (req.params as { id: string }).id, { events: true });
+      return { ok: true, data: { ...d, finance: canPrice(req.user, 'inventory.reservations_accounting') ? await getInvoiceFinance(db, companyId, d.header.invoiceId) : null } };
+    } catch (e) { return handle(reply, e); } finally { db.release(); }
+  });
+  app.post('/accounting/:id/start', async (req, reply) => {
+    const { companyId, sub } = req.user!;
+    try { await tx((c) => startProcessing(c, companyId, sub, (req.params as { id: string }).id)); return { ok: true }; } catch (e) { return handle(reply, e); }
+  });
+  app.post('/accounting/:id/send-back', async (req, reply) => {
+    const { companyId, sub } = req.user!;
+    const body = z.object({ reason: z.string().trim().min(1).max(500) }).strict().safeParse(req.body);
+    if (!body.success) return sendError(reply, 400, 'سبب الإعادة مطلوب', 'VALIDATION');
+    try { await tx((c) => sendBackToWarehouse(c, companyId, sub, (req.params as { id: string }).id, body.data.reason)); return { ok: true }; } catch (e) { return handle(reply, e); }
+  });
+  app.post('/accounting/:id/notes', async (req, reply) => {
+    const { companyId, sub } = req.user!;
+    const body = z.object({ body: z.string().trim().min(1).max(1000) }).strict().safeParse(req.body);
+    if (!body.success) return sendError(reply, 400, 'نص الملاحظة مطلوب', 'VALIDATION');
+    try { return { ok: true, data: await tx((c) => addNote(c, companyId, sub, (req.params as { id: string }).id, body.data.body)) }; } catch (e) { return handle(reply, e); }
+  });
+
+  // ───────── جانب المخزن ─────────
+  app.post('/:id/send-to-accounting', async (req, reply) => {
+    const { companyId, sub } = req.user!;
+    try { return { ok: true, data: await tx((c) => sendToAccounting(c, companyId, sub, (req.params as { id: string }).id)) }; } catch (e) { return handle(reply, e); }
+  });
+  app.post('/:id/notes', async (req, reply) => {
+    const { companyId, sub } = req.user!;
+    const body = z.object({ body: z.string().trim().min(1).max(1000) }).strict().safeParse(req.body);
+    if (!body.success) return sendError(reply, 400, 'نص الملاحظة مطلوب', 'VALIDATION');
+    try { return { ok: true, data: await tx((c) => addNote(c, companyId, sub, (req.params as { id: string }).id, body.data.body)) }; } catch (e) { return handle(reply, e); }
   });
 
   app.get('/:id', async (req, reply) => {
