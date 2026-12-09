@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Check, ChevronLeft, Loader2, Pencil, Plus, RefreshCw, Search, X } from 'lucide-react';
+import { Check, ChevronLeft, Loader2, Maximize2, Minimize2, Pencil, Plus, RefreshCw, Search, X } from 'lucide-react';
 import {
   categoryUiSubtitle,
   categoryUiTitle,
@@ -120,6 +120,41 @@ export const Categories = () => {
   stageRef.current = stageTab;
   // الشجرة التشغيلية افتراضياً: بلا معطّل/مؤرشف/أكواد تقنية؛ التبديل لشاشة الإدارة فقط
   const [showInactive, setShowInactive] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
+  const WIDTH_KEY = 'clotex.categories.colWidths';
+  const [colWidths, setColWidths] = useState<number[]>(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem(WIDTH_KEY) ?? 'null');
+      if (Array.isArray(v) && v.length === 4 && v.every((n) => typeof n === 'number')) return v as number[];
+    } catch { /* default */ }
+    return [280, 280, 280, 280];
+  });
+  const colWidthsRef = useRef(colWidths);
+  colWidthsRef.current = colWidths;
+  const listScroll = useRef<Record<string, number>>({});
+  useEffect(() => {
+    if (!fullscreen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setFullscreen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [fullscreen]);
+  /** drag column separator (RTL: dragging left widens the column). */
+  const startResize = (level: number, e: React.MouseEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = colWidthsRef.current[level] ?? 280;
+    const move = (ev: MouseEvent) => {
+      const w = Math.min(640, Math.max(180, startW + (startX - ev.clientX)));
+      setColWidths((prev) => prev.map((x, i) => (i === level ? w : x)));
+    };
+    const up = () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+      try { localStorage.setItem(WIDTH_KEY, JSON.stringify(colWidthsRef.current)); } catch { /* ignore */ }
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  };
   const inactiveRef = useRef(false);
   inactiveRef.current = showInactive;
 
@@ -201,7 +236,6 @@ export const Categories = () => {
 
   const refreshKeepingPath = useCallback(async () => {
     const pathIds = selectedPath.map((p) => p.id);
-    setChildrenCache({});
     await loadRoots(true);
     await ensureChildren(null, true);
     for (const id of pathIds) {
@@ -492,11 +526,11 @@ export const Categories = () => {
     .join(' › ');
 
   return (
-    <div className="space-y-6 h-[calc(100vh-100px)] flex flex-col">
-      <div className="flex justify-between items-start shrink-0 gap-4 flex-wrap">
+    <div className={fullscreen ? 'fixed inset-0 z-40 flex flex-col gap-2 overflow-hidden bg-slate-100 p-3' : 'flex h-[calc(100vh-100px)] flex-col gap-3'}>
+      <div className="flex justify-between items-start shrink-0 gap-3 flex-wrap">
         <div>
           <h2 className="text-2xl font-bold text-slate-900">{t('pageTitle')}</h2>
-          <p className="text-slate-500 mt-1">
+          <p className={`text-slate-500 mt-1 text-sm ${fullscreen ? 'hidden' : ''}`}>
             {t('pageSubtitlePrefix')} <strong>{t('levelMaterialName')}</strong> {t('pageSubtitleArrow')} <strong>{t('levelMaterialCode')}</strong> {t('pageSubtitleArrow')} <strong>{t('levelColor')}</strong> {t('pageSubtitleArrow')}{' '}
             <strong>{t('levelColorCode')}</strong>. {t('quickAddHint')}
           </p>
@@ -536,6 +570,15 @@ export const Categories = () => {
             title={t('refresh')}
           >
             <RefreshCw className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setFullscreen((v) => !v)}
+            className="p-2 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition"
+            title={fullscreen ? 'إنهاء ملء الشاشة (Esc)' : 'ملء الشاشة'}
+            data-testid="category-fullscreen"
+          >
+            {fullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
           </button>
           <div className="relative max-w-xs">
             <Search className="w-4 h-4 text-slate-400 absolute right-3 top-2.5" />
@@ -597,7 +640,7 @@ export const Categories = () => {
         </div>
       ) : null}
 
-      <div className="shrink-0 space-y-2 rounded-xl border border-slate-200 bg-white p-3 text-xs" data-testid="classification-bar">
+      <div className="shrink-0 space-y-1.5 rounded-xl border border-slate-200 bg-white p-2 text-xs" data-testid="classification-bar">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-bold text-slate-600">الموسم:</span>
           {(['', ...SEASON_ORDER] as Array<FabricSeason | ''>).map((x) => (
@@ -645,7 +688,7 @@ export const Categories = () => {
             <Loader2 className="w-6 h-6 animate-spin text-indigo-500" />
           </div>
         ) : (
-          <div className="flex-1 flex gap-4 overflow-x-auto p-6 bg-slate-50 items-start min-h-0" dir="rtl">
+          <div className="flex-1 flex gap-2 overflow-x-auto p-3 bg-slate-50 items-stretch min-h-0" dir="rtl">
             {columns.map((col) => {
               const colKey = cacheKey(col.parentId);
               const colFilter = columnFilters[colKey] ?? '';
@@ -655,9 +698,16 @@ export const Categories = () => {
               return (
                 <div
                   key={col.level}
-                  className="min-w-[280px] w-[280px] bg-white border border-slate-200 rounded-xl flex flex-col shrink-0 max-h-full shadow-sm overflow-hidden"
+                  style={{ width: colWidths[col.level] ?? 280, minWidth: 180 }}
+                  className="relative bg-white border border-slate-200 rounded-xl flex flex-col shrink-0 h-full shadow-sm overflow-hidden"
                 >
-                  <div className="p-3 bg-slate-100 border-b border-slate-200 shrink-0 space-y-2">
+                  <div
+                    onMouseDown={(e) => startResize(col.level, e)}
+                    className="absolute inset-y-0 left-0 z-10 w-1.5 cursor-col-resize hover:bg-indigo-300/70"
+                    title="اسحب لتغيير عرض العمود"
+                    data-testid={`col-resizer-${col.level}`}
+                  />
+                  <div className="p-2 bg-slate-100 border-b border-slate-200 shrink-0 space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
                       <h3 className="font-bold text-slate-800 text-sm leading-snug">{col.title}</h3>
                       <span className="bg-indigo-100 text-indigo-700 text-xs px-2 py-0.5 rounded-full font-bold shrink-0">
@@ -677,7 +727,11 @@ export const Categories = () => {
                       />
                     </div>
                   </div>
-                  <div className="flex-1 overflow-y-auto p-3 space-y-2 bg-slate-50/50 min-h-[200px] max-h-[520px]">
+                  <div
+                    className="flex-1 overflow-y-auto p-2 space-y-1.5 bg-slate-50/50 min-h-0"
+                    onScroll={(e) => { listScroll.current[colKey] = e.currentTarget.scrollTop; }}
+                    ref={(el) => { if (el && listScroll.current[colKey] && el.scrollTop === 0 && !el.dataset.restored) { el.scrollTop = listScroll.current[colKey]; el.dataset.restored = '1'; } }}
+                  >
                     {colLoading && col.nodes.length === 0 ? (
                       <div className="py-8 text-center">
                         <Loader2 className="w-5 h-5 animate-spin inline text-indigo-500" />
@@ -693,7 +747,7 @@ export const Categories = () => {
                           key={node.id}
                           id={`cat-node-${node.id}`}
                           onClick={() => selectAt(col.level, node)}
-                          className={`p-3 rounded-xl border transition-all cursor-pointer flex justify-between items-center group
+                          className={`px-2.5 py-2 rounded-lg border transition-all cursor-pointer flex justify-between items-center group
                           ${
                             isSelected
                               ? 'bg-indigo-600 text-white border-indigo-700 shadow-md'
