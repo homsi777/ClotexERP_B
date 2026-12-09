@@ -1,3 +1,4 @@
+import { getAvailability } from '../services/inventoryAvailabilityService.js';
 import type { FastifyPluginAsync } from 'fastify';
 import { getPool } from '../db/pool.js';
 import { authenticateRequest } from '../middleware/auth.js';
@@ -142,12 +143,14 @@ export const reportRoutes: FastifyPluginAsync = async (app) => {
       `SELECT COUNT(*)::int AS n FROM inventory_movements WHERE company_id = $1`,
       [companyId],
     );
+    const availability = await getAvailability(pool, companyId, { warehouseIds: req.user!.warehouseIds ?? null });
     return reply.send({
       ok: true,
       data: {
         rollsCount: parseInt(rolls.rows[0].n, 10),
         totalLengthM: rolls.rows[0].total_m,
         movementsCount: parseInt(mov.rows[0].n, 10),
+        availability,
       },
     });
   });

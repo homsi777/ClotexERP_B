@@ -178,6 +178,16 @@ test('stock reservation workflow: send to accounting, one linked draft, rolls st
     const adSend = await svc.sendToAccounting(client, co, wk, ad.id);
     assert.equal(adSend.invoiceId, legacyDraft.id);
 
+    // 2) التوفر الموحّد: الفعلي = المحجوز + المتاح، ويطابق حالات الأتواب مباشرة
+    const { getAvailability } = await import('./inventoryAvailabilityService.js');
+    const av = await getAvailability(client, co, { itemId: item });
+    const direct = (await q("SELECT count(*) FILTER (WHERE status='AVAILABLE')::int a, count(*) FILTER (WHERE status='RESERVED')::int r, COALESCE(SUM(length_m) FILTER (WHERE status='RESERVED'),0)::float rm FROM fabric_rolls WHERE company_id=$1 AND item_id=$2 AND length_m>0", [co, item]))[0];
+    assert.equal(av.rolls.available, direct.a); assert.equal(av.rolls.reserved, direct.r); assert.equal(av.meters.reserved, direct.rm);
+    assert.equal(av.rolls.physical, av.rolls.available + av.rolls.reserved);
+    assert.equal(av.reservedBy.reservation + av.reservedBy.draftSale + av.reservedBy.order, av.rolls.reserved, 'كل محجوز له مالك واحد');
+    const grouped = await getAvailability(client, co, { groupBy: 'item_color' });
+    assert.equal((grouped as any[]).reduce((n, x) => n + x.rolls.physical, 0), av.rolls.physical, 'مجموع المجموعات = الإجمالي');
+
     // 7) إشعار الحجز المتأخر: مرة واحدة لكل تاريخ انتهاء، لا تحرير تلقائي
     const f1 = await roll('W6');
     const r3 = await svc.createReservation(client, co, wk, { customerId: cust, rollIds: [f1], confirm: true, allowOverOrder: false });

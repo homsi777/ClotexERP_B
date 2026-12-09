@@ -2,6 +2,7 @@ import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
 import { authenticateRequest, canPrice, userCan } from '../middleware/auth.js';
+import { getAvailability } from '../services/inventoryAvailabilityService.js';
 import { sendError } from '../middleware/errorHandler.js';
 import {
   addNote, addRolls, adoptDraftSale, getLegacyDetail, assignRollToOrderLine, cancelReservation, requestCancellation, getInvoiceFinance, listNotifications, markNotificationRead, sendBackToWarehouse, sendToAccounting, startProcessing,
@@ -237,6 +238,18 @@ export const stockReservationRoutes: FastifyPluginAsync = async (app) => {
     if (!body.success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
     try { return { ok: true, data: await tx((c) => assignRollToOrderLine(c, companyId, sub, (req.params as { id: string }).id, body.data.rollId, body.data.orderLineId)) }; }
     catch (e) { return handle(reply, e); }
+  });
+
+  // التوفر الموحّد (فعلي/محجوز/متاح) بلا أسعار — مصدر واحد لكل الشاشات
+  app.get('/availability', async (req, reply) => {
+    const q = req.query as Record<string, string | undefined>;
+    for (const k of ['itemId', 'colorId', 'warehouseId'] as const) if (q[k] && !uuid.safeParse(q[k]).success) return sendError(reply, 400, 'معرّف غير صالح', 'VALIDATION');
+    const groupBy = (['none', 'item', 'item_color', 'item_color_lot'] as const).find((x) => x === q.groupBy) ?? 'none';
+    const db = await getPool().connect();
+    try {
+      reply.header('Cache-Control', 'no-store');
+      return { ok: true, data: await getAvailability(db, req.user!.companyId, { itemId: q.itemId, colorId: q.colorId, warehouseId: q.warehouseId, barcode: q.barcode?.trim() || undefined, lot: q.lot?.trim() || undefined, warehouseIds: req.user!.warehouseIds ?? null, groupBy }) };
+    } finally { db.release(); }
   });
 
   app.get('/legacy/:kind/:id', async (req, reply) => {
