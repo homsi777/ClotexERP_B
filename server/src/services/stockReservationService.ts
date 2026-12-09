@@ -509,6 +509,78 @@ export async function getReservationDetail(db: PoolClient, company: string, id: 
   };
 }
 
+/** تفاصيل حجز قديم (مسودة بيع حاجزة أو حجز سطور أوردر) بنفس شكل تفاصيل الحجز كي تعمل المعاينة والطباعة والتصدير عليه. */
+export async function getLegacyDetail(db: PoolClient, company: string, kind: 'DRAFT_SALE' | 'ORDER', id: string) {
+  let header: Record<string, any>; let holdSql: string; let holdParams: unknown[];
+  if (kind === 'DRAFT_SALE') {
+    const h = (await db.query(
+      `SELECT si.id,si.invoice_no,si.customer_id,c.name AS customer_name,si.customer_order_id,o.order_no,si.created_at,si.updated_at,u.full_name AS user_name,si.stock_reservation_id
+         FROM sales_invoices si JOIN customers c ON c.id=si.customer_id LEFT JOIN customer_orders o ON o.id=si.customer_order_id LEFT JOIN users u ON u.id=si.created_by_user_id
+        WHERE si.company_id=$1 AND si.id=$2 AND si.document_status='DRAFT'`, [company, id])).rows[0];
+    if (!h) fail('المسودة غير موجودة', 'NOT_FOUND');
+    header = { id: h.id, reservationNo: h.invoice_no, status: 'RESERVED', customerId: h.customer_id, customerName: h.customer_name, orderId: h.customer_order_id, orderNo: h.order_no,
+      externalRef: null, warehouseId: null, warehouseName: null, expiresOn: null, notes: 'مسودة بيع حاجزة (حجز قديم)', invoiceId: h.id, invoiceNo: h.invoice_no, createdAt: h.created_at, updatedAt: h.updated_at, userName: h.user_name, legacyKind: kind };
+    holdSql = `SELECT ir.roll_id,NULL::uuid AS order_line_id FROM inventory_roll_reservations ir WHERE ir.company_id=$1 AND ir.reference_type='DRAFT_SALE' AND ir.reference_id=$2 AND ir.released_at IS NULL`;
+    holdParams = [company, id];
+  } else {
+    const h = (await db.query(
+      `SELECT o.id,o.order_no,o.customer_id,c.name AS customer_name,o.created_at,o.updated_at FROM customer_orders o JOIN customers c ON c.id=o.customer_id WHERE o.company_id=$1 AND o.id=$2`, [company, id])).rows[0];
+    if (!h) fail('الأوردر غير موجود', 'NOT_FOUND');
+    header = { id: h.id, reservationNo: `أوردر ${h.order_no}`, status: 'RESERVED', customerId: h.customer_id, customerName: h.customer_name, orderId: h.id, orderNo: h.order_no,
+      externalRef: null, warehouseId: null, warehouseName: null, expiresOn: null, notes: 'حجز سطور الأوردر (حجز قديم)', invoiceId: null, invoiceNo: null, createdAt: h.created_at, updatedAt: h.updated_at, userName: null, legacyKind: kind };
+    holdSql = `SELECT ir.roll_id,ir.reference_id AS order_line_id FROM inventory_roll_reservations ir JOIN customer_order_lines l ON l.id=ir.reference_id AND l.company_id=ir.company_id
+                WHERE ir.company_id=$1 AND ir.reference_type='CUSTOMER_ORDER_LINE' AND ir.released_at IS NULL AND l.order_id=$2`;
+    holdParams = [company, id];
+  }
+  const rolls = (await db.query(
+    `SELECT h.order_line_id,fr.id AS roll_id,fr.barcode,fr.roll_no,fr.batch_no AS lot,fr.entry_basis,fr.length_m::float AS length_m,
+            COALESCE(fr.actual_weight_kg,fr.calculated_weight_kg)::float AS weight_kg,fi.id AS item_id,fi.name AS material_name,fi.internal_code AS dsam,
+            fc.id AS color_id,fc.name_ar AS color_name,fc.color_code
+       FROM (${holdSql}) h JOIN fabric_rolls fr ON fr.id=h.roll_id LEFT JOIN fabric_items fi ON fi.id=fr.item_id LEFT JOIN fabric_colors fc ON fc.id=fr.color_id
+      ORDER BY fr.barcode`, holdParams)).rows;
+  const totals = {
+    rolls: rolls.length,
+    meters: rolls.reduce((a, r) => a + (r.entry_basis === 'WEIGHT' ? 0 : Number(r.length_m)), 0),
+    kg: rolls.reduce((a, r) => a + (r.entry_basis === 'WEIGHT' ? Number(r.weight_kg ?? r.length_m) : 0), 0),
+  };
+  return {
+    header,
+    rolls: rolls.map((r, i) => ({ seq: i + 1, rollId: r.roll_id, barcode: r.barcode, rollNo: r.roll_no, lot: r.lot, entryBasis: r.entry_basis, lengthM: r.length_m, weightKg: r.weight_kg,
+      itemId: r.item_id, materialName: r.material_name, dsam: r.dsam, colorId: r.color_id, colorName: r.color_name, colorCode: r.color_code, sold: false, removed: false, orderLineId: r.order_line_id })),
+    totals, notes: [], events: undefined,
+  };
+}
+
+/**
+ * تحويل مسودة بيع حاجزة (حجز قديم) إلى حجز مُدار: يُنشأ ترويسة حجز تشير لنفس المسودة (لا نسخ ولا فاتورة جديدة)،
+ * ويُنقل مالك قفل كل توب من المسودة إلى الحجز في نفس الصف (لا فجوة تُسمح لغيره بالسطو)، ورقم الفاتورة الأصلي يبقى مرجعاً.
+ */
+export async function adoptDraftSale(db: PoolClient, company: string, user: string | null, invoiceId: string) {
+  const inv = (await db.query(
+    `SELECT id,invoice_no,customer_id,customer_order_id,document_status,stock_reservation_id,created_by_user_id FROM sales_invoices WHERE company_id=$1 AND id=$2 FOR UPDATE`, [company, invoiceId])).rows[0];
+  if (!inv) fail('المسودة غير موجودة', 'NOT_FOUND');
+  if (inv.document_status !== 'DRAFT') fail('الفاتورة ليست مسودة', 'INVALID_STATE');
+  if (inv.stock_reservation_id) fail('المسودة مرتبطة بحجز مُدار بالفعل', 'INVALID_STATE');
+  const holds = (await db.query(
+    `SELECT ir.id,ir.roll_id,l.customer_order_line_id FROM inventory_roll_reservations ir
+       LEFT JOIN sales_invoice_lines l ON l.company_id=ir.company_id AND l.invoice_id=$2 AND l.fabric_roll_id=ir.roll_id
+      WHERE ir.company_id=$1 AND ir.reference_type='DRAFT_SALE' AND ir.reference_id=$2 AND ir.released_at IS NULL ORDER BY ir.roll_id FOR UPDATE OF ir`, [company, invoiceId])).rows;
+  if (!holds.length) fail('لا أتواب محجوزة لهذه المسودة');
+  const no = await generateSequentialDocumentNo(db, company, 'STOCK_RESERVATION');
+  const res = (await db.query(
+    `INSERT INTO stock_reservations(company_id,reservation_no,customer_id,customer_order_id,external_ref,status,notes,sales_invoice_id,created_by_user_id,updated_by_user_id)
+     VALUES($1,$2,$3,$4,$5,'RESERVED',$6,$7,$8,$9) RETURNING id`,
+    [company, no, inv.customer_id, inv.customer_order_id, inv.invoice_no, `محوّل من مسودة البيع ${inv.invoice_no}`, invoiceId, inv.created_by_user_id ?? user, user])).rows[0];
+  let seq = 0;
+  for (const h of holds) {
+    await db.query(`UPDATE inventory_roll_reservations SET reference_type='STOCK_RESERVATION',reference_id=$3,reference_no=$4 WHERE id=$1 AND company_id=$2`, [h.id, company, res.id, no]);
+    await db.query('INSERT INTO stock_reservation_rolls(company_id,reservation_id,roll_id,seq,order_line_id,added_by_user_id) VALUES($1,$2,$3,$4,$5,$6)', [company, res.id, h.roll_id, ++seq, h.customer_order_line_id ?? null, user]);
+  }
+  await db.query('UPDATE sales_invoices SET stock_reservation_id=$3 WHERE company_id=$1 AND id=$2', [company, invoiceId, res.id]);
+  await logEvent(db, company, user, res.id, 'ADOPTED', { from: 'DRAFT_SALE', invoiceNo: inv.invoice_no, rolls: holds.length });
+  return { id: res.id as string, reservationNo: no, invoiceNo: inv.invoice_no as string };
+}
+
 /** التوب محجوز لمن؟ (يُعرض في سجل الأتواب/البحث بالباركود حسب الصلاحيات). */
 export async function getRollReservationInfo(db: PoolClient, company: string, rollId: string) {
   const r = (await db.query(

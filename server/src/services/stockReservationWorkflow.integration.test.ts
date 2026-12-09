@@ -158,6 +158,26 @@ test('stock reservation workflow: send to accounting, one linked draft, rolls st
     assert.ok(det.events!.some((x: any) => x.event_type === 'CANCELLED' && x.details.cancelledDraftInvoice));
     assert.equal((await svc.listNotifications(client, co, wk, false)).items[0].kind, 'CANCELLED');
 
+    // 1) حجز قديم (مسودة بيع حاجزة): معاينة ثم تحويل لحجز مُدار بلا نسخ ولا تغيير رقم المسودة
+    const g1 = await roll('W7'), g2 = await roll('W8');
+    const legacyDraft = await createDraftSalesInvoiceForRolls(client, co, wk, { customerId: cust, rolls: [{ rollId: g1 }, { rollId: g2 }], notes: 'قديم' });
+    const ld = await svc.getLegacyDetail(client, co, 'DRAFT_SALE', legacyDraft.id);
+    assert.equal(ld.rolls.length, 2); assert.equal(ld.header.reservationNo, legacyDraft.invoiceNo);
+    assert.equal((await svc.listReservations(client, co, { kind: 'DRAFT_SALE' })).items.some((x: any) => x.id === legacyDraft.id), true);
+    const ad = await svc.adoptDraftSale(client, co, wk, legacyDraft.id);
+    assert.equal(ad.invoiceNo, legacyDraft.invoiceNo, 'رقم المسودة الأصلي لا يتغير');
+    assert.equal((await q("SELECT count(*)::int n FROM sales_invoices WHERE id=$1", [legacyDraft.id]))[0].n, 1, 'لا نسخ');
+    assert.equal((await q("SELECT count(*)::int n FROM inventory_roll_reservations WHERE roll_id = ANY($1::uuid[]) AND released_at IS NULL", [[g1, g2]]))[0].n, 2, 'لا فجوة ولا تكرار في القفل');
+    assert.equal((await svc.listReservations(client, co, { kind: 'DRAFT_SALE' })).items.some((x: any) => x.id === legacyDraft.id), false, 'لم تعد قديمة');
+    await assert.rejects(svc.adoptDraftSale(client, co, wk, legacyDraft.id), /بالفعل/);
+    const ad2 = await svc.getReservationDetail(client, co, ad.id, { events: true });
+    assert.equal(ad2.header.invoiceId, legacyDraft.id); assert.equal(ad2.header.externalRef, legacyDraft.invoiceNo);
+    await svc.removeRolls(client, co, wk, ad.id, [g2]);
+    assert.equal(await status(g2), 'AVAILABLE');
+    assert.equal((await q('SELECT count(*)::int n FROM sales_invoice_lines WHERE invoice_id=$1', [legacyDraft.id]))[0].n, 1, 'السطر يتبع الحجز');
+    const adSend = await svc.sendToAccounting(client, co, wk, ad.id);
+    assert.equal(adSend.invoiceId, legacyDraft.id);
+
     // 7) إشعار الحجز المتأخر: مرة واحدة لكل تاريخ انتهاء، لا تحرير تلقائي
     const f1 = await roll('W6');
     const r3 = await svc.createReservation(client, co, wk, { customerId: cust, rollIds: [f1], confirm: true, allowOverOrder: false });

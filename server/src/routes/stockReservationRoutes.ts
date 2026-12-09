@@ -4,7 +4,7 @@ import { getPool } from '../db/pool.js';
 import { authenticateRequest, canPrice, userCan } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
 import {
-  addNote, addRolls, assignRollToOrderLine, cancelReservation, requestCancellation, getInvoiceFinance, listNotifications, markNotificationRead, sendBackToWarehouse, sendToAccounting, startProcessing,
+  addNote, addRolls, adoptDraftSale, getLegacyDetail, assignRollToOrderLine, cancelReservation, requestCancellation, getInvoiceFinance, listNotifications, markNotificationRead, sendBackToWarehouse, sendToAccounting, startProcessing,
   createReservation, extendReservation, getOrderReservationSummary, getReservationDetail, getRollReservationInfo,
   linkOrder, listReservations, removeRolls, reservationCreateSchema, reservationUpdateSchema, RESERVATION_STATUSES, updateReservation,
 } from '../services/stockReservationService.js';
@@ -236,6 +236,22 @@ export const stockReservationRoutes: FastifyPluginAsync = async (app) => {
     const body = z.object({ rollId: uuid, orderLineId: uuid.nullable() }).strict().safeParse(req.body);
     if (!body.success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
     try { return { ok: true, data: await tx((c) => assignRollToOrderLine(c, companyId, sub, (req.params as { id: string }).id, body.data.rollId, body.data.orderLineId)) }; }
+    catch (e) { return handle(reply, e); }
+  });
+
+  app.get('/legacy/:kind/:id', async (req, reply) => {
+    const { kind, id } = req.params as { kind: string; id: string };
+    if ((kind !== 'DRAFT_SALE' && kind !== 'ORDER') || !uuid.safeParse(id).success) return sendError(reply, 400, 'معرّف غير صالح', 'VALIDATION');
+    const db = await getPool().connect();
+    try { return { ok: true, data: await getLegacyDetail(db, req.user!.companyId, kind, id) }; } catch (e) { return handle(reply, e); } finally { db.release(); }
+  });
+
+  // تحويل مسودة بيع حاجزة قديمة إلى حجز مُدار (بلا تغيير رقم الفاتورة ولا نسخها)
+  app.post('/adopt/:invoiceId', async (req, reply) => {
+    const { companyId, sub } = req.user!;
+    const invoiceId = (req.params as { invoiceId: string }).invoiceId;
+    if (!uuid.safeParse(invoiceId).success) return sendError(reply, 400, 'معرّف غير صالح', 'VALIDATION');
+    try { return { ok: true, data: await tx((c) => adoptDraftSale(c, companyId, sub, invoiceId)) }; }
     catch (e) { return handle(reply, e); }
   });
 
