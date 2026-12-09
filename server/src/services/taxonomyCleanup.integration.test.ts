@@ -18,7 +18,7 @@ test('taxonomy cleanup: removes only confirmed stale codes/items/tree nodes; pre
     await db.query(`SET LOCAL search_path TO ${schema},public`);
     const dir = new URL('../db/migrations/', import.meta.url);
     for (const f of (await readdir(dir)).filter((x) => x.endsWith('.sql')).sort()) await db.query(await readFile(new URL(f, dir), 'utf8'));
-    const { runTaxonomyCleanup } = await import('./taxonomyCleanupService.js');
+    const { runTaxonomyCleanup, restoreTaxonomyCleanup } = await import('./taxonomyCleanupService.js');
     const client = db as unknown as import('pg').PoolClient;
     const q = async (s: string, p: unknown[] = []) => (await db.query(s, p)).rows;
     await q("SELECT set_config('app.taxonomy_bulk','on',true)");
@@ -62,6 +62,12 @@ test('taxonomy cleanup: removes only confirmed stale codes/items/tree nodes; pre
     const otherL1 = await cat(null, 'GABARDEEN POPLIN', other); const oImp = await cat(otherL1, 'IMP-GABARDEEN-POPLIN-264400', other);
 
     const before = (await q('SELECT count(*)::int n, sum(length_m)::float m FROM fabric_rolls'))[0];
+    const snap = async () => (await q(`SELECT (SELECT md5(string_agg(t::text,'|' ORDER BY id)) FROM fabric_items t WHERE company_id=$1) i,
+      (SELECT md5(string_agg(t::text,'|' ORDER BY id)) FROM fabric_item_variants t WHERE company_id=$1) v,
+      (SELECT md5(string_agg(t::text,'|' ORDER BY id)) FROM fabric_colors t WHERE company_id=$1) c,
+      (SELECT md5(string_agg(t::text,'|' ORDER BY id)) FROM fabric_categories t WHERE company_id=$1) k,
+      (SELECT md5(string_agg(t::text,'|' ORDER BY id)) FROM fabric_rolls t WHERE company_id=$1) r`, [co]))[0];
+    const original = await snap();
     await q('SAVEPOINT s1');
     const prev = await runTaxonomyCleanup(client, { companyId: co, userId: null, requestKey: 'k-prev', reason: 'اختبار', wrongColorCodes: ['V1000', 'V1001', 'V1002'] }, true);
     await q('ROLLBACK TO SAVEPOINT s1');
@@ -94,6 +100,13 @@ test('taxonomy cleanup: removes only confirmed stale codes/items/tree nodes; pre
     assert.ok((await q('SELECT count(*)::int n FROM taxonomy_cleanup_archive WHERE operation_id=$1', [rep.operationId]))[0].n >= 6, 'أرشيف لقطات');
     assert.equal((await q("SELECT count(*)::int n FROM taxonomy_operations WHERE op_type='CLEANUP_TAXONOMY' AND request_key='k-apply'"))[0].n, 1);
     assert.equal(r1.length > 0, true);
+    // الاستعادة الفعلية: كل المحذوف يعود كما كان تماماً (صفوف مطابقة بالمعرّفات)
+    assert.notDeepEqual(await snap(), original);
+    const restored = await restoreTaxonomyCleanup(client, co, rep.operationId!);
+    assert.ok(restored.item >= 1 && restored.category >= 1 && restored.variant >= 1);
+    const back = await snap();
+    assert.deepEqual({ ...back, r: undefined }, { ...original, r: undefined }, 'الجداول عادت مطابقة للأصل');
+    assert.equal(back.r, original.r, 'الأتواب لم تُمس');
     // تكرار نفس المفتاح مرفوض
     await assert.rejects(runTaxonomyCleanup(client, { companyId: co, userId: null, requestKey: 'k-apply', reason: 'x' }, false), /نُفّذ سابقاً/);
     await db.query('ROLLBACK');

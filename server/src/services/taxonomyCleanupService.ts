@@ -91,6 +91,7 @@ export interface CleanupReport {
   deactivated: any[];
   review: Array<{ kind: string; label: string; detail?: unknown }>;
   preservedEmptyItems: number;
+  preservedItems: any[];
 }
 
 async function archive(db: Db, companyId: string, opId: string, entity: 'item' | 'variant' | 'color' | 'category', table: string, id: string, rule: string, reason: string) {
@@ -110,7 +111,7 @@ export async function runTaxonomyCleanup(client: Db, o: CleanupOptions, dryRun: 
   if (dup.rows.length) throw err('هذا المفتاح نُفّذ سابقاً', 'CONFLICT');
   await client.query("SELECT set_config('app.taxonomy_bulk','on',true)");
   const opId = await logOperation(client, o.companyId, 'CLEANUP_TAXONOMY', o.requestKey, o.reason, o.userId);
-  const report: CleanupReport = { companyId: o.companyId, operationId: opId, dryRun, counts: {}, removed: { variants: [], colors: [], items: [], treeNodes: [] }, deactivated: [], review: [], preservedEmptyItems: 0 };
+  const report: CleanupReport = { companyId: o.companyId, operationId: opId, dryRun, counts: {}, removed: { variants: [], colors: [], items: [], treeNodes: [] }, deactivated: [], review: [], preservedEmptyItems: 0, preservedItems: [] };
   const wrong = new Set((o.wrongColorCodes ?? []).map((c) => normCode(c)));
   const c = report.counts; const inc = (k: string, n = 1) => { c[k] = (c[k] ?? 0) + n; };
 
@@ -130,7 +131,7 @@ export async function runTaxonomyCleanup(client: Db, o: CleanupOptions, dryRun: 
     await archive(client, o.companyId, opId, 'variant', 'fabric_item_variants', v.id, rule, reason);
     await client.query('DELETE FROM fabric_item_variants WHERE id=$1 AND company_id=$2', [v.id, o.companyId]);
     const it = itemById.get(v.item_id)!;
-    report.removed.variants.push({ rule, item: it.name, dsan: commercialItemCode(it.internal_code, it.supplier_code), color: v.cname, code: v.ccode });
+    report.removed.variants.push({ rule, item: it.name, dsan: commercialItemCode(it.internal_code, it.supplier_code), color: v.cname, code: v.ccode, active: v.is_active, reason, evidence: 'فُحصت كل الجداول المرتبطة (أتواب، كارتيلات، أوردرات، فواتير، حجوزات، مشتريات، تحويلات): لا أي ارتباط', refs: {} });
     touchedColors.add(v.color_id); removedVariantIds.add(v.id);
   };
   const touchedColors = new Set<string>(); const removedVariantIds = new Set<string>();
@@ -176,10 +177,12 @@ export async function runTaxonomyCleanup(client: Db, o: CleanupOptions, dryRun: 
 
   // (ج) خامات (دسانات) قديمة: فقدت أتوابها بعملية نقل/دمج معتمدة وخلت اليوم من أي مرجع
   const srcRows = await client.query(
-    `SELECT DISTINCT r.before_item_id AS id FROM taxonomy_operation_rolls r JOIN taxonomy_operations t ON t.id=r.operation_id
+    `SELECT r.before_item_id AS id, t.op_type, t.created_at::text AS at, t.id::text AS opid FROM taxonomy_operation_rolls r JOIN taxonomy_operations t ON t.id=r.operation_id
       WHERE t.company_id=$1 AND t.status='APPLIED' AND r.before_item_id IS NOT NULL AND r.before_item_id IS DISTINCT FROM r.after_item_id
-     UNION SELECT (summary->>'sourceId')::uuid FROM taxonomy_operations WHERE company_id=$1 AND status='APPLIED' AND op_type='MERGE_ITEM' AND summary ? 'sourceId'`, [o.companyId]);
+     UNION ALL SELECT (summary->>'sourceId')::uuid, op_type, created_at::text, id::text FROM taxonomy_operations WHERE company_id=$1 AND status='APPLIED' AND op_type='MERGE_ITEM' AND summary ? 'sourceId'`, [o.companyId]);
   const sources = new Set(srcRows.rows.map((x) => x.id as string));
+  const sourceEvidence = new Map<string, string>();
+  for (const x of srcRows.rows) if (!sourceEvidence.has(x.id)) sourceEvidence.set(x.id, `عملية ${x.op_type} معتمدة بتاريخ ${x.at} (سجل العمليات ${x.opid}) نقلت/دمجت أتواب هذا الدسان بعيداً عنه`);
   d = await load(client, o.companyId); // مراجع محدَّثة بعد حذف المتغيّرات
   const deletedItemKeys = new Set<string>();
   let preserved = 0;
@@ -190,12 +193,12 @@ export async function runTaxonomyCleanup(client: Db, o: CleanupOptions, dryRun: 
     const ord = d.orderItem.get(`${normText(it.name)}|${normCode(commercialItemCode(it.internal_code, it.supplier_code))}`) ?? 0;
     const empty = total(refs) === 0 && variantRefsTotal === 0 && ord === 0;
     if (!empty) continue;
-    if (!sources.has(it.id)) { preserved += 1; continue; } // خامة/دسان معرَّف مسبقاً (غالباً لتجهيز الكارتيلات) — يُحفظ
+    if (!sources.has(it.id)) { preserved += 1; report.preservedItems.push({ name: it.name, dsan: commercialItemCode(it.internal_code, it.supplier_code), active: it.is_active, stage: it.fabric_stage, reason: 'دسان/خامة معرَّف مسبقاً بلا أتواب ولا مراجع ولم يكن مصدر نقل أو دمج — يُحفظ (تجهيز للكارتيلات/بضاعة قادمة)' }); continue; } // خامة/دسان معرَّف مسبقاً (غالباً لتجهيز الكارتيلات) — يُحفظ
     const label = `${it.name} / ${commercialItemCode(it.internal_code, it.supplier_code) || it.internal_code}`;
     for (const v of itemVars) { await archive(client, o.companyId, opId, 'variant', 'fabric_item_variants', v.id, 'STALE_ITEM', `متغيّر تابع لخامة قديمة ${label}`); touchedColors.add(v.color_id); report.removed.variants.push({ rule: 'STALE_ITEM', item: it.name, dsan: commercialItemCode(it.internal_code, it.supplier_code), color: v.cname, code: v.ccode }); }
     await archive(client, o.companyId, opId, 'item', 'fabric_items', it.id, 'STALE_ITEM', `خامة/دسان قديم نُقلت كل أتوابه بعملية معتمدة ولا مراجع له: ${label}`);
     await client.query('DELETE FROM fabric_items WHERE id=$1 AND company_id=$2', [it.id, o.companyId]);
-    report.removed.items.push({ name: it.name, dsan: commercialItemCode(it.internal_code, it.supplier_code), internal: it.internal_code, active: it.is_active, stage: it.fabric_stage });
+    report.removed.items.push({ name: it.name, dsan: commercialItemCode(it.internal_code, it.supplier_code), internal: it.internal_code, active: it.is_active, stage: it.fabric_stage, reason: 'دسان قديم فارغ بعد نقل/دمج معتمد', evidence: sourceEvidence.get(it.id) ?? '', refs: {} });
     deletedItemKeys.add(itemKey(it)); inc('itemsRemoved');
   }
   report.preservedEmptyItems = preserved;
@@ -209,7 +212,7 @@ export async function runTaxonomyCleanup(client: Db, o: CleanupOptions, dryRun: 
       if (!row) continue;
       await archive(client, o.companyId, opId, 'color', 'fabric_colors', colorId, 'ORPHAN_COLOR', 'لون يتيم بعد حذف متغيّراته القديمة بلا أي مرجع');
       await client.query('DELETE FROM fabric_colors WHERE id=$1', [colorId]);
-      report.removed.colors.push({ name: row.name_ar, code: row.color_code }); inc('colorsRemoved');
+      report.removed.colors.push({ name: row.name_ar, code: row.color_code, reason: 'لون يتيم بعد حذف متغيّراته القديمة', evidence: 'لا متغيّرات ولا أي مرجع آخر (أتواب، كارتيلات، أوردرات، فواتير)' }); inc('colorsRemoved');
     }
   }
   inc('variantsRemoved', report.removed.variants.length);
@@ -252,7 +255,7 @@ export async function runTaxonomyCleanup(client: Db, o: CleanupOptions, dryRun: 
       await archive(client, o.companyId, opId, 'category', 'fabric_categories', x, rule, reason);
       await client.query('DELETE FROM fabric_categories WHERE id=$1 AND company_id=$2', [x, o.companyId]);
       removedCats.add(x);
-      report.removed.treeNodes.push({ rule, level: rank(x), path: nodePath(x) });
+      report.removed.treeNodes.push({ rule, level: rank(x), path: nodePath(x), reason, evidence: 'عقدة تنقّل بالشجرة؛ لا صنف مرتبط بها، ولا أتواب/كارتيلات/أوردرات تعتمد على مسارها (مفحوص قبل الحذف)' });
       inc(`treeL${rank(x)}Removed`);
     }
     return true;
@@ -313,4 +316,41 @@ export async function runTaxonomyCleanup(client: Db, o: CleanupOptions, dryRun: 
   c.codeNodesRemoved = c.treeL4Removed ?? 0;
   await client.query(`UPDATE taxonomy_operations SET summary=$2::jsonb WHERE id=$1`, [opId, JSON.stringify({ counts: c, review: report.review.length, dryRun })]);
   return report;
+}
+
+/**
+ * يستعيد كل ما أرشفه تنظيفٌ معيّن (لقطات taxonomy_cleanup_archive) إلى جداولها الأصلية بمعرّفاتها الأصلية،
+ * بترتيب يحترم الاعتمادات: التصنيفات (الأب قبل الابن) ← الألوان ← الخامات ← المتغيّرات. داخل معاملة المستدعي.
+ * لا يستعيد صفاً موجوداً سلفاً (idempotent) ولا يمس الأتواب.
+ */
+export async function restoreTaxonomyCleanup(client: Db, companyId: string, operationId: string): Promise<Record<string, number>> {
+  await client.query("SELECT set_config('app.taxonomy_bulk','on',true)");
+  const op = await client.query(`SELECT op_type,status FROM taxonomy_operations WHERE id=$1 AND company_id=$2`, [operationId, companyId]);
+  if (!op.rows.length || op.rows[0].op_type !== 'CLEANUP_TAXONOMY') throw err('العملية ليست عملية تنظيف');
+  const snaps = (await client.query(
+    `SELECT entity_type, entity_id, snapshot FROM taxonomy_cleanup_archive WHERE company_id=$1 AND operation_id=$2 ORDER BY id`, [companyId, operationId])).rows as
+    Array<{ entity_type: 'item' | 'variant' | 'color' | 'category'; entity_id: string; snapshot: any }>;
+  const restored: Record<string, number> = { category: 0, color: 0, item: 0, variant: 0 };
+  const table = { category: 'fabric_categories', color: 'fabric_colors', item: 'fabric_items', variant: 'fabric_item_variants' } as const;
+  const put = async (e: keyof typeof table, row: any) => {
+    const r = await client.query(`INSERT INTO ${table[e]} SELECT * FROM jsonb_populate_record(NULL::${table[e]}, $1::jsonb) ON CONFLICT (id) DO NOTHING`, [JSON.stringify(row)]);
+    restored[e] += r.rowCount ?? 0;
+  };
+  // التصنيفات: الأب أولاً
+  let pending = snaps.filter((s) => s.entity_type === 'category');
+  for (let guard = 0; pending.length && guard < 10; guard++) {
+    const next: typeof pending = [];
+    for (const s of pending) {
+      const pid = s.snapshot.parent_id as string | null;
+      const parentOk = !pid || (await client.query('SELECT 1 FROM fabric_categories WHERE id=$1', [pid])).rows.length > 0;
+      if (parentOk) await put('category', s.snapshot); else next.push(s);
+    }
+    if (next.length === pending.length) break;
+    pending = next;
+  }
+  for (const s of snaps.filter((x) => x.entity_type === 'color')) await put('color', s.snapshot);
+  for (const s of snaps.filter((x) => x.entity_type === 'item')) await put('item', s.snapshot);
+  for (const s of snaps.filter((x) => x.entity_type === 'variant')) await put('variant', s.snapshot);
+  await client.query(`UPDATE taxonomy_operations SET status='UNDONE' WHERE id=$1 AND company_id=$2`, [operationId, companyId]);
+  return restored;
 }

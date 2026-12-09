@@ -1,5 +1,6 @@
 import { findFabricItemByNameAndCode, resolveFabricItemInternalCode } from '../utils/fabricItemIdentity.js';
 import { PURCHASE_NEEDS_PRICING_SQL } from './pricingQueueService.js';
+import { checkCategoryNode } from './fabricCategoryGuard.js';
 import type { PoolClient } from 'pg';
 import { resolveEntryStage, type FabricStage } from '../utils/fabricStageResolve.js';
 import { z } from 'zod';
@@ -227,6 +228,12 @@ async function ensureCategoryNode(
     [companyId, parentId, name],
   );
   if (byName.rows.length) return byName.rows[0].id;
+
+  // حاجز التكرار: كود ثانٍ للون نفسه أو كود مستعمل للون آخر لا يُنشأ (الشجرة للتنقل؛ الأتواب لا تتأثر)
+  if (parentId) {
+    const conflict = await checkCategoryNode(client, companyId, { parentId, name });
+    if (conflict) return String(conflict.details.existingId ?? parentId);
+  }
 
   try {
     const ins = await client.query<{ id: string }>(

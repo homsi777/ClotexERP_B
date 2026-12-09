@@ -118,6 +118,10 @@ export const Categories = () => {
   const [stageTab, setStageTab] = useState<'' | 'RAW' | 'FINISHED'>('');
   const stageRef = useRef<'' | 'RAW' | 'FINISHED'>('');
   stageRef.current = stageTab;
+  // الشجرة التشغيلية افتراضياً: بلا معطّل/مؤرشف/أكواد تقنية؛ التبديل لشاشة الإدارة فقط
+  const [showInactive, setShowInactive] = useState(false);
+  const inactiveRef = useRef(false);
+  inactiveRef.current = showInactive;
 
   const quickInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const childrenCacheRef = useRef(childrenCache);
@@ -148,7 +152,7 @@ export const Categories = () => {
 
       setLoadingParents((prev) => new Set(prev).add(key));
       try {
-        const data = await listCategories({ parentId, stage: stageRef.current });
+        const data = await listCategories({ parentId, stage: stageRef.current, includeInactive: inactiveRef.current });
         setChildrenCache((prev) => ({ ...prev, [key]: data }));
         data.forEach(mergeFlat);
         return data;
@@ -167,7 +171,7 @@ export const Categories = () => {
     setError(null);
     if (!force) setInitialLoading(true);
     try {
-      const [roots, all] = await Promise.all([listCategories({ parentId: null, stage: stageRef.current }), listCategories({ stage: stageRef.current })]);
+      const [roots, all] = await Promise.all([listCategories({ parentId: null, stage: stageRef.current, includeInactive: inactiveRef.current }), listCategories({ stage: stageRef.current, includeInactive: inactiveRef.current })]);
       setChildrenCache((prev) => ({ ...prev, [ROOT_KEY]: roots }));
       setAllCategoriesFlat(all);
       roots.forEach(mergeFlat);
@@ -235,7 +239,7 @@ export const Categories = () => {
     setSelectedPath([]);
     void loadRoots();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loadRoots, stageTab]);
+  }, [loadRoots, stageTab, showInactive]);
 
   const byIdMap = useMemo(
     () => new Map(allCategoriesFlat.map((c) => [c.id, c])),
@@ -501,6 +505,10 @@ export const Categories = () => {
               <button key={v || 'all'} type="button" onClick={() => setStageTab(v)} className={`rounded-md px-3 py-1 ${stageTab === v ? 'bg-indigo-600 text-white' : 'text-slate-700 hover:bg-slate-100'}`}>{label}</button>
             ))}
           </div>
+          <label className="mt-3 ms-3 inline-flex items-center gap-2 text-xs font-bold text-slate-600 cursor-pointer" data-testid="category-show-inactive">
+            <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />
+            إظهار المعطّل والمؤرشف (للإدارة فقط)
+          </label>
           {breadcrumb ? (
             <p className="text-xs text-indigo-700 mt-2 bg-indigo-50 inline-block px-2 py-1 rounded-lg">
               {t('currentPathLabel', { path: breadcrumb })}

@@ -1,0 +1,97 @@
+import type { Pool, PoolClient } from 'pg';
+
+type Db = Pick<Pool | PoolClient, 'query'>;
+
+export type CategoryConflict = {
+  kind: 'DUPLICATE_DSAN_CODE' | 'DUPLICATE_COLOR_NAME' | 'MULTI_CODE_FOR_COLOR' | 'CODE_USED_BY_OTHER_COLOR';
+  message: string;
+  details: Record<string, unknown>;
+};
+
+const norm = (v: unknown) => String(v ?? '').trim().toLowerCase();
+
+type Node = { id: string; parent_id: string | null; code: string; name: string; is_active: boolean };
+
+async function ancestry(db: Db, companyId: string, id: string | null): Promise<Node[]> {
+  const chain: Node[] = [];
+  let cur = id;
+  for (let i = 0; cur && i < 6; i++) {
+    const r = await db.query<Node>(
+      `SELECT id,parent_id,code,name,is_active FROM fabric_categories WHERE id=$1 AND company_id=$2`, [cur, companyId]);
+    if (!r.rows.length) break;
+    chain.unshift(r.rows[0]);
+    cur = r.rows[0].parent_id;
+  }
+  return chain;
+}
+
+/** عدد الأتواب المرتبطة فعلاً بالمسار (خامة + دسان + لون + كود) — لعرض الارتباطات في رسالة التعارض. */
+async function rollsOnPath(db: Db, companyId: string, p: { material: string; dsan: string; color: string; code?: string }): Promise<number> {
+  const r = await db.query<{ n: string }>(
+    `SELECT count(*)::text n FROM fabric_rolls r
+       JOIN fabric_items i ON i.id=r.item_id AND i.company_id=r.company_id
+       JOIN fabric_colors c ON c.id=r.color_id
+      WHERE r.company_id=$1 AND lower(btrim(i.name))=$2
+        AND (lower(btrim(i.supplier_code))=$3 OR lower(btrim(i.internal_code))=$3 OR lower(btrim(i.internal_code)) LIKE '%-'||$3)
+        AND lower(btrim(c.name_ar))=$4 AND ($5::text IS NULL OR lower(btrim(c.color_code))=$5)`,
+    [companyId, norm(p.material), norm(p.dsan), norm(p.color), p.code ? norm(p.code) : null]);
+  return Number(r.rows[0]?.n ?? 0);
+}
+
+/**
+ * يفحص إنشاء/تعديل عقدة تحت parentId. المستويات: الجذر=اسم الخامة، 1=الدسان، 2=اسم اللون، 3=كود اللون.
+ * - لا يمنع التصحيح: تعديل العقدة نفسها (excludeId) مسموح، والتعارض يُرجع تفاصيل الارتباطات للمراجعة.
+ */
+export async function checkCategoryNode(
+  db: Db, companyId: string,
+  p: { parentId: string | null; name: string; code?: string | null; excludeId?: string | null },
+): Promise<CategoryConflict | null> {
+  if (!p.parentId) return null;
+  const chain = await ancestry(db, companyId, p.parentId);
+  const depth = chain.length; // مستوى العقدة الجديدة = عدد الأسلاف (1=دسان، 2=لون، 3=كود)
+  const label = norm(p.name) || norm(p.code);
+  if (!label) return null;
+  const sibs = (await db.query<Node>(
+    `SELECT id,parent_id,code,name,is_active FROM fabric_categories
+      WHERE company_id=$1 AND parent_id=$2 AND ($3::uuid IS NULL OR id<>$3)`, [companyId, p.parentId, p.excludeId ?? null])).rows;
+
+  if (depth === 1) {
+    const dup = sibs.find((s) => norm(s.name) === label || norm(s.code) === label);
+    if (dup) return { kind: 'DUPLICATE_DSAN_CODE', message: 'كود الخامة موجود مسبقاً ضمن اسم الخامة نفسه', details: { existing: dup.name } };
+  }
+  if (depth === 2) {
+    const dup = sibs.find((s) => norm(s.name) === label);
+    if (dup) return { kind: 'DUPLICATE_COLOR_NAME', message: `اللون «${dup.name}» موجود مسبقاً ضمن الدسان نفسه`, details: { existing: dup.name } };
+  }
+  if (depth === 3) {
+    const [mat, dsan, color] = chain;
+    // التعديل (excludeId) تصحيح مسموح؛ يُفحص الإنشاء فقط حتى لا يُمنع إصلاح كودين موروثين
+    const other = p.excludeId ? undefined : sibs.find((s) => s.is_active && norm(s.name) !== label);
+    if (other) {
+      const used = await rollsOnPath(db, companyId, { material: mat.name, dsan: dsan.name, color: color.name, code: other.name });
+      return {
+        kind: 'MULTI_CODE_FOR_COLOR',
+        message: `اللون «${color.name}» له كود فعّال «${other.name}» ضمن الدسان ${dsan.name}${used ? ` (مرتبط بـ ${used} توب)` : ' (غير مستعمل)'}؛ عدّل الكود الحالي أو ادمجه بدل إضافة كود ثانٍ`,
+        details: { material: mat.name, dsan: dsan.name, color: color.name, existingCode: other.name, requestedCode: p.name, rollsLinkedToExisting: used, existingId: other.id },
+      };
+    }
+    // نفس الكود لونٌ آخر ضمن الدسان نفسه
+    const colorSibs = (await db.query<Node>(
+      `SELECT id,parent_id,code,name,is_active FROM fabric_categories WHERE company_id=$1 AND parent_id=$2 AND id<>$3`,
+      [companyId, dsan.id, color.id])).rows;
+    for (const cs of colorSibs) {
+      const hit = (await db.query<Node>(
+        `SELECT id,parent_id,code,name,is_active FROM fabric_categories WHERE company_id=$1 AND parent_id=$2 AND is_active AND lower(btrim(name))=$3`,
+        [companyId, cs.id, label])).rows[0];
+      if (hit) {
+        const used = await rollsOnPath(db, companyId, { material: mat.name, dsan: dsan.name, color: cs.name, code: hit.name });
+        return {
+          kind: 'CODE_USED_BY_OTHER_COLOR',
+          message: `الكود «${p.name}» مستعمل للون «${cs.name}» ضمن الدسان ${dsan.name}${used ? ` (مرتبط بـ ${used} توب)` : ''}؛ راجع التعارض من شاشة تصنيف الألوان (تعديل/دمج/تبديل)`,
+          details: { material: mat.name, dsan: dsan.name, otherColor: cs.name, code: p.name, rollsLinked: used },
+        };
+      }
+    }
+  }
+  return null;
+}

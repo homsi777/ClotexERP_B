@@ -24,11 +24,12 @@ export interface CategoryPayload {
 }
 
 export async function listCategories(
-  params: { search?: string; parentId?: string | null; stage?: 'RAW' | 'FINISHED' | '' | null } = {},
+  params: { search?: string; parentId?: string | null; stage?: 'RAW' | 'FINISHED' | '' | null; includeInactive?: boolean } = {},
 ): Promise<ApiCategory[]> {
   const q = new URLSearchParams();
   if (params.search) q.set('search', params.search);
   if (params.stage) q.set('stage', params.stage);
+  if (params.includeInactive) q.set('includeInactive', '1');
   if (params.parentId !== undefined) {
     q.set('parentId', params.parentId === null ? 'root' : params.parentId);
   }
@@ -79,6 +80,9 @@ export interface CategorySyncResult {
   createdLevel3: number;
   createdLevel4: number;
   totalCreated: number;
+  skippedNoCommercialCode?: number;
+  skippedUnderArchived?: number;
+  skippedConflicts?: number;
 }
 
 export async function syncCategoriesFromMaterials(): Promise<CategorySyncResult> {

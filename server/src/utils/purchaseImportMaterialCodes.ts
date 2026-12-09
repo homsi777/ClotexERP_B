@@ -1,3 +1,4 @@
+import { checkCategoryNode } from '../services/fabricCategoryGuard.js';
 ﻿import type { PoolClient } from 'pg';
 import { stripImportLevelPrefix } from './categoryBusinessValues.js';
 import { cleanString, type NormalizedField } from './importColumnDetector.js';
@@ -49,6 +50,11 @@ async function ensureCategoryNode(
 
   // Prefer plain business label; never persist L1_/L2_/â€¦ prefixes on new rows.
   const storeLabel = stripImportLevelPrefix(name) || name;
+
+  if (parentId) {
+    const conflict = await checkCategoryNode(client, companyId, { parentId, name: storeLabel });
+    if (conflict) return { id: String(conflict.details.existingId ?? parentId), created: false };
+  }
 
   try {
     const ins = await client.query<{ id: string }>(
