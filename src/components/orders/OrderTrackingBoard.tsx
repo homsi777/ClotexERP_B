@@ -1,11 +1,26 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Eye, History, Pencil, Search, X } from 'lucide-react';
+import * as XLSX from 'xlsx';
+import { Download, Printer, Eye, History, Pencil, Search, X } from 'lucide-react';
 import { useToast } from '../NonBlockingToast';
 import { requestTrialSample } from '../../lib/api/samplesApi';
 import {
   PRIORITY_LABELS, STAGE_LABELS, TRACKING_PRIORITIES, TRACKING_STAGES, fetchOrderLineTrackingLog, fetchOrderTracking,
   updateOrderLineTracking, closeLineRemainder, createReservationRequest, type TrackingFilters, type TrackingPriority, type TrackingRow, type TrackingStage,
 } from '../../lib/api/orderTrackingApi';
+
+type ExportCol = { key: string; label: string; get: (r: TrackingRow) => string | number };
+const EXPORT_COLS: ExportCol[] = [
+  { key: 'order', label: 'الطلبية', get: (r) => r.orderNo }, { key: 'date', label: 'التاريخ', get: (r) => r.orderDate }, { key: 'customer', label: 'العميل', get: (r) => r.customerName },
+  { key: 'sales', label: 'المبيعات', get: (r) => r.salesName ?? '' }, { key: 'material', label: 'الخامة', get: (r) => r.materialName }, { key: 'design', label: 'الدسان', get: (r) => r.designCode },
+  { key: 'color', label: 'اللون', get: (r) => r.colorName }, { key: 'colorCode', label: 'كود اللون', get: (r) => r.colorCode }, { key: 'sample', label: 'مرجع العينة', get: (r) => r.sampleRef ?? '' },
+  { key: 'ordered', label: 'المطلوب', get: (r) => r.ordered }, { key: 'stock', label: 'من المخزون', get: (r) => r.stockQty }, { key: 'manu', label: 'للتصنيع', get: (r) => r.manufactureQty },
+  { key: 'reserved', label: 'المحجوز', get: (r) => r.reserved }, { key: 'delivered', label: 'المسلّم', get: (r) => r.delivered }, { key: 'remDel', label: 'المتبقي للتسليم', get: (r) => r.remainingDelivery },
+  { key: 'remSup', label: 'المتبقي للتأمين', get: (r) => r.remainingSupply }, { key: 'stage', label: 'المرحلة', get: (r) => STAGE_LABELS[r.stage] }, { key: 'priority', label: 'الأولوية', get: (r) => PRIORITY_LABELS[r.priority] },
+  { key: 'agreed', label: 'موعد التسليم', get: (r) => r.agreedDeliveryDate ?? '' }, { key: 'expected', label: 'الجاهزية المتوقعة', get: (r) => r.expectedReadyDate ?? '' },
+  { key: 'follow', label: 'المسؤول', get: (r) => r.followUpName ?? '' }, { key: 'note', label: 'ملاحظات', get: (r) => r.note ?? '' },
+];
+const EXPORT_KEY = 'clotex.orderTracking.exportCols.v1';
+const loadCols = (): string[] => { try { const v = JSON.parse(localStorage.getItem(EXPORT_KEY) ?? 'null'); if (Array.isArray(v)) return v; } catch { /* noop */ } return EXPORT_COLS.map((c) => c.key); };
 
 const fmt = (n: number) => (Math.round(n * 100) / 100).toLocaleString('en-US');
 const unitLabel = (u: string) => (u === 'kg' ? 'كغ' : 'م');
@@ -29,7 +44,7 @@ const KPIS: KpiDef[] = [
   { key: 'overdue', label: 'متأخرة', filter: { overdue: true }, tone: 'text-rose-700' },
 ];
 
-export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (orderId: string) => void }> = ({ canEdit, onOpenOrder }) => {
+export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (orderId: string) => void; initialKpi?: string }> = ({ canEdit, onOpenOrder, initialKpi = 'all' }) => {
   const { showToast } = useToast();
   const [rows, setRows] = useState<TrackingRow[]>([]);
   const [total, setTotal] = useState(0);
@@ -37,10 +52,13 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
   const [q, setQ] = useState(() => new URLSearchParams(window.location.search).get('q') ?? '');
   const [stage, setStage] = useState('');
   const [priority, setPriority] = useState('');
-  const [kpi, setKpi] = useState('all');
+  const [kpi, setKpi] = useState(initialKpi);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [editing, setEditing] = useState<TrackingRow | null>(null);
   const [logFor, setLogFor] = useState<TrackingRow | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [cols, setCols] = useState<string[]>(loadCols);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
 
   const filters = useMemo<TrackingFilters>(() => ({
     q: q.trim() || undefined, stage: stage || undefined, priority: priority || undefined,
@@ -93,6 +111,7 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
           {TRACKING_PRIORITIES.map((s) => <option key={s} value={s}>{PRIORITY_LABELS[s]}</option>)}
         </select>
         <span className="text-xs text-slate-500">{loading ? 'جارٍ التحميل…' : `${total} بند`}</span>
+        <button type="button" data-testid="export-btn" onClick={() => setExportOpen(true)} className="mr-auto flex items-center gap-1 rounded-lg border px-3 py-2 text-sm"><Download className="h-4 w-4" />تصدير / طباعة</button>
       </div>
 
       <div className="overflow-auto rounded-xl border border-slate-200 bg-white">
@@ -151,6 +170,33 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
         * المسلّم يُحتسب حالياً من الفواتير المعتمدة المرتبطة بالبند (لا يوجد إثبات تسليم مستقل بعد). المرحلة «يدوية» ما لم تُؤكَّد من حركة فعلية. التوزيع (مخزون/تصنيع) اقتراح إداري ولا يحجز شيئاً.
       </p>
 
+      {exportOpen && (
+        <Shell title="تصدير / طباعة" onClose={() => setExportOpen(false)}>
+          <div className="space-y-3 text-sm">
+            <div>الأعمدة (تُحفظ لكل مستخدم):</div>
+            <div className="grid grid-cols-3 gap-1">{EXPORT_COLS.filter((c) => c.key !== 'price').map((c) => (
+              <label key={c.key} className="flex items-center gap-1"><input type="checkbox" checked={cols.includes(c.key)} onChange={(e) => {
+                const next = e.target.checked ? EXPORT_COLS.map((x) => x.key).filter((k) => k === c.key || cols.includes(k)) : cols.filter((k) => k !== c.key);
+                setCols(next); try { localStorage.setItem(EXPORT_KEY, JSON.stringify(next)); } catch { /* noop */ }
+              }} />{c.label}</label>))}</div>
+            <div className="text-xs text-slate-500">النطاق: {selected.size ? `${selected.size} صف محدد` : `كل النتائج المفلترة (${rows.length})`} — الأسعار والتكاليف غير مضمنة.</div>
+            <div className="flex flex-wrap justify-end gap-2">
+              <button type="button" className="rounded-lg border px-3 py-2" onClick={() => setSelected(selected.size ? new Set() : new Set(rows.map((r) => r.lineId)))}>{selected.size ? 'إلغاء التحديد' : 'تحديد الكل'}</button>
+              <button type="button" data-testid="export-xlsx" className="rounded-lg bg-emerald-600 px-3 py-2 text-white" onClick={() => {
+                const use = EXPORT_COLS.filter((c) => cols.includes(c.key)); const data = (selected.size ? rows.filter((r) => selected.has(r.lineId)) : rows);
+                const ws = XLSX.utils.aoa_to_sheet([use.map((c) => c.label), ...data.map((r) => use.map((c) => c.get(r)))]);
+                const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'متابعة'); XLSX.writeFile(wb, `order-tracking-${new Date().toISOString().slice(0, 10)}.xlsx`);
+              }}>Excel</button>
+              <button type="button" className="flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-2 text-white" onClick={() => {
+                const use = EXPORT_COLS.filter((c) => cols.includes(c.key)); const data = (selected.size ? rows.filter((r) => selected.has(r.lineId)) : rows);
+                const w = window.open('', '_blank'); if (!w) return;
+                const esc = (v: string | number) => String(v).replace(/[&<>]/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[m] as string));
+                w.document.write(`<html dir="rtl"><head><title>متابعة الطلبيات</title><style>@page{size:landscape}body{font-family:Tahoma,sans-serif;font-size:11px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #999;padding:3px}th{background:#eee}</style></head><body><h3>متابعة الطلبيات — ${new Date().toLocaleDateString('ar')}</h3><table><tr>${use.map((c) => `<th>${esc(c.label)}</th>`).join('')}</tr>${data.map((r) => `<tr>${use.map((c) => `<td>${esc(c.get(r))}</td>`).join('')}</tr>`).join('')}</table></body></html>`);
+                w.document.close(); w.focus(); w.print();
+              }}><Printer className="h-4 w-4" />طباعة</button>
+            </div>
+          </div>
+        </Shell>)}
       {editing && <EditDialog row={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void load(); }} />}
       {logFor && <LogDialog row={logFor} onClose={() => setLogFor(null)} />}
     </div>

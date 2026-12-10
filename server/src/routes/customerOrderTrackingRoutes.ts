@@ -4,6 +4,7 @@ import { getPool } from '../db/pool.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { createReservationRequest, listReservationRequests, resolveReservationRequest } from '../services/orderReservationRequestService.js';
 import { commitOrderImport, previewOrderImport } from '../services/orderImportService.js';
+import { orderReportSummary } from '../services/orderReportService.js';
 import { orderArrivals } from '../services/orderArrivalService.js';
 import { closeLineRemainder, listOrderLineTracking, orderLineTrackingLog, updateOrderLineTracking, STAGES, PRIORITIES } from '../services/customerOrderTrackingService.js';
 
@@ -116,6 +117,7 @@ export const customerOrderTrackingRoutes: FastifyPluginAsync = async (app) => {
     if (!b.success || !z.string().uuid().safeParse(id).success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
     return guarded(reply, (db) => resolveReservationRequest(db, req.user!, id, b.data.action, b.data.reason), true);
   });
+  app.get('/reports/summary', async (req, reply) => guarded(reply, (db) => orderReportSummary(db, req.user!), false));
   const importRow = z.object({
     externalNo: z.string().max(60).optional(), customer: z.string().max(200), date: z.string().max(10).optional(), material: z.string().max(200).default(''), design: z.string().max(60).optional(),
     colorName: z.string().max(100).optional(), colorCode: z.string().max(40).optional(), qty: z.number(), stage: z.string().max(60).optional(), deliveryDate: z.string().max(10).optional(),

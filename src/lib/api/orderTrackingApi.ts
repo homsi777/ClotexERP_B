@@ -73,3 +73,13 @@ export interface ImportRowIn { externalNo?: string; customer: string; date?: str
 export interface ImportPreview { rows: Array<{ index: number; status: 'OK' | 'ERROR' | 'DUPLICATE'; errors: string[]; warnings: string[] }>; summary: { rows: number; ok: number; errors: number; duplicates: number; ordersToCreate: number } }
 export const previewOrderImport = (rows: ImportRowIn[]) => apiFetch<{ ok: boolean; data: ImportPreview }>('/api/customer-orders/import/preview', { method: 'POST', body: JSON.stringify({ rows }) }).then((r) => r.data);
 export const commitOrderImport = (rows: ImportRowIn[]) => apiFetch<{ ok: boolean; data: { created: Array<{ orderNo: string; lines: number }>; summary: ImportPreview['summary'] } }>('/api/customer-orders/import/commit', { method: 'POST', body: JSON.stringify({ rows }) }).then((r) => r.data);
+
+export interface OrderReportSummary {
+  lines: number; orderStatuses: Record<string, number>;
+  quantities: Record<'ordered' | 'reserved' | 'delivered' | 'remainingDelivery' | 'toManufacture' | 'remainingSupply', { meter: number; kg: number }>;
+  counts: { overdue: number; atRisk: number; needsManufacture: number; outOfTolerance: number; awaitingSample: number; partlyReady: number };
+  byStage: Record<string, number>; topFollowUp: Array<{ name: string; lines: number }>; topCustomers: Array<{ name: string; lines: number }>;
+  samples: { byStatus: Record<string, number>; approvalRatePct: number | null; convertedRatePct: number | null; avgVersions: number; maxVersions: number; rejectReasons: Array<{ reason: string; n: number }> };
+  note: string;
+}
+export const fetchOrderReport = () => apiFetch<{ ok: boolean; data: OrderReportSummary }>('/api/customer-orders/reports/summary').then((r) => r.data);

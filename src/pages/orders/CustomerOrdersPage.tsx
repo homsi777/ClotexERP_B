@@ -3,7 +3,7 @@ import { listOrderMetadataOptions, type OrderMetadataOptions } from '../../lib/a
 import { sampleStatusLabels } from '../../lib/customerOrderMetadata';
 import {OrderNotificationRouting} from '../../components/orders/OrderNotificationRouting';
 import React, { useEffect, useState } from 'react';
-import {useSearchParams} from 'react-router-dom';
+import {useNavigate, useSearchParams} from 'react-router-dom';
 import {getCustomerOrderApi} from '../../lib/api/customerOrdersApi';
 import {
   ClipboardList,
@@ -22,6 +22,7 @@ import { useTranslation } from 'react-i18next';
 import { useStore } from '../../store/useStore';
 import type { Customer, CustomerOrder, CustomerOrderStatus, OrderTemplate, OrderTemplateLine } from '../../types';
 import { OrderTrackingBoard } from '../../components/orders/OrderTrackingBoard';
+import { OrderReportsPanel } from '../../components/orders/OrderReportsPanel';
 import { OrderImportDialog } from '../../components/orders/OrderImportDialog';
 import { OrderArrivalsPanel } from '../../components/orders/OrderArrivalsPanel';
 import { usePermissions } from '../../hooks/usePermissions';
@@ -46,7 +47,7 @@ import {
   updateCustomerOrderStatusApi,
 } from '../../lib/api/customerOrdersApi';
 
-type TabId = 'registry' | 'tracking' | 'arrivals' | 'templates';
+type TabId = 'registry' | 'tracking' | 'arrivals' | 'reports' | 'templates';
 
 const emptyTplLine = (): OrderTemplateLine => ({
   materialName: '',
@@ -76,9 +77,11 @@ export function CustomerOrdersPage() {
   const inventory = useStore((s) => s.inventory);
   const { showToast } = useToast();
 
-  const [tab, setTab] = useState<TabId>(['tracking', 'arrivals', 'templates'].includes(new URLSearchParams(window.location.search).get('tab') ?? '') ? (new URLSearchParams(window.location.search).get('tab') as TabId) : 'registry');
+  const [tab, setTab] = useState<TabId>(['tracking', 'arrivals', 'reports', 'templates'].includes(new URLSearchParams(window.location.search).get('tab') ?? '') ? (new URLSearchParams(window.location.search).get('tab') as TabId) : 'registry');
   const { has: hasPerm } = usePermissions();
   const [importOpen, setImportOpen] = useState(false);
+  const [trackingKpi, setTrackingKpi] = useState('all');
+  const navigateSamples = useNavigate();
   const [metadataOptions,setMetadataOptions] = useState<OrderMetadataOptions>({offices:[],employees:[],users:[]});
   const [orderPage,setOrderPage] = useState(1);
   const [orderTotal,setOrderTotal] = useState(0);
@@ -383,6 +386,19 @@ export function CustomerOrdersPage() {
         </button>
         <button
           type="button"
+          onClick={() => setTab('reports')}
+          data-testid="tab-reports"
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-t-lg text-sm font-bold transition ${
+            tab === 'reports'
+              ? 'bg-white border border-b-0 border-slate-200 text-indigo-700 shadow-sm'
+              : 'text-slate-500 hover:bg-slate-100/80'
+          }`}
+        >
+          <LayoutGrid className="w-4 h-4" />
+          التقارير
+        </button>
+        <button
+          type="button"
           onClick={() => setTab('templates')}
           className={`flex items-center gap-2 px-4 py-2.5 rounded-t-lg text-sm font-bold transition ${
             tab === 'templates'
@@ -570,12 +586,16 @@ export function CustomerOrdersPage() {
 
       {tab === 'tracking' && (
         <OrderTrackingBoard
+          key={trackingKpi}
+          initialKpi={trackingKpi}
           canEdit={hasPerm('customers.manage')}
           onOpenOrder={(id) => { void getCustomerOrderApi(id).then(setDetailOrder).catch((e) => setError(String(e))); }}
         />
       )}
 
       {importOpen && <OrderImportDialog onClose={() => setImportOpen(false)} onDone={() => window.location.reload()} />}
+
+      {tab === 'reports' && <OrderReportsPanel onDrill={(k) => { setTrackingKpi(k); setTab('tracking'); }} onSamples={(st) => navigateSamples(`/samples${st ? `?status=${st}` : ''}`)} />}
 
       {tab === 'arrivals' && (
         <OrderArrivalsPanel onOpenOrder={(id) => { void getCustomerOrderApi(id).then(setDetailOrder).catch((e) => setError(String(e))); }} />

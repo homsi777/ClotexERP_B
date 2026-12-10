@@ -103,6 +103,9 @@ test('arrivals: code-based match, priority allocation, no auto reservation, aler
     assert.equal((await adm('POST', `/api/customer-orders/reservation-requests/${id}/close`, { action: 'REJECT', reason: 'x' })).statusCode, 409);
     assert.equal(((await adm('GET', '/api/customer-orders/reservation-requests')).json().data as any[]).length, 0);
     assert.equal((await q("SELECT COUNT(*)::int n FROM inventory_roll_reservations"))[0].n, 0, 'الطلب لا يحجز');
+    const rep = (await adm('GET', '/api/customer-orders/reports/summary')).json().data;
+    assert.equal(rep.lines, 2); assert.equal(rep.quantities.ordered.meter, 600); assert.equal(rep.quantities.ordered.kg, 0); assert.equal(rep.counts.atRisk, 1);
+    assert.equal(rep.samples.approvalRatePct, null);
   } finally {
     setPoolOverrideForTests(null as never);
     await db.query('ROLLBACK').catch(() => undefined);
