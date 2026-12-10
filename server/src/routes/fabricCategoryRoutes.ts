@@ -7,6 +7,7 @@ import { sendError } from '../middleware/errorHandler.js';
 import { syncCategoryUpdateToMasterData } from '../services/syncCategoryToMasterData.js';
 import { syncCategoriesFromMaterials } from '../services/fabricCategorySyncService.js';
 import { checkCategoryNode } from '../services/fabricCategoryGuard.js';
+import { commercialItemCodeSql } from '../utils/commercialItemCode.js';
 import { parseFabricStage } from '../utils/fabricStageResolve.js';
 
 const categoryBody = z.object({
@@ -227,7 +228,32 @@ export const fabricCategoryRoutes: FastifyPluginAsync = async (app) => {
        WHERE c.company_id=$1 AND ${OPERATIONAL_NODE_SQL} AND ($2::text IS NULL OR c.fabric_stage IS NULL OR c.fabric_stage=$2) ORDER BY c.name ASC`,
       [companyId, stageQ],
     );
-    return reply.send({ ok: true, data: buildTree(rows.rows) });
+    let nodes = rows.rows;
+    if (stageQ) {
+      // عقدة لون غير موسومة بمرحلة تُستعمل فعلياً في مخزون المرحلة الأخرى فقط (ولا أتواب لها في المرحلة المطلوبة)
+      // لا تُعرض في المرحلة المطلوبة: خام لا يرى ألوان الجاهز، والعكس. ألوان بلا أتواب (معرّفة للكارتيلات) تبقى.
+      const usage = await pool.query<{ mat: string; dsan: string; colour: string; stage: string }>(
+        `SELECT DISTINCT upper(btrim(fi.name)) AS mat, ${commercialItemCodeSql('fi')} AS dsan, btrim(fc.name_ar) AS colour, fi.fabric_stage AS stage
+           FROM fabric_rolls r JOIN fabric_items fi ON fi.id=r.item_id JOIN fabric_colors fc ON fc.id=r.color_id
+          WHERE fi.company_id=$1 AND fi.fabric_stage IS NOT NULL AND fc.name_ar IS NOT NULL`, [companyId]);
+      const used = new Map<string, Set<string>>();
+      for (const u of usage.rows) {
+        const k = `${u.mat}|${u.dsan ?? ''}|${u.colour}`;
+        if (!used.has(k)) used.set(k, new Set());
+        used.get(k)!.add(u.stage);
+      }
+      const byId = new Map(nodes.map((n) => [n.id, n]));
+      const hidden = new Set<string>();
+      for (const n of nodes) {
+        const l2 = n.parent_id ? byId.get(n.parent_id) : undefined;
+        const l1 = l2?.parent_id ? byId.get(l2.parent_id) : undefined;
+        if (!l1 || !l2 || l1.parent_id || n.fabric_stage || !n.name) continue; // مستوى اللون فقط (L3)
+        const st = used.get(`${String(l1.name ?? '').trim().toUpperCase()}|${String(l2.code ?? '').trim()}|${String(n.name).trim()}`);
+        if (st && !st.has(stageQ)) hidden.add(n.id);
+      }
+      if (hidden.size) nodes = nodes.filter((n) => !hidden.has(n.id) && !(n.parent_id && hidden.has(n.parent_id)));
+    }
+    return reply.send({ ok: true, data: buildTree(nodes) });
   });
 
   app.get('/:id', { preHandler: authenticateRequest }, async (req, reply) => {

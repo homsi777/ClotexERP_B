@@ -410,7 +410,7 @@ const Topbar = () => {
         >
           <div className="px-4 py-3.5 border-b border-amber-100 bg-gradient-to-l from-amber-50 via-[var(--surface-muted-nav)] to-[var(--surface-header)]">
             <div className="flex items-center justify-between gap-2">
-              <p className="text-sm font-black text-[var(--text-heading)]">{t('notifications.pickupTitle')}</p>
+              <p className="text-sm font-black text-[var(--text-heading)]">{t('notifications.pickupTitle', { ns: 'common' })}</p>
               {hasAlerts && (
                 <span className="shrink-0 rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-bold text-white">
                   {pickupAlerts.length}
@@ -418,7 +418,7 @@ const Topbar = () => {
               )}
             </div>
             <p className="text-xs text-[var(--text-muted)] mt-1 leading-relaxed">
-              {t('notifications.pickupSubtitle')}
+              {t('notifications.pickupSubtitle', { ns: 'common' })}
             </p>
           </div>
           <OrderNotificationInbox/>
@@ -531,7 +531,7 @@ const Topbar = () => {
                 className="block text-center text-xs font-bold text-[var(--ui-accent)] hover:underline py-1.5 rounded-lg hover:bg-[var(--ui-accent-soft-bg)]"
                 onClick={() => setNotifyOpen(false)}
               >
-                {t('notifications.openOrders')}
+                {t('notifications.openOrders', { ns: 'common' })}
               </Link>
             </div>
           )}

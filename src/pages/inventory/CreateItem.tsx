@@ -509,13 +509,16 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       return;
     }
     setTreeLoading(true);
+    let stale = false; // تجاهل ردّ شجرة مرحلة سابقة وصل متأخراً (لا تُعرض ألوان الجاهز في إدخال الخام)
     getCategoryTree(treeStage)
-      .then((t) => {
-        setCategoryApiTree(t);
+      .then((tr) => {
+        if (stale) return;
+        setCategoryApiTree(tr);
         setTreeLoadErr('');
       })
-      .catch(() => setTreeLoadErr(t('errors.categoryTreeLoadFailed')))
-      .finally(() => setTreeLoading(false));
+      .catch(() => { if (!stale) setTreeLoadErr(t('errors.categoryTreeLoadFailed')); })
+      .finally(() => { if (!stale) setTreeLoading(false); });
+    return () => { stale = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [treeStage]);
 
