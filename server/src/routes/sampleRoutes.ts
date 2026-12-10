@@ -1,0 +1,114 @@
+import type { FastifyPluginAsync, FastifyReply } from 'fastify';
+import { z } from 'zod';
+import { getPool } from '../db/pool.js';
+import { authenticateRequest, userCan } from '../middleware/auth.js';
+import { sendError } from '../middleware/errorHandler.js';
+import {
+  PURPOSES, SOURCE_KINDS, STATUSES, convertToOrder, createSample, createVersion, decideVersion, getSample, listSamples, moveCustody,
+  requestTrialFromOrderLine, transitionSample, updateSample, updateVersion,
+} from '../services/sampleService.js';
+
+const uuid = z.string().uuid();
+const date = z.string().date();
+const color = z.object({ name: z.string().max(100).default(''), code: z.string().max(40).optional(), qty: z.number().nonnegative().optional() });
+const attachment = z.object({ url: z.string().max(2_000_000), name: z.string().max(200).optional() });
+const baseFields = {
+  customerId: uuid.nullable().optional(), prospectName: z.string().max(200).nullable().optional(), salesUserId: uuid.nullable().optional(),
+  followUpUserId: uuid.nullable().optional(), purposes: z.array(z.enum(PURPOSES)).optional(), purposeNote: z.string().max(1000).nullable().optional(),
+  materialName: z.string().max(200).optional(), fabricItemId: uuid.nullable().optional(), cartelaId: uuid.nullable().optional(),
+  description: z.string().max(4000).nullable().optional(), expectedDate: date.nullable().optional(), storageLocation: z.string().max(200).nullable().optional(),
+  ownerName: z.string().max(200).nullable().optional(), mustReturn: z.boolean().optional(),
+};
+const createSchema = z.object({
+  ...baseFields, sourceKind: z.enum(SOURCE_KINDS), colors: z.array(color).max(100).optional(), spec: z.record(z.unknown()).optional(), attachments: z.array(attachment).max(20).optional(),
+}).strict();
+const updateSchema = z.object({ ...baseFields, followUpDate: date.nullable().optional() }).strict();
+const versionPatch = z.object({
+  colors: z.array(color).max(100).optional(), spec: z.record(z.unknown()).optional(), attachments: z.array(attachment).max(20).optional(),
+  qaResult: z.enum(['PASS', 'FAIL', 'CONDITIONAL']).nullable().optional(), qaNotes: z.string().max(2000).nullable().optional(), executedAt: date.nullable().optional(),
+  costAmount: z.number().nonnegative().nullable().optional(), costCurrency: z.string().max(10).nullable().optional(),
+  priceAmount: z.number().nonnegative().nullable().optional(), priceCurrency: z.string().max(10).nullable().optional(),
+}).strict();
+
+export const sampleRoutes: FastifyPluginAsync = async (app) => {
+  app.addHook('preHandler', async (req, reply) => {
+    await authenticateRequest(req, reply); if (reply.sent) return;
+    const perm = req.method === 'GET' ? 'customers.view' : 'customers.manage';
+    if (req.user!.role !== 'admin' && !req.user!.permissions.includes(perm)) return sendError(reply, 403, 'ليست لديك صلاحية إدارة العينات', 'FORBIDDEN');
+  });
+
+  async function run<T>(reply: FastifyReply, fn: (db: import('pg').PoolClient) => Promise<T>, write = true) {
+    const db = await getPool().connect();
+    try {
+      if (write) await db.query('BEGIN');
+      const data = await fn(db);
+      if (write) await db.query('COMMIT');
+      return { ok: true, data };
+    } catch (e) {
+      if (write) await db.query('ROLLBACK');
+      const err = e as { code?: string; message: string };
+      const map: Record<string, number> = { NOT_FOUND: 404, CONFLICT: 409, VALIDATION: 400, FORBIDDEN: 403 };
+      if (err.code && map[err.code]) return sendError(reply, map[err.code], err.message, err.code);
+      throw e;
+    } finally { db.release(); }
+  }
+  const id = (req: { params: unknown }) => (req.params as { id: string }).id;
+  const bad = (reply: FastifyReply, m = 'بيانات غير صالحة') => sendError(reply, 400, m, 'VALIDATION');
+  const ok = (v: string) => uuid.safeParse(v).success;
+
+  app.get('/', async (req, reply) => {
+    const q = z.object({ q: z.string().max(100).optional(), status: z.enum(STATUSES).optional(), customerId: uuid.optional(), followUpUserId: uuid.optional(),
+      source: z.enum(SOURCE_KINDS).optional(), openOnly: z.preprocess((v) => v === 'true' || v === '1', z.boolean()).optional(),
+      limit: z.coerce.number().int().min(1).max(500).optional(), offset: z.coerce.number().int().min(0).optional() }).safeParse(req.query);
+    if (!q.success) return bad(reply, 'مرشحات غير صالحة');
+    return run(reply, (db) => listSamples(db, req.user!, q.data), false);
+  });
+  app.get('/:id', async (req, reply) => (ok(id(req)) ? run(reply, (db) => getSample(db, req.user!, id(req)), false) : bad(reply)));
+  app.post('/', async (req, reply) => {
+    const b = createSchema.safeParse(req.body ?? {}); if (!b.success) return bad(reply);
+    const reply2 = await run(reply, (db) => createSample(db, req.user!, b.data));
+    if ((reply2 as { ok?: boolean }).ok) reply.code(201);
+    return reply2;
+  });
+  app.put('/:id', async (req, reply) => {
+    const b = updateSchema.safeParse(req.body ?? {}); if (!b.success || !ok(id(req))) return bad(reply);
+    return run(reply, (db) => updateSample(db, req.user!, id(req), b.data));
+  });
+  app.post('/:id/status', async (req, reply) => {
+    const b = z.object({ status: z.enum(STATUSES), note: z.string().max(1000).optional(), skip: z.array(z.string()).max(4).optional(), followUpDate: date.nullable().optional() }).safeParse(req.body ?? {});
+    if (!b.success || !ok(id(req))) return bad(reply);
+    return run(reply, (db) => transitionSample(db, req.user!, id(req), b.data, userCan(req.user, 'samples', 'approve')));
+  });
+  app.post('/:id/versions', async (req, reply) => {
+    const b = z.object({ reason: z.string().trim().min(3).max(1000) }).safeParse(req.body ?? {});
+    if (!b.success || !ok(id(req))) return bad(reply, 'سبب التعديل إلزامي');
+    return run(reply, (db) => createVersion(db, req.user!, id(req), b.data.reason));
+  });
+  app.put('/:id/versions/:vid', async (req, reply) => {
+    const { vid } = req.params as { vid: string };
+    const b = versionPatch.safeParse(req.body ?? {}); if (!b.success || !ok(id(req)) || !ok(vid)) return bad(reply);
+    return run(reply, (db) => updateVersion(db, req.user!, id(req), vid, b.data));
+  });
+  app.post('/:id/versions/:vid/approve', async (req, reply) => {
+    const { vid } = req.params as { vid: string };
+    const b = z.object({ decision: z.enum(['APPROVED', 'REJECTED', 'REVISION']), note: z.string().max(1000).optional() }).safeParse(req.body ?? {});
+    if (!b.success || !ok(id(req)) || !ok(vid)) return bad(reply);
+    return run(reply, (db) => decideVersion(db, req.user!, id(req), vid, b.data));
+  });
+  app.post('/:id/custody', async (req, reply) => {
+    const b = z.object({ toUserId: uuid.nullable().optional(), toDepartment: z.string().max(100).nullable().optional(), toLocation: z.string().max(200).nullable().optional(),
+      note: z.string().max(500).nullable().optional(), returned: z.boolean().optional() }).safeParse(req.body ?? {});
+    if (!b.success || !ok(id(req))) return bad(reply);
+    return run(reply, (db) => moveCustody(db, req.user!, id(req), b.data));
+  });
+  app.post('/:id/convert', async (req, reply) => {
+    const b = z.object({ items: z.array(z.object({ colorIndex: z.number().int().min(0), qty: z.number().positive() })).max(100).optional(), expectedDate: date.nullable().optional() }).safeParse(req.body ?? {});
+    if (!b.success || !ok(id(req))) return bad(reply);
+    return run(reply, (db) => convertToOrder(db, req.user!, id(req), b.data));
+  });
+  app.post('/from-order-line', async (req, reply) => {
+    const b = z.object({ lineId: uuid, note: z.string().max(1000).optional() }).safeParse(req.body ?? {});
+    if (!b.success) return bad(reply);
+    return run(reply, (db) => requestTrialFromOrderLine(db, req.user!, b.data.lineId, b.data.note));
+  });
+};

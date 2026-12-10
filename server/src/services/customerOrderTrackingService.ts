@@ -55,6 +55,7 @@ export async function listOrderLineTracking(db: PoolClient, user: JwtPayload, f:
              t.expected_ready_date::text, t.actual_ready_date::text, t.note,
              t.follow_up_user_id, COALESCE(fu.full_name, fu.username, o.follow_up_user_name, o.follow_up_employee_name) AS follow_up_name,
              t.updated_at, COALESCE(uu.full_name, uu.username) AS updated_by,
+             sm.sample_no, t.sample_version_no, aw.sample_no AS awaiting_sample_no, aw.status AS awaiting_sample_status,
              res.q AS reserved,
              del.q AS delivered
         FROM customer_order_lines l
@@ -64,6 +65,8 @@ export async function listOrderLineTracking(db: PoolClient, user: JwtPayload, f:
         LEFT JOIN customer_order_line_tracking t ON t.line_id=l.id
         LEFT JOIN users fu ON fu.id=COALESCE(t.follow_up_user_id,o.follow_up_user_id)
         LEFT JOIN users uu ON uu.id=t.updated_by_user_id
+        LEFT JOIN sample_requests sm ON sm.id=t.sample_id
+        LEFT JOIN sample_requests aw ON aw.id=t.awaiting_sample_id
         LEFT JOIN LATERAL (
           SELECT COALESCE(SUM(q),0)::float AS q FROM (
             SELECT CASE WHEN l.unit_type='kg' THEN (CASE WHEN fr.entry_basis='WEIGHT' THEN COALESCE(fr.actual_weight_kg,fr.calculated_weight_kg,fr.length_m) ELSE 0 END)
@@ -108,6 +111,8 @@ export async function listOrderLineTracking(db: PoolClient, user: JwtPayload, f:
       colorCode: r.color_code, colorName: r.color_name, referenceBarcode: r.reference_barcode, unit: r.unit,
       ordered: r.ordered, stockQty: r.stock_qty, manufactureQty: r.manufacture_qty, cancelledQty: r.cancelled_qty,
       unassigned: r.unassigned, reserved: r.reserved,
+      sampleRef: r.sample_no ? `${r.sample_no} V${r.sample_version_no ?? 1}` : null,
+      awaitingSample: r.awaiting_sample_no ? { sampleNo: r.awaiting_sample_no, status: r.awaiting_sample_status } : null,
       tolerancePct: r.tolerance_pct, toleranceOwn: r.tolerance_own, closedRemainderReason: r.closed_remainder_reason,
       // فرق الحجز عن المطلوب: موجب = زيادة. ضمن السماحية أو خارجها (الخارج يحتاج اعتماداً)
       reservedDiff: Math.round((r.reserved - Math.max(0, r.ordered - r.cancelled_qty)) * 1000) / 1000,
