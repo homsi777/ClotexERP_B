@@ -1,5 +1,7 @@
 import { BRAND } from '../../branding';
-import { groupRollRows, rollDisplayRowsFromReservation, ROLL_COLUMNS } from '../rolls/rollDisplay';
+import { rollDisplayRowsFromReservation } from '../rolls/rollDisplay';
+import { renderInvoiceStatementA4Html } from './renderInvoiceStatementA4';
+import type { Invoice, InvoiceItem } from '../../types';
 import { STATUS_LABEL, type ReservationDetail, type ReservationRow, type ReservationSummary } from '../api/stockReservationsApi';
 
 /**
@@ -87,51 +89,54 @@ export function renderReservationsListHtml(items: ReservationRow[], summary: Res
     <tr class="tot">${totRow}</tr></tbody></table></div>`, orientation, branch);
 }
 
-// ─────────────── مستند حجز (تفصيلي / إجمالي) ───────────────
-function metaBlock(d: ReservationDetail) {
-  const h = d.header;
-  return `<div class="meta"><div><b>رقم الحجز:</b> ${esc(h.reservationNo)}</div><div><b>التاريخ:</b> ${esc(dt(h.createdAt))}</div><div><b>الحالة:</b> ${esc(STATUS_LABEL[h.status])}</div>
-    <div><b>العميل:</b> ${esc(h.customerName)}</div><div><b>الأوردر:</b> ${esc(h.orderNo ?? '—')}</div><div><b>المرجع الخارجي:</b> ${esc(h.externalRef ?? '—')}</div>
-    <div><b>الموظف:</b> ${esc(h.userName ?? '—')}</div><div><b>المستودع:</b> ${esc(h.warehouseName ?? '—')}</div><div><b>ينتهي في:</b> ${esc(dmy(h.expiresOn))}</div>
-    ${h.invoiceNo ? `<div><b>فاتورة البيع:</b> ${esc(h.invoiceNo)}</div>` : ''}</div>`;
-}
-const qty = (r: { entryBasis: string | null; lengthM: number; weightKg: number | null }) => (r.entryBasis === 'WEIGHT' ? { m: 0, kg: Number(r.weightKg ?? r.lengthM) } : { m: Number(r.lengthM), kg: 0 });
-
-/** جدول الأتواب الموحّد (نفس تعريف التوب وترتيب الأعمدة بكل الشاشات): الخامة، الدسان، كود اللون، اسم اللون، المتر، الكيلو، رقم التوب، الباركود، اللوط. */
-function rollsTableHtml(d: ReservationDetail, mode: 'DETAILED' | 'SUMMARY' | 'DISPATCH'): { table: string; materials: number; colors: number } {
+// ─────────────── مستند حجز (تفصيلي / إجمالي / إرسالية) ───────────────
+/**
+ * مستندات الحجز تُرسم بقالب فاتورة البيع نفسه (renderInvoiceStatementA4Html): نفس الشعار والخطوط وبطاقات البيانات وجدول الأتواب
+ * بنفس ترتيب الأعمدة والترقيم والإجماليات والتذييل. تختلف فقط العناوين والتسميات وغياب الأسعار (hideFinancialColumns).
+ * لا منطق عرض مستقل هنا للأتواب — التعريف الموحّد في rolls/rollDisplay.
+ */
+function reservationAsInvoice(d: ReservationDetail): Invoice {
   const rows = rollDisplayRowsFromReservation(d.rolls);
-  const { materials, grand } = groupRollRows(rows);
-  const colorsCount = materials.reduce((a, m) => a + m.colors.length, 0);
-  if (mode === 'SUMMARY') {
-    const body = materials.map((m) => m.colors.map((c) => `<tr><td>${esc(m.materialName)}</td><td class="c">${esc(m.dsan)}</td><td class="c">${esc(c.row.colorCode)}</td><td>${esc(c.row.colorName)}</td><td class="c">${c.totals.rolls}</td><td class="n">${n2(c.totals.meters)}</td><td class="n">${n2(c.totals.kg)}</td></tr>`).join('')
-      + `<tr class="sub"><td colspan="4">إجمالي الخامة — ${esc(m.materialName)}${m.dsan ? ` (${esc(m.dsan)})` : ''}</td><td class="c">${m.totals.rolls}</td><td class="n">${n2(m.totals.meters)}</td><td class="n">${n2(m.totals.kg)}</td></tr>`).join('');
+  const byId = new Map(d.rolls.map((r) => [r.rollId, r]));
+  const items: InvoiceItem[] = rows.map((r) => {
+    const src = byId.get(r.rollId);
+    const weight = src?.entryBasis === 'WEIGHT';
     return {
-      table: `<table><thead><tr><th>اسم الخامة</th><th>كود الدسان</th><th>كود اللون</th><th>اسم اللون</th><th>عدد الأتواب</th><th>المتر</th><th>الكيلو</th></tr></thead><tbody>${body || '<tr><td colspan="7" class="c">لا أتواب</td></tr>'}
-      <tr class="tot"><td colspan="4">الإجمالي العام — ${grand.rolls} توب / ${colorsCount} لون</td><td class="c">${grand.rolls}</td><td class="n">${n2(grand.meters)}</td><td class="n">${n2(grand.kg)}</td></tr></tbody></table>`,
-      materials: materials.length, colors: colorsCount,
-    };
-  }
-  const body = materials.map((m) => m.colors.map((c) => c.rows.map((r) => `<tr><td>${esc(r.materialName)}</td><td class="c">${esc(r.dsan)}</td><td class="c">${esc(r.colorCode)}</td><td>${esc(r.colorName)}</td><td class="n">${r.meters ? n2(r.meters) : '—'}</td><td class="n">${r.kg ? n2(r.kg) : '—'}</td><td class="c">${r.seq}</td><td class="n">${esc(r.barcode)}</td><td class="c">${esc(r.lot || '—')}</td></tr>`).join('')
-      + `<tr class="sub"><td colspan="4">إجمالي اللون — ${esc(c.row.colorName)}${c.row.colorCode ? ` (${esc(c.row.colorCode)})` : ''} — ${c.totals.rolls} توب</td><td class="n">${n2(c.totals.meters)}</td><td class="n">${n2(c.totals.kg)}</td><td colspan="3"></td></tr>`).join('')
-      + `<tr class="grp"><td colspan="4">إجمالي الخامة — ${esc(m.materialName)}${m.dsan ? ` (${esc(m.dsan)})` : ''} — ${m.totals.rolls} توب</td><td class="n">${n2(m.totals.meters)}</td><td class="n">${n2(m.totals.kg)}</td><td colspan="3"></td></tr>`).join('');
+      fabricId: r.rollId, lineId: r.rollId,
+      quantity: weight ? r.kg : r.meters, unitType: weight ? 'kg' : 'meter', unitPrice: 0, total: 0,
+      materialName: r.materialName, designCode: r.dsan, colorCode: r.colorCode, colorName: r.colorName,
+      barcode: r.barcode, rollNo: r.lot, weightKg: weight ? r.kg : (r.kg || undefined),
+    } as InvoiceItem;
+  });
   return {
-    table: `<table><thead><tr>${ROLL_COLUMNS.map((c) => `<th>${c.label}</th>`).join('')}</tr></thead><tbody>${body || '<tr><td colspan="9" class="c">لا أتواب</td></tr>'}
-    <tr class="tot"><td colspan="4">الإجمالي العام — ${grand.rolls} توب / ${colorsCount} لون</td><td class="n">${n2(grand.meters)}</td><td class="n">${n2(grand.kg)}</td><td colspan="3"></td></tr></tbody></table>`,
-    materials: materials.length, colors: colorsCount,
-  };
+    id: d.header.id, date: d.header.createdAt, type: 'sale', partyId: d.header.customerId, partyDisplayName: d.header.customerName,
+    invoiceNumber: d.header.reservationNo, currency: 'USD', warehouse: d.header.warehouseName ?? undefined, notes: d.header.notes ?? undefined,
+    totalAmount: 0, paidAmount: 0, remainingAmount: 0, status: 'unpaid', documentStatus: 'CONFIRMED', items,
+  } as Invoice;
 }
 
-function docBody(d: ReservationDetail, mode: 'DETAILED' | 'SUMMARY' | 'DISPATCH', branch?: string): string {
+function docHtml(d: ReservationDetail, mode: 'DETAILED' | 'SUMMARY' | 'DISPATCH'): string {
   const title = mode === 'DISPATCH' ? 'إرسالية حجز بضاعة' : mode === 'SUMMARY' ? 'مستند حجز بضاعة — إجمالي' : 'مستند حجز بضاعة — تفصيلي';
-  return `<div class="doc">${brand()}<div class="doc-title">${title}</div>${metaBlock(d)}
-    ${mode === 'DISPATCH' ? '<div class="warn">إرسالية حجز بضاعة — ليست إذن تسليم ولا فاتورة بيع</div>' : ''}
-    ${rollsTableHtml(d, mode).table}
-    ${d.header.notes ? `<div class="note"><b>ملاحظات:</b> ${esc(d.header.notes)}</div>` : ''}
-    ${mode === 'DISPATCH' ? '<div class="sign"><div>أمين المستودع</div><div>المستلم</div><div>المراجع</div></div>' : ''}
-    <div class="foot">${branch ? esc(branch) + ' — ' : ''}${esc(BRAND.name)}</div></div>`;
+  const h = d.header;
+  return renderInvoiceStatementA4Html({
+    invoice: reservationAsInvoice(d), partyName: h.customerName, partyLabel: 'العميل', hideFinancialColumns: true,
+    title, subtitle: [STATUS_LABEL[h.status], h.orderNo ? `الأوردر ${h.orderNo}` : '', h.externalRef ? `مرجع ${h.externalRef}` : '', h.expiresOn ? `ينتهي ${dmy(h.expiresOn)}` : ''].filter(Boolean).join(' — ') || '—',
+    invoiceTypeLabel: mode === 'DISPATCH' ? 'إرسالية حجز بضاعة' : 'حجز بضاعة',
+    docLabels: { docNo: 'رقم الحجز', docType: 'نوع المستند', docNoAndDate: 'رقم الحجز والتاريخ', statement: 'الحالة والمرجع', address: 'المستودع', summaryTitle: 'ملخص الأتواب' },
+    omitSalesTerms: true,
+    notice: mode === 'DISPATCH' ? 'إرسالية حجز بضاعة — ليست إذن تسليم ولا فاتورة بيع' : undefined,
+    signatureLabels: mode === 'DISPATCH' ? ['أمين المستودع', 'المستلم', 'المراجع'] : ['أمين المستودع', 'المراجع'],
+    summaryOnly: mode === 'SUMMARY',
+    partyAddress: h.warehouseName ?? '—',
+  });
 }
 
-export function renderReservationDocsHtml(details: ReservationDetail[], mode: 'DETAILED' | 'SUMMARY' | 'DISPATCH', orientation: Orientation = 'portrait', branch?: string): string {
-  const title = mode === 'DISPATCH' ? 'إرساليات حجوزات البضاعة' : 'مستندات حجوزات البضاعة';
-  return shell(title, details.map((d) => docBody(d, mode, branch)).join(''), orientation, branch);
+export function renderReservationDocsHtml(details: ReservationDetail[], mode: 'DETAILED' | 'SUMMARY' | 'DISPATCH', _orientation: Orientation = 'portrait', _branch?: string): string {
+  const docs = details.map((d) => docHtml(d, mode));
+  if (docs.length === 1) return docs[0];
+  // طباعة جماعية: رأس القالب (CSS) مرة واحدة وجسم كل مستند بصفحة جديدة
+  const body = (html: string) => /<body>([\s\S]*)<\/body>/.exec(html)?.[1] ?? '';
+  const first = docs[0] ?? '';
+  const head = first.slice(0, first.indexOf('<body>') + 6);
+  return `${head}${docs.map((x, i) => `<div style="${i < docs.length - 1 ? 'break-after:page;page-break-after:always;' : ''}">${body(x)}</div>`).join('')}</body></html>`;
 }

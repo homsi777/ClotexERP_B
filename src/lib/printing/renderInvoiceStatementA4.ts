@@ -146,6 +146,19 @@ export function renderInvoiceStatementA4Html(opts: {
   /** عند true يُظهر شريط «مسودة غير مؤكدة» على المستند */
   isDraft?: boolean;
   draftLabel?: string;
+  /**
+   * تسميات مستند غير فاتورة (حجز/إرسالية…) على نفس القالب. الافتراضي = تسميات الفاتورة بلا أي تغيير.
+   * القالب واحد للجميع؛ المستند يغيّر عنوانه وتسمياته فقط.
+   */
+  docLabels?: { docNo?: string; docType?: string; docNoAndDate?: string; statement?: string; address?: string; summaryTitle?: string };
+  /** مستند غير مبيعات: بلا شروط البيع القياسية (مثل مهلة المطالبة 15 يوماً). */
+  omitSalesTerms?: boolean;
+  /** شريط تنبيه (مثل: «إرسالية حجز — ليست إذن تسليم ولا فاتورة بيع») بنفس تصميم شريط المسودة بلا علامة مائية. */
+  notice?: string;
+  /** تسميات التوقيع (الافتراضي: سلّمها/استلمها). */
+  signatureLabels?: string[];
+  /** مستند إجمالي: جدول الملخص (خامة/دسان/ألوان/أمتار/كيلو) دون جدول الأتواب التفصيلي. */
+  summaryOnly?: boolean;
 }): string {
   const invoice = opts.invoice;
   const isDraft = opts.isDraft ?? invoice.documentStatus === 'DRAFT';
@@ -162,6 +175,7 @@ export function renderInvoiceStatementA4Html(opts: {
   const partyAddressRaw = normalizeText(opts.partyAddress, '');
   const warehouse = normalizeText(invoice.warehouse, '—');
   const hideFinancialColumns = Boolean(opts.hideFinancialColumns);
+  const dl = opts.docLabels ?? {};
 
   type Line = {
     materialName: string;
@@ -351,11 +365,11 @@ export function renderInvoiceStatementA4Html(opts: {
             <td class="meta-val mono">${escapeHtml(partyPhone)}</td>
           </tr>
           <tr>
-            <td class="meta-lbl">${t('invoiceStatement.shippingAddress')}</td>
+            <td class="meta-lbl">${escapeHtml(dl.address ?? t('invoiceStatement.shippingAddress'))}</td>
             <td class="meta-val">${escapeHtml(shippingAddress)}</td>
           </tr>
           <tr>
-            <td class="meta-lbl">${t('invoiceStatement.invoiceNoLabel')}</td>
+            <td class="meta-lbl">${escapeHtml(dl.docNo ?? t('invoiceStatement.invoiceNoLabel'))}</td>
             <td class="meta-val mono">${escapeHtml(invoiceNo)}</td>
           </tr>
         </tbody>
@@ -363,7 +377,7 @@ export function renderInvoiceStatementA4Html(opts: {
       <table class="meta-card">
         <tbody>
           <tr>
-            <td class="meta-lbl">${t('invoiceStatement.invoiceTypeLabelField')}</td>
+            <td class="meta-lbl">${escapeHtml(dl.docType ?? t('invoiceStatement.invoiceTypeLabelField'))}</td>
             <td class="meta-val">${escapeHtml(invoiceTypeLabel)}</td>
           </tr>
           <tr>
@@ -371,11 +385,11 @@ export function renderInvoiceStatementA4Html(opts: {
             <td class="meta-val mono">${escapeHtml(invoiceDate)}</td>
           </tr>
           <tr>
-            <td class="meta-lbl">${t('invoiceStatement.invoiceNoAndDate')}</td>
+            <td class="meta-lbl">${escapeHtml(dl.docNoAndDate ?? t('invoiceStatement.invoiceNoAndDate'))}</td>
             <td class="meta-val mono">${escapeHtml(invoiceNo)} / ${escapeHtml(invoiceDate)}</td>
           </tr>
           <tr>
-            <td class="meta-lbl">${t('invoiceStatement.statementLabel')}</td>
+            <td class="meta-lbl">${escapeHtml(dl.statement ?? t('invoiceStatement.statementLabel'))}</td>
             <td class="meta-val">${escapeHtml(subtitle)}</td>
           </tr>
         </tbody>
@@ -558,7 +572,7 @@ export function renderInvoiceStatementA4Html(opts: {
 
   const summaryAndTotalsHtml = `
       <div class="summary-section">
-        <div class="section-title">${AR_INVOICE_STATEMENT.invoicePackingSummary}</div>
+        <div class="section-title">${escapeHtml(dl.summaryTitle ?? AR_INVOICE_STATEMENT.invoicePackingSummary)}</div>
         <table class="data-table summary-table">
           <colgroup>
             <col class="sum-material" /><col class="sum-design" /><col class="sum-colors" />
@@ -591,17 +605,16 @@ export function renderInvoiceStatementA4Html(opts: {
 
       <div class="end-block">
       <div class="bottom-row">
-        <div class="notes-box">
+        <div class="notes-box"${!invoiceNote && opts.omitSalesTerms ? ' style="visibility:hidden"' : ''}>
           <div class="notes-title">${t('invoiceStatement.noteLabel')}</div>
           ${invoiceNote ? `<div class="notes-line invoice-note-line">• ${escapeHtml(invoiceNote)}</div>` : ''}
-          ${noteLines.map((line) => `<div class="notes-line">• ${escapeHtml(line)}</div>`).join('')}
+          ${(opts.omitSalesTerms ? [] : noteLines).map((line) => `<div class="notes-line">• ${escapeHtml(line)}</div>`).join('')}
         </div>
         ${financialHtml}
       </div>
 
-      <div class="signatures">
-        <div class="signature-box">${AR_INVOICE_STATEMENT.deliveredBy} ${t('invoiceStatement.sealSignature')}</div>
-        <div class="signature-box">${AR_INVOICE_STATEMENT.receivedBy} ${t('invoiceStatement.sealSignature')}</div>
+      <div class="signatures${(opts.signatureLabels?.length ?? 2) > 2 ? ' signatures--many' : ''}">
+        ${(opts.signatureLabels ?? [AR_INVOICE_STATEMENT.deliveredBy, AR_INVOICE_STATEMENT.receivedBy]).map((label) => `<div class="signature-box">${escapeHtml(label)} ${t('invoiceStatement.sealSignature')}</div>`).join('\n        ')}
       </div>
       ${renderDocumentFooterHtml('invoice')}
       </div>`;
@@ -610,7 +623,7 @@ export function renderInvoiceStatementA4Html(opts: {
   // رأس الجدول يتكرر، والملاحظات والتوقيعات والتذييل تبقى معاً عند نهاية المستند).
   const pagePlan = [{ rows: detailRows, includeSummary: true, includeFooter: false }];
   const pageContents = pagePlan.map((page) => {
-    const detailsHtml = page.rows.length
+    const detailsHtml = page.rows.length && !opts.summaryOnly
       ? renderMainTable(page.rows.map((row) => row.html).join(''))
       : '';
     return `${detailsHtml}${page.includeSummary ? summaryAndTotalsHtml : ''}`;
@@ -635,6 +648,7 @@ export function renderInvoiceStatementA4Html(opts: {
       </div>
       <div class="gold-rule"></div>
       ${isDraft ? `<div class="draft-banner">${escapeHtml(draftLabel)}</div>` : ''}
+      ${opts.notice ? `<div class="draft-banner">${escapeHtml(opts.notice)}</div>` : ''}
       ${metaRowsHtml}` : ''}
       ${content}
     </div>
@@ -909,6 +923,7 @@ export function renderInvoiceStatementA4Html(opts: {
       gap: 24px;
       margin: 10px 0 4px;
     }
+    .signatures--many .signature-box { flex: 1 1 0; }
     .signature-box {
       flex: 0 0 40%;
       min-height: 46px;

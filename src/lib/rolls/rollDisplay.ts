@@ -59,7 +59,8 @@ export function rollDisplayRowsFromReservation(rolls: ReservationRollLike[]): Ro
       colorCode: r.colorCode ?? '',
       colorName: r.colorName ?? '',
       meters: weight ? 0 : Number(r.lengthM) || 0,
-      kg: weight ? Number(r.weightKg ?? r.lengthM) || 0 : 0,
+      // نفس قاعدة فاتورة البيع: توب الوزن = وزنه بالكيلو (بلا أمتار)، وتوب المتر = طوله وبجانبه وزنه إن عُرف
+      kg: weight ? Number(r.weightKg ?? r.lengthM) || 0 : Number(r.weightKg) || 0,
       barcode: r.barcode,
       lot: r.lot ?? '',
       rollNo: r.rollNo ?? '',
