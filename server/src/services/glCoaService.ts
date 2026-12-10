@@ -30,6 +30,8 @@ export const GL_KEYS = {
   MOBILE_WALLET: 'GL_MOBILE_WALLET',
   /** شيكات مستلمة غير محصّلة بعد — أصل منفصل عن النقدية، يُسوَّى عند الإيداع/التحصيل/الارتجاع. */
   CHECKS_RECEIVABLE: 'GL_CHECKS_RECEIVABLE',
+  /** مقابل شيكات عملاء برسم التحصيل — وسيط: يُقيَّد عند استلام الشيك بسند قبض بدل ذمة العميل، ويُسوّى بذمة العميل عند التحصيل الفعلي فقط. */
+  CHECKS_PENDING_CUSTOMER: 'GL_CHECKS_PENDING_CUSTOMER',
   /** الطرف المقابل لقيود ترحيل الرصيد الافتتاحي اليدوي لعميل/مورّد (حقوق ملكية). */
   OPENING_BALANCE_EQUITY: 'GL_OPENING_BALANCE_EQUITY',
   /** فروقات صرف عملة محقَّقة عند تسوية فاتورة بعملة مختلفة عن عملتها الأصلية
@@ -373,6 +375,20 @@ export async function ensureCompanyTreasuryGlAccounts(client: PoolClient, compan
       [companyId, u.code, u.name, u.system_key, u.sort_order],
     );
   }
+}
+
+/** حساب «مقابل شيكات عملاء برسم التحصيل» (وسيط خصوم) — يُنشأ عند أول استعمال (idempotent). */
+export async function ensureChecksPendingCustomerAccount(client: PoolClient, companyId: string): Promise<string> {
+  await ensureCompanyGlCoa(client, companyId);
+  await client.query(
+    `INSERT INTO gl_accounts (company_id, code, name, account_type, parent_id, is_posting, system_key, sort_order)
+     SELECT $1, '2195', 'مقابل شيكات عملاء برسم التحصيل', 'LIABILITY',
+       (SELECT id FROM gl_accounts p WHERE p.company_id = $1 AND p.code = '21' LIMIT 1),
+       true, $2, 78
+     WHERE NOT EXISTS (SELECT 1 FROM gl_accounts g WHERE g.company_id = $1 AND g.system_key = $2)`,
+    [companyId, GL_KEYS.CHECKS_PENDING_CUSTOMER],
+  );
+  return getGlAccountIdByKey(client, companyId, GL_KEYS.CHECKS_PENDING_CUSTOMER);
 }
 
 /** معرّف حساب GL المناسب لصندوق خزينة مُحدَّد حسب نوعه (account_kind) — يضمن
