@@ -29,6 +29,8 @@ export interface ExternalJob {
   source_warehouse_name?: string | null;
   supplier_order_no: number | null;
   process_description: string | null;
+  /** نسبة الخيسان المتوقعة % — داخلية (لا تظهر في المطبوعات). */
+  expected_shrinkage_percent?: string | number | null;
   raw_width_cm?: string | null;
   finished_width_cm?: string | null;
   raw_gsm?: string | null;
@@ -68,6 +70,8 @@ export interface CreateProcessingJobPayload {
   preparationTypeId?: string;
   sourceWarehouseId: string;
   processDescription?: string | null;
+  /** نسبة الخيسان المتوقعة % — معلومة داخلية لا تُطبع. */
+  expectedShrinkagePercent?: number | null;
   notes?: string | null;
   rollIds: string[];
   /** الورقة العامة: العرض ووزن المتر المربع خام/محضّر (اختياري). */

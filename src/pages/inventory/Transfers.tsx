@@ -1,3 +1,4 @@
+import { withStageConfirm } from '../../lib/api/fabricClassificationApi';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CheckCircle2, Loader2, Plus, QrCode, Search, ArrowRight, X } from 'lucide-react';
@@ -350,7 +351,7 @@ export const Transfers = () => {
     operationLock.current = true;
     setBus((b) => ({ ...b, create: true }));
     try {
-      await createInventoryTransfer({ ...payload, clientRequestId: pending.key });
+      await withStageConfirm((confirmStageMismatch) => createInventoryTransfer({ ...payload, clientRequestId: pending.key, confirmStageMismatch }));
       pendingRequest.current = null;
       setNotes('');
       setSelectedRolls([]);

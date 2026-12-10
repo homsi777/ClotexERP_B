@@ -198,6 +198,12 @@ test('purchase receiving: invoice-first/partial/over receipts, kg weight entry, 
     assert.deepEqual(d2.json().data.rollIds, d1.json().data.rollIds, 'التكرار يُرجع نفس الأتواب لا غيرها');
     assert.equal((await q("SELECT count(*)::int AS n FROM fabric_rolls WHERE barcode='DUP-1'"))[0].n, 1, 'لا مخزون مكرر');
     assert.equal((await q("SELECT count(*)::int AS n FROM purchase_receipts WHERE client_request_id=$1", [rid]))[0].n, 1);
+    // N-0065: إلغاء فاتورة استُلمت منها دفعات خيط عبر المخزن مرفوض بوضوح (لا مخزون خيط يتيم)، ولا يتغير شيء
+    const voidAttempt = await call('POST', `/api/purchase-invoices/${inv.id}/void`, tMgr, {});
+    assert.ok([400, 409].includes(voidAttempt.statusCode), voidAttempt.body);
+    assert.match(voidAttempt.body, /دفعات خيط/);
+    assert.equal((await q('SELECT document_status FROM purchase_invoices WHERE id=$1', [inv.id]))[0].document_status, 'CONFIRMED', 'الفاتورة باقية مؤكدة');
+    assert.equal((await q('SELECT count(*)::int AS n FROM yarn_lots WHERE company_id=$1 AND purchase_invoice_id=$2', [a, inv.id]))[0].n, 2, 'دفعات الخيط لم تُمس');
     await app.close();
   } finally {
     setPoolOverrideForTests(null);

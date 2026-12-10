@@ -109,6 +109,17 @@ test('external manufacturing: supplier services, prices, per-roll services, bill
     assert.deepEqual(jsv.map((x) => [x.name, x.basis, x.scope_type]), [['تطريز', 'ROLL', 'ROLLS'], ['صباغة', 'KG', 'JOB']]);
     assert.equal((await q('SELECT count(*)::int AS n FROM external_job_service_rolls WHERE service_id=$1', [jsv[0].id]))[0].n, 1);
     assert.equal((await q('SELECT due_date::text AS d FROM external_jobs WHERE id=$1', [job1.id]))[0].d, '2020-01-01');
+    // TASK 002: نسبة الخيسان المتوقعة % تُحفظ داخلياً مع الإرسالية (اختيارية، 0..100)، بلا أثر مخزني
+    assert.equal((await q('SELECT expected_shrinkage_percent AS p FROM external_jobs WHERE id=$1', [job1.id]))[0].p, null, 'اختيارية');
+    const rShr = await mkRoll(itA, 100, 40);
+    const shrBody = (pct: number) => ({ supplierId: s1, fabricStage: 'RAW', sourceWarehouseId: whRaw, rollIds: [rShr], services: [{ serviceId: dye.id, quantity: 100, basis: 'KG' }], expectedShrinkagePercent: pct });
+    assert.equal((await call('POST', '/api/external-jobs/processing', shrBody(120), T.keeper)).statusCode, 400, 'أكبر من 100 مرفوضة');
+    const dShr = await call('POST', '/api/external-jobs/processing', shrBody(12.5), T.keeper);
+    assert.equal(dShr.statusCode, 201, dShr.body);
+    const shrId = data<{ id: string }>(dShr).id;
+    assert.equal(Number((await q('SELECT expected_shrinkage_percent AS p FROM external_jobs WHERE id=$1', [shrId]))[0].p), 12.5);
+    const shrDetail = (await call('GET', `/api/external-jobs/${shrId}`, undefined, T.keeper)).json().data;
+    assert.equal(Number(shrDetail.header.expected_shrinkage_percent), 12.5, 'تظهر بتفاصيل المهمة الداخلية');
     const svcDye = jsv.find((x) => x.name === 'صباغة')!.id as string, svcEmb = jsv.find((x) => x.name === 'تطريز')!.id as string;
     assert.equal((await call('GET', `/api/external-jobs/${job1.id}/lifecycle`, undefined, T.keeper)).json().data.services.some((s: Record<string, unknown>) => 'unit_price' in s), false, 'لا أسعار لمسؤول المخزون');
 

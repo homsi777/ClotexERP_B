@@ -1369,48 +1369,16 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     return reply.send({ ok: true, data: { ...run.rows[0], lines: linesWithItems } });
   });
 
-  // TASK 011 (بشير): استبدال بنود تفصيل سطر راتب في مسير مسودة، وإعادة حساب السطر
-  // والمسير من القيم الحالية بطرح أثر البنود القديمة وإضافة الجديدة (لا تكرار احتساب).
-  // لا يلمس القيود: الترحيل يقرأ allowances/deductions كما هما.
-  app.put('/runs/:id/lines/:lineId/items', { preHandler: authenticateRequest }, async (req, reply) => {
-    if (!requirePermission(req.user, 'payroll.manage')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
-    const { companyId, sub: userId } = req.user!;
-    const { id, lineId } = req.params as { id: string; lineId: string };
-    const parsed = z.object({ items: z.array(payrollItemSchema).max(50) }).safeParse(req.body);
-    if (!parsed.success) {
-      return sendError(reply, 400, parsed.error.issues[0]?.message || ArabicErrors.validation, 'VALIDATION');
-    }
-    const items = parsed.data.items;
-    const noteError = validatePayrollItems(items);
-    if (noteError) return sendError(reply, 400, noteError, 'VALIDATION');
-
-    const pool = getPool();
-    const client = await pool.connect();
-    try {
-      await client.query('BEGIN');
-      const run = await client.query<{ status: string }>(
-        `SELECT status FROM payroll_runs WHERE id=$1 AND company_id=$2 FOR UPDATE`,
-        [id, companyId],
-      );
-      if (!run.rows.length) {
-        await client.query('ROLLBACK');
-        return sendError(reply, 404, 'مسير الرواتب غير موجود', 'NOT_FOUND');
-      }
-      if (run.rows[0].status !== 'DRAFT') {
-        await client.query('ROLLBACK');
-        return sendError(reply, 400, 'لا يمكن تعديل بنود الراتب إلا في مسير مسودة', 'INVALID_STATE');
-      }
-      const line = await client.query<{ base_salary: string; allowances: string; deductions: string }>(
-        `SELECT base_salary, allowances, deductions FROM payroll_run_lines
-          WHERE id=$1 AND payroll_run_id=$2 AND company_id=$3 FOR UPDATE`,
-        [lineId, id, companyId],
-      );
-      if (!line.rows.length) {
-        await client.query('ROLLBACK');
-        return sendError(reply, 404, 'سطر الراتب غير موجود', 'NOT_FOUND');
-      }
-
-      const prevItems = await client.query<{ kind: string; amount: string }>(
+  /**
+   * استبدال بنود سطر راتب في مسير مسودة وإعادة حساب السطر والمسير (مصدر واحد للمسار اليدوي والجماعي):
+   * يطرح أثر البنود القديمة ويضيف الجديدة، ويربط كل قسط سلفة ببند واحد فلا يُخصم مرتين. لا يلمس القيود.
+   */
+  async function replaceLineItems(
+    client: import('pg').PoolClient, companyId: string, userId: string, id: string, lineId: string,
+    line: { rows: Array<{ base_salary: string; allowances: string; deductions: string }> },
+    items: Array<z.infer<typeof payrollItemSchema>>,
+  ) {
+    const prevItems = await client.query<{ kind: string; amount: string }>(
         `SELECT kind, amount FROM payroll_run_line_items WHERE payroll_run_line_id=$1 AND company_id=$2`,
         [lineId, companyId],
       );
@@ -1465,6 +1433,51 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
          WHERE r.id=$1 AND r.company_id=$2`,
         [id, companyId],
       );
+    return updated;
+  }
+
+  // TASK 011 (بشير): استبدال بنود تفصيل سطر راتب في مسير مسودة، وإعادة حساب السطر
+  // والمسير من القيم الحالية بطرح أثر البنود القديمة وإضافة الجديدة (لا تكرار احتساب).
+  // لا يلمس القيود: الترحيل يقرأ allowances/deductions كما هما.
+  app.put('/runs/:id/lines/:lineId/items', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!requirePermission(req.user, 'payroll.manage')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
+    const { companyId, sub: userId } = req.user!;
+    const { id, lineId } = req.params as { id: string; lineId: string };
+    const parsed = z.object({ items: z.array(payrollItemSchema).max(50) }).safeParse(req.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, parsed.error.issues[0]?.message || ArabicErrors.validation, 'VALIDATION');
+    }
+    const items = parsed.data.items;
+    const noteError = validatePayrollItems(items);
+    if (noteError) return sendError(reply, 400, noteError, 'VALIDATION');
+
+    const pool = getPool();
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const run = await client.query<{ status: string }>(
+        `SELECT status FROM payroll_runs WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+        [id, companyId],
+      );
+      if (!run.rows.length) {
+        await client.query('ROLLBACK');
+        return sendError(reply, 404, 'مسير الرواتب غير موجود', 'NOT_FOUND');
+      }
+      if (run.rows[0].status !== 'DRAFT') {
+        await client.query('ROLLBACK');
+        return sendError(reply, 400, 'لا يمكن تعديل بنود الراتب إلا في مسير مسودة', 'INVALID_STATE');
+      }
+      const line = await client.query<{ base_salary: string; allowances: string; deductions: string }>(
+        `SELECT base_salary, allowances, deductions FROM payroll_run_lines
+          WHERE id=$1 AND payroll_run_id=$2 AND company_id=$3 FOR UPDATE`,
+        [lineId, id, companyId],
+      );
+      if (!line.rows.length) {
+        await client.query('ROLLBACK');
+        return sendError(reply, 404, 'سطر الراتب غير موجود', 'NOT_FOUND');
+      }
+
+      const updated = await replaceLineItems(client, companyId, userId, id, lineId, line, items);
       await client.query('COMMIT');
       return reply.send({
         ok: true,
@@ -2096,6 +2109,52 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       [lineId, id, companyId],
     );
     return reply.send({ ok: true, data: rows.rows });
+  });
+
+  // خصم كل الأقساط المستحقة حتى شهر المسير لكل موظفي المسير دفعة واحدة (مسير مسودة فقط). كل قسط يُربط ببند واحد
+  // فلا يتكرر خصمه، ومن عُدّلت بنوده يدوياً تُحفظ بنوده وتُضاف إليها الأقساط الناقصة فقط.
+  app.post('/runs/:id/apply-due-installments', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!requirePermission(req.user, 'payroll.manage')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
+    const { companyId, sub: userId } = req.user!;
+    const { id } = req.params as { id: string };
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const run = await client.query<{ status: string }>(`SELECT status FROM payroll_runs WHERE id=$1 AND company_id=$2 FOR UPDATE`, [id, companyId]);
+      if (!run.rows.length) { await client.query('ROLLBACK'); return sendError(reply, 404, 'مسير الرواتب غير موجود', 'NOT_FOUND'); }
+      if (run.rows[0].status !== 'DRAFT') { await client.query('ROLLBACK'); return sendError(reply, 400, 'لا يمكن تعديل بنود الراتب إلا في مسير مسودة', 'INVALID_STATE'); }
+      const lines = await client.query<{ id: string }>(`SELECT id FROM payroll_run_lines WHERE payroll_run_id=$1 AND company_id=$2 ORDER BY id`, [id, companyId]);
+      let linesTouched = 0, installments = 0, total = 0;
+      for (const l of lines.rows) {
+        const due = await client.query<{ id: string; installment_no: number; amount: string; advance_no: string; installment_count: number }>(
+          `SELECT ai.id, ai.installment_no, ai.amount::text AS amount, a.advance_no, a.installment_count
+             FROM payroll_run_lines pl
+             JOIN payroll_runs r ON r.id = pl.payroll_run_id AND r.company_id = pl.company_id
+             JOIN advance_installments ai ON ai.employee_id = pl.employee_id AND ai.company_id = pl.company_id
+             JOIN payroll_employee_advances a ON a.id = ai.advance_id
+            WHERE pl.id=$1 AND pl.payroll_run_id=$2 AND pl.company_id=$3 AND ai.status='PENDING'
+              AND (ai.due_year * 100 + ai.due_month) <= (r.period_year * 100 + r.period_month)
+              AND NOT EXISTS (SELECT 1 FROM payroll_run_line_items i WHERE i.installment_id = ai.id)
+            ORDER BY ai.due_year, ai.due_month, ai.installment_no`, [l.id, id, companyId]);
+        if (!due.rows.length) continue;
+        const existing = await client.query<{ kind: string; amount: string; note: string | null; installment_id: string | null }>(
+          `SELECT kind, amount::text AS amount, note, installment_id::text AS installment_id FROM payroll_run_line_items WHERE payroll_run_line_id=$1 AND company_id=$2 ORDER BY created_at`, [l.id, companyId]);
+        const items = [
+          ...existing.rows.map((r) => ({ kind: r.kind, amount: Number(r.amount), note: r.note ?? undefined, installmentId: r.installment_id ?? undefined })),
+          ...due.rows.map((d) => ({ kind: 'ADVANCE_INSTALLMENT', amount: Number(d.amount), note: `قسط ${d.installment_no}/${d.installment_count} — سلفة ${d.advance_no}`, installmentId: d.id })),
+        ];
+        const lineRow = await client.query<{ base_salary: string; allowances: string; deductions: string }>(`SELECT base_salary, allowances, deductions FROM payroll_run_lines WHERE id=$1 AND payroll_run_id=$2 AND company_id=$3 FOR UPDATE`, [l.id, id, companyId]);
+        await replaceLineItems(client, companyId, userId, id, l.id, lineRow, items as never);
+        linesTouched += 1; installments += due.rows.length; total += due.rows.reduce((a, d) => a + Number(d.amount), 0);
+      }
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data: { linesTouched, installments, totalAmount: Math.round(total * 100) / 100 } });
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      const err = e as { code?: string; message?: string };
+      if (err.code === 'VALIDATION') return sendError(reply, 400, err.message || ArabicErrors.validation, 'VALIDATION');
+      throw e;
+    } finally { client.release(); }
   });
 
   // ───── تسوية أرصدة الإجازات ─────

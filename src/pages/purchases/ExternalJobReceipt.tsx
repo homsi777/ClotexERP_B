@@ -293,6 +293,9 @@ export const ExternalJobReceipt = () => {
             <div><span className="text-slate-500">{t('processingNew.stageStepTitle')}: </span><strong>{job.fabric_stage === 'RAW' ? t('processingNew.stageRaw') : t('processingNew.stageFinished')}</strong></div>
             <div><span className="text-slate-500">{t('processingNew.preparationTypeLabel')}: </span><strong>{job.preparation_type_name || '—'}</strong></div>
             <div><span className="text-slate-500">{t('processingNew.sourceWarehouseLabel')}: </span><strong>{job.source_warehouse_name || '—'}</strong></div>
+            {job.expected_shrinkage_percent != null && job.expected_shrinkage_percent !== '' && (
+              <div data-testid="expected-shrinkage-internal"><span className="text-slate-500">نسبة الخيسان المتوقعة (داخلية — لا تُطبع): </span>{Number(job.expected_shrinkage_percent)}%</div>
+            )}
             {job.process_description && (
               <div className="sm:col-span-2"><span className="text-slate-500">{t('processingNew.processDescriptionLabel')}: </span>{job.process_description}</div>
             )}

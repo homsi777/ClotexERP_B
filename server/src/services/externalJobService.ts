@@ -752,6 +752,8 @@ const processingCreateSchema = z.object({
   dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
   sourceWarehouseId: z.string().uuid(),
   processDescription: z.string().optional().nullable(),
+  /** نسبة الخيسان المتوقعة % — داخلية، لا تُطبع. */
+  expectedShrinkagePercent: z.number().min(0).max(100).nullable().optional(),
   notes: z.string().optional().nullable(),
   rollIds: z.array(z.string().uuid()).min(1),
   // الورقة العامة (ملاحظة بشير): العرض ووزن المتر المربع خام/محضّر — اختيارية.
@@ -906,8 +908,8 @@ export async function createProcessingExternalJob(
        company_id, job_no, supplier_id, sent_date, notes, document_status,
        job_kind, fabric_stage, preparation_type_id, source_warehouse_id,
        supplier_order_no, process_description, created_by_user_id,
-       raw_width_cm, finished_width_cm, raw_gsm, finished_gsm, due_date, qty_unit
-     ) VALUES ($1,$2,$3,current_date,$4,'CONFIRMED','PROCESSING',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+       raw_width_cm, finished_width_cm, raw_gsm, finished_gsm, due_date, qty_unit, expected_shrinkage_percent
+     ) VALUES ($1,$2,$3,current_date,$4,'CONFIRMED','PROCESSING',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
      RETURNING id`,
     [
       companyId,
@@ -926,6 +928,7 @@ export async function createProcessingExternalJob(
       input.finishedGsm ?? null,
       input.dueDate ?? null,
       rollsRes.rows[0]?.entry_basis === 'WEIGHT' ? 'KG' : 'M',
+      input.expectedShrinkagePercent ?? null,
     ],
   );
   const jobId = ins.rows[0].id;
@@ -970,6 +973,7 @@ const processingEditSchema = z.object({
   processDescription: z.string().optional().nullable(),
   notes: z.string().optional().nullable(),
   preparationTypeId: z.string().uuid().optional(),
+  expectedShrinkagePercent: z.number().min(0).max(100).nullable().optional(),
 });
 
 export async function editProcessingExternalJob(
@@ -1020,6 +1024,7 @@ export async function editProcessingExternalJob(
      SET process_description = COALESCE($3, process_description),
          notes = COALESCE($4, notes),
          preparation_type_id = COALESCE($5, preparation_type_id),
+         expected_shrinkage_percent = CASE WHEN $6::boolean THEN $7::numeric ELSE expected_shrinkage_percent END,
          updated_at = now()
      WHERE id=$1 AND company_id=$2`,
     [
@@ -1028,6 +1033,8 @@ export async function editProcessingExternalJob(
       input.processDescription !== undefined ? cleanText(input.processDescription) || null : null,
       input.notes !== undefined ? cleanText(input.notes) || null : null,
       input.preparationTypeId ?? null,
+      input.expectedShrinkagePercent !== undefined,
+      input.expectedShrinkagePercent ?? null,
     ],
   );
 

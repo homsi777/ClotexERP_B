@@ -143,6 +143,14 @@ test('hr development: wage structure, dated wage change, leave approval, month d
     assert.deepEqual([line1.cash_amount_effective, line1.bank_amount_effective], [6000, 4000], 'تقسيم موظف التقسيم: 4000 بنك والباقي نقد');
     const dues = (await call('GET', `/api/payroll/runs/${runId}/lines/${line1.id}/due-installments`)).json().data;
     assert.equal(dues.length, 1, 'قسط نوفمبر فقط مستحق');
+    // خصم الأقساط المستحقة لكل المسير دفعة واحدة: مرة واحدة فقط، لا تكرار عند إعادة الضغط
+    const bulk1 = await call('POST', `/api/payroll/runs/${runId}/apply-due-installments`, {});
+    assert.equal(bulk1.statusCode, 200, bulk1.body);
+    assert.deepEqual([bulk1.json().data.installments, bulk1.json().data.totalAmount, bulk1.json().data.linesTouched], [1, 1000, 1]);
+    assert.equal(Number((await q('SELECT deductions FROM payroll_run_lines WHERE id=$1', [line1.id]))[0].deductions), 1000, 'خُصم القسط من السطر');
+    const bulk2 = await call('POST', `/api/payroll/runs/${runId}/apply-due-installments`, {});
+    assert.equal(bulk2.json().data.installments, 0, 'لا يُخصم القسط مرتين');
+    assert.equal(Number((await q('SELECT deductions FROM payroll_run_lines WHERE id=$1', [line1.id]))[0].deductions), 1000);
     const putItems = (items: unknown[]) => call('PUT', `/api/payroll/runs/${runId}/lines/${line1.id}/items`, { items });
     assert.equal((await putItems([{ kind: 'ADVANCE_INSTALLMENT', amount: 1000 }])).statusCode, 400, 'القسط بلا ربط مرفوض');
     assert.equal((await putItems([{ kind: 'ADVANCE_INSTALLMENT', amount: 1000, installmentId: dues[0].id }, { kind: 'SERVICE_PRORATION_DEDUCTION', amount: 10 }])).statusCode, 200);

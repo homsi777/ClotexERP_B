@@ -2058,8 +2058,16 @@ export async function voidPurchaseInvoice(
   }
 
   // استلام المواد التشغيلية التلقائي عند الاعتماد: يُعكس من المستودع التشغيلي (وإلا فالمادة صُرفت ولا يمكن الإلغاء)
+  // N-0065: كل استلام فعّال للفاتورة (تلقائي أو يدوي من شاشة استلام المشتريات) يُعكس بنفس القاعدة؛ دفعات الخيط المستلمة
+  // لا تُعكس هنا فيُمنع الإلغاء بدل ترك مخزون خيط بلا فاتورة.
+  const yarnReceived = await client.query(
+    `SELECT 1 FROM purchase_receipts r JOIN purchase_receipt_lines l ON l.receipt_id=r.id AND l.company_id=r.company_id
+      WHERE r.company_id=$1 AND r.invoice_id=$2 AND r.status='RECEIVED' AND cardinality(l.yarn_lot_ids) > 0 LIMIT 1`, [companyId, invoiceId]);
+  if (yarnReceived.rows.length) {
+    throw Object.assign(new Error('لا يمكن إلغاء الفاتورة — استُلمت منها دفعات خيط عبر استلام المشتريات؛ عالج دفعات الخيط أولاً'), { code: 'INVALID_STATE' });
+  }
   const autoRecs = await client.query<{ id: string; receipt_no: string }>(
-    `SELECT id, receipt_no FROM purchase_receipts WHERE company_id=$1 AND invoice_id=$2 AND status='RECEIVED' AND notes LIKE 'استلام تلقائي عند اعتماد الفاتورة%' FOR UPDATE`,
+    `SELECT id, receipt_no FROM purchase_receipts WHERE company_id=$1 AND invoice_id=$2 AND status='RECEIVED' FOR UPDATE`,
     [companyId, invoiceId]);
   for (const rec of autoRecs.rows) {
     const rls = await client.query<{ catalog_item_id: string; operating_warehouse_id: string; quantity: string; unit: string }>(

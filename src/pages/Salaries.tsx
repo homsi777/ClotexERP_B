@@ -25,7 +25,7 @@ import {
   UserCheck,
   Wallet,
 } from 'lucide-react';
-import {
+import { applyDueInstallmentsToRun,
   createPayrollEmployee,
   createEmployeeAdvance,
   listPayrollEmployees,
@@ -410,6 +410,19 @@ export const Salaries = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load]);
 
+  const handleApplyInstallments = useCallback(async (run: PayrollRunDto) => {
+    if (!window.confirm('خصم كل أقساط السلف المستحقة حتى شهر هذا المسير من رواتب موظفيه؟ (لا يُخصم أي قسط مرتين، ويمكن تعديل البنود بعدها).')) return;
+    try {
+      const res = await applyDueInstallmentsToRun(run.id);
+      const d = res.data;
+      window.alert(d.installments ? `أُضيف ${d.installments} قسط لـ ${d.linesTouched} موظف بإجمالي ${d.totalAmount}` : 'لا أقساط مستحقة جديدة لهذا المسير');
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'تعذّر خصم الأقساط');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [load]);
+
   const handleReviewRun = useCallback(async (run: PayrollRunDto) => {
     setReviewingRunId(run.id);
     try {
@@ -711,6 +724,16 @@ export const Salaries = () => {
                     >
                       {reviewingRunId === run.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
                       مراجعة المسير
+                    </button>
+                  )}
+                  {run.status === 'DRAFT' && hasPermission('payroll.manage') && (
+                    <button
+                      type="button"
+                      onClick={() => void handleApplyInstallments(run)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                      title="يخصم كل الأقساط المستحقة حتى شهر المسير دفعة واحدة"
+                    >
+                      خصم أقساط السلف المستحقة
                     </button>
                   )}
                   {run.status === 'DRAFT' && hasPermission('payroll.approve') && (

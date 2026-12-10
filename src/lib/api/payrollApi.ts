@@ -627,3 +627,11 @@ export async function advanceAction(advanceId: string, action: 'review' | 'appro
 export async function disburseAdvance(advanceId: string, payload: { cashboxId: string; paymentDate?: string | null; exchangeRateToUsd?: number }) {
   return apiFetch<{ ok: boolean }>(`/api/payroll/advances/${encodeURIComponent(advanceId)}/disburse`, { method: 'POST', body: JSON.stringify(payload) });
 }
+
+/** خصم كل الأقساط المستحقة حتى شهر المسير لكل موظفيه دفعة واحدة (مسير مسودة). لا يُخصم القسط مرتين. */
+export async function applyDueInstallmentsToRun(runId: string) {
+  return apiFetch<{ ok: boolean; data: { linesTouched: number; installments: number; totalAmount: number } }>(
+    `/api/payroll/runs/${encodeURIComponent(runId)}/apply-due-installments`,
+    { method: 'POST', body: JSON.stringify({}) },
+  );
+}

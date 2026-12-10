@@ -100,6 +100,18 @@ test('unified flows: price visibility for a limited warehouse account, raw خا�
     // الحجوزات: بلا مبالغ لموظف المخزن
     const resList = await call(T.wk, 'GET', '/api/stock-reservations');
     assert.ok(!/total|price|amount/i.test(resList.body.replace(/"totalAmount"/g, '')), 'لا أسعار بقائمة الحجوزات لموظف المخزن');
+    // ───── 5) N-0201: نقل التوب بين مستودعين من نوعين مختلفين ─────
+    const whFin = randomUUID();
+    await q("INSERT INTO warehouses(id,company_id,code,name,fabric_stage) VALUES ($1,$2,'WF','مستودع الجاهز','FINISHED')", [whFin, co]);
+    await q("UPDATE warehouses SET fabric_stage='RAW' WHERE id=$1", [wh]);
+    const tRoll = (await q("SELECT id FROM fabric_rolls WHERE company_id=$1 AND barcode='0000101'", [co]))[0].id as string;
+    const tBody = (extra: Record<string, unknown> = {}) => ({ fromWarehouseId: wh, toWarehouseId: whFin, clientRequestId: randomUUID(), lines: [{ fabricRollId: tRoll, quantity: 1 }], ...extra });
+    const tNo = await call(token, 'POST', '/api/inventory/transfers', tBody());
+    assert.equal(tNo.statusCode, 409, tNo.body); assert.match(tNo.body, /STAGE_MISMATCH|نوع القماش/);
+    const tNoWk = await call(T.wk, 'POST', '/api/inventory/transfers', tBody({ confirmStageMismatch: true }));
+    assert.notEqual(tNoWk.statusCode, 201, 'التأكيد لا يُحترم لمن لا يملك صلاحية التصنيف');
+    const tOk = await call(token, 'POST', '/api/inventory/transfers', tBody({ confirmStageMismatch: true }));
+    assert.equal(tOk.statusCode, 201, 'مع التأكيد بصلاحية: ' + tOk.body);
     await app.close(); setPoolOverrideForTests(null as never);
     await db.query('ROLLBACK');
   } finally { await db.end(); }

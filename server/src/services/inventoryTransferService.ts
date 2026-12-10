@@ -58,6 +58,24 @@ export async function lockTransferRolls(client: PoolClient, companyId: string, d
   return result.rows;
 }
 
+/**
+ * N-0201: نقل خامة خام إلى مستودع «جاهز» (أو العكس) يُرفض 409 STAGE_MISMATCH ما لم يُؤكَّد صراحةً بصلاحية التصنيف
+ * (confirmStageMismatch يمرّره المسار فقط لمن يملك الصلاحية). مستودع غير مصنَّف أو خامة بلا نوع ⇒ لا قيد.
+ */
+export async function assertTransferStage(client: PoolClient, companyId: string, d: TransferInput) {
+  if (d.confirmStageMismatch) return;
+  const dest = await client.query<{ fabric_stage: string | null; name: string }>('SELECT fabric_stage, name FROM warehouses WHERE id=$1 AND company_id=$2', [d.toWarehouseId, companyId]);
+  const destStage = dest.rows[0]?.fabric_stage ?? null;
+  if (destStage !== 'RAW' && destStage !== 'FINISHED') return;
+  const bad = await client.query<{ barcode: string }>(
+    `SELECT r.barcode FROM fabric_rolls r JOIN fabric_items i ON i.id=r.item_id AND i.company_id=r.company_id
+      WHERE r.company_id=$1 AND r.id=ANY($2::uuid[]) AND i.fabric_stage IN ('RAW','FINISHED') AND i.fabric_stage <> $3 ORDER BY r.barcode LIMIT 5`,
+    [companyId, d.lines.map((l) => l.fabricRollId), destStage]);
+  if (bad.rows.length) {
+    throw new TransferError(`نوع القماش لا يطابق نوع مستودع الوجهة «${dest.rows[0].name}» (${destStage === 'RAW' ? 'خام' : 'جاهز'}) للأتواب: ${bad.rows.map((r) => r.barcode).join('، ')} — يلزم تأكيد بصلاحية التصنيف`, 'STAGE_MISMATCH', 409);
+  }
+}
+
 async function lockDocument(client: PoolClient, companyId: string, id: string) {
   const result = await client.query('SELECT * FROM inventory_transfers WHERE id=$1 AND company_id=$2 FOR UPDATE', [id, companyId]);
   if (!result.rows.length) throw new TransferError('المناقلة غير موجودة', 'NOT_FOUND', 404);
@@ -100,6 +118,7 @@ export async function saveTransfer(client: PoolClient, companyId: string, userId
   }
   await validateTransferWarehouses(client, companyId, d);
   await lockTransferRolls(client, companyId, d);
+  await assertTransferStage(client, companyId, d);
   const date = d.transferDate ?? todayYmd();
   let row;
   if (id) {

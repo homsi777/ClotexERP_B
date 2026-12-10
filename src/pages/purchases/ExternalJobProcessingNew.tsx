@@ -32,7 +32,8 @@ export const ExternalJobProcessingNew = () => {
   const [query] = useSearchParams();
   const manufacturing=query.get('from')==='manufacturing';
   const back=manufacturing?'/manufacturing?section=external':'/purchases/external-jobs';
-  const [previousJobId, setPreviousJobId] = useState(query.get('previousJobId') || '');
+  // TASK 002: خيار «ربط مرحلة تشغيل سابقة» أُزيل بالكامل (البيانات التاريخية بلا تغيير).
+  const previousJobId = '';
   const [reworkKind, setReworkKind] = useState<ReworkKind | ''>(query.get('rework') === '1' ? 'FREE_REDO' : '');
   const [reworkReason, setReworkReason] = useState('');
   const { showToast } = useToast();
@@ -51,6 +52,7 @@ export const ExternalJobProcessingNew = () => {
   const [sourceWarehouseId, setSourceWarehouseId] = useState('');
 
   const [processDescription, setProcessDescription] = useState('');
+  const [expectedShrinkage, setExpectedShrinkage] = useState('');
   const [notes, setNotes] = useState('');
 
   const [rollQuery, setRollQuery] = useState('');
@@ -249,6 +251,7 @@ export const ExternalJobProcessingNew = () => {
         dueDate: pickerVal.dueDate || null,
         sourceWarehouseId,
         processDescription: processDescription.trim() || null,
+        expectedShrinkagePercent: expectedShrinkage.trim() === '' ? null : Math.min(100, Math.max(0, Number(expectedShrinkage) || 0)),
         notes: notes.trim() || null,
         rollIds: selectedRolls.map((r) => r.id),
         lineReferences: selectedRolls.flatMap(r => references[r.id] ? [references[r.id]] : []),
@@ -282,14 +285,6 @@ export const ExternalJobProcessingNew = () => {
         </div>
       </div>
 
-      <label className="block border rounded p-3">{lifecycleT('lifecycle.linkPrevious')}<input className="block w-full border rounded p-2" value={previousJobId} onChange={e => setPreviousJobId(e.target.value)} placeholder={lifecycleT('lifecycle.previousId')} />
-      </label>
-
-      {previousJobId.trim() && (
-        <ExternalReworkPanel previousJobId={previousJobId.trim()} kind={reworkKind} reason={reworkReason} onKind={setReworkKind} onReason={setReworkReason}
-          onJob={(j) => { setSupplierId((cur) => cur || j.supplier_id); if (j.fabric_stage) setFabricStage((cur) => cur ?? j.fabric_stage); }}
-          onAdd={(rs) => { rs.forEach((r) => setSelectedRolls((prev) => (prev.some((x) => x.id === r.id) ? prev : [...prev, r]))); if (rs[0]?.warehouse_id) setSourceWarehouseId((cur) => cur || rs[0].warehouse_id); }} />
-      )}
 
       {/* Step 1: stage */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5">
@@ -392,6 +387,17 @@ export const ExternalJobProcessingNew = () => {
                 placeholder={t('processingNew.processDescriptionPlaceholder')}
                 className="w-full p-2.5 bg-white border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 resize-none"
               />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-bold text-slate-700">نسبة الخيسان المتوقعة % <span className="font-normal text-slate-400">(اختياري)</span></label>
+              <input
+                type="number" min={0} max={100} step="0.01" inputMode="decimal"
+                value={expectedShrinkage}
+                onChange={(e) => setExpectedShrinkage(e.target.value)}
+                data-testid="expected-shrinkage"
+                className="w-full p-2.5 bg-white border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+              <p className="text-xs text-slate-500">معلومة داخلية للمقارنة مع إجمالي أمتار الإرسالية عند الاستلام؛ لا تظهر في كشف الإرسالية ولا تخصم مخزوناً ولا تُنشئ تسوية مالية.</p>
             </div>
             <div className="space-y-1.5">
               <label className="text-sm font-bold text-slate-700">{t('processingNew.notesLabel')}</label>

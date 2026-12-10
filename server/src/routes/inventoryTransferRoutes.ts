@@ -1,3 +1,4 @@
+import { canTaxonomy } from './fabricTaxonomyRoutes.js';
 import { commercialItemCodeSql } from '../utils/commercialItemCode.js';
 import { transferBodySchema } from '../services/inventoryTransferValidation.js';
 import type { FastifyError, FastifyPluginAsync } from 'fastify';
@@ -194,7 +195,7 @@ export const inventoryTransferRoutes: FastifyPluginAsync = async (app) => {
       }
       const parsed = action === 'create' || action === 'update' ? transferBodySchema.safeParse(req.body) : null;
       if (parsed && !parsed.success) return sendError(reply, 400, parsed.error.issues[0]?.message ?? ArabicErrors.validation, 'VALIDATION');
-      const input = parsed?.success ? parsed.data : undefined;
+      const input = parsed?.success ? { ...parsed.data, confirmStageMismatch: parsed.data.confirmStageMismatch === true && canTaxonomy(req.user, 'edit') } : undefined;
       const confirmation = action === 'confirm' ? z.object({ expectedUpdatedAt: z.string().datetime().optional() }).safeParse(req.body ?? {}) : null;
       if (confirmation && !confirmation.success) return sendError(reply, 400, 'بيانات مراجعة المناقلة غير صالحة', 'VALIDATION');
       const expectedUpdatedAt = confirmation?.success ? confirmation.data.expectedUpdatedAt : undefined;

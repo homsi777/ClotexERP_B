@@ -8,6 +8,8 @@ export const transferBodySchema = z.object({
   transferDate: z.string().date('تاريخ المناقلة غير صالح').optional(),
   notes: z.string().nullable().optional(),
   clientRequestId: z.string().uuid('معرّف الطلب غير صالح').toLowerCase().optional(),
+  /** تأكيد اختلاف نوع القماش عن نوع مستودع الوجهة — يُحترم فقط لمن يملك صلاحية التصنيف (يفرضه المسار). */
+  confirmStageMismatch: z.boolean().optional(),
   lines: z.array(z.object({
     fabricRollId: z.string().uuid('معرّف الرولة غير صالح').toLowerCase(),
     quantity: z.coerce.number().refine((n): boolean => n === 1, 'يجب نقل الرولة كاملة (الكمية = 1)').default(1),

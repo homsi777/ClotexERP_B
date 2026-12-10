@@ -86,6 +86,8 @@ export async function createInventoryTransfer(payload: {
   toLocationId?: string | null;
   transferDate?: string;
   notes?: string | null;
+  /** تأكيد اختلاف نوع القماش (خام/جاهز) عن مستودع الوجهة — يُحترم فقط لمن يملك صلاحية التصنيف. */
+  confirmStageMismatch?: boolean;
   lines: { fabricRollId: string; quantity?: number; barcode?: string | null; notes?: string | null }[];
 }) {
   return apiFetch<{ ok: boolean; data: InventoryTransferRow }>('/api/inventory/transfers', {

@@ -189,6 +189,8 @@ function createFakeDb() {
       return { rows: [] };
     }
 
+    // فحص تعليق الجودة (inspection_hold_ref) أُضيف لاحقاً: لا تعليق على أتواب هذه الاختبارات.
+    if (sql.includes('inspection_hold_ref')) return { rows: [] };
     if(sql.startsWith('select 1 from manufacturing_cost_closures')&&sql.includes('manufacturing_external_cost_shares'))return {rows:[]};
     throw new Error(`Unhandled fake query: ${sql}`);
   };
