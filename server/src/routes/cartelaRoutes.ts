@@ -5,6 +5,7 @@ import { authenticateRequest } from '../middleware/auth.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { allocateCartelaSerialNo, resolveCartelaSerialNo, validateManualCartelaSerialNo } from '../services/cartelaSerialService.js';
+import { TreeColorError, addTreeColorsToCartela, computeTreeColorSuggestions, linkCartelaToTree, treeColorSummary } from '../services/cartelaTreeColorService.js';
 import { SiblingError, cloneCartelaToSiblings, listSiblingColors } from '../services/cartelaSiblingService.js';
 import { upsertFabricItemCartelaSpecs } from '../services/fabricItemCartelaSpecsService.js';
 import { cleanCartelaDesignNo } from '../utils/cartelaDesignNo.js';
@@ -684,6 +685,56 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
   });
 
   // فهرس كل ألوان الكارتيلات (جدول بحث + شجرة): ما يُعرض هنا = الألوان الفرعية لكل الكارتيلات بالفرع.
+  // ───── المرحلة 2: اقتراح/إضافة الألوان الفرعية من شجرة التصنيفات (مصدر واحد لكل الشاشات) ─────
+  const treeErr = (reply: import('fastify').FastifyReply, err: unknown) => {
+    if (err instanceof TreeColorError) { sendError(reply, err.code === 'NOT_FOUND' ? 404 : err.code === 'CONFLICT' ? 409 : 400, err.message, err.code); return true; }
+    return false;
+  };
+  app.get('/color-suggestions-summary', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    return reply.send({ ok: true, data: await treeColorSummary(getPool(), companyId) });
+  });
+  app.get('/:cartelaId/color-suggestions', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const { cartelaId } = req.params as { cartelaId: string };
+    if (!z.string().uuid().safeParse(cartelaId).success) return sendError(reply, 400, 'معرّف غير صالح', 'VALIDATION');
+    try { return reply.send({ ok: true, data: await computeTreeColorSuggestions(getPool(), companyId, cartelaId) }); }
+    catch (err) { if (treeErr(reply, err)) return reply; throw err; }
+  });
+  app.post('/:cartelaId/color-suggestions', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const { cartelaId } = req.params as { cartelaId: string };
+    const body = z.object({ categoryIds: z.array(z.string().uuid()).min(1).max(200) }).safeParse(req.body);
+    if (!z.string().uuid().safeParse(cartelaId).success || !body.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const data = await addTreeColorsToCartela(client, companyId, cartelaId, body.data.categoryIds);
+      await client.query('COMMIT');
+      return reply.status(201).send({ ok: true, data });
+    } catch (err) {
+      await client.query('ROLLBACK');
+      if (treeErr(reply, err)) return reply;
+      throw err;
+    } finally { client.release(); }
+  });
+  app.post('/:cartelaId/link-tree', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const { cartelaId } = req.params as { cartelaId: string };
+    if (!z.string().uuid().safeParse(cartelaId).success) return sendError(reply, 400, 'معرّف غير صالح', 'VALIDATION');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const data = await linkCartelaToTree(client, companyId, cartelaId);
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data });
+    } catch (err) {
+      await client.query('ROLLBACK');
+      if (treeErr(reply, err)) return reply;
+      throw err;
+    } finally { client.release(); }
+  });
+
   app.get('/colors-index', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
     const search = String((req.query as Record<string, string>).search ?? '').trim();

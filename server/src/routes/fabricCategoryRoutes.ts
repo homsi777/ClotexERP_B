@@ -8,6 +8,7 @@ import { syncCategoryUpdateToMasterData } from '../services/syncCategoryToMaster
 import { syncCategoriesFromMaterials } from '../services/fabricCategorySyncService.js';
 import { checkCategoryNode } from '../services/fabricCategoryGuard.js';
 import { commercialItemCodeSql } from '../utils/commercialItemCode.js';
+import { operationalNodeSql } from '../utils/operationalNodeSql.js';
 import { parseFabricStage } from '../utils/fabricStageResolve.js';
 
 const categoryBody = z.object({
@@ -95,11 +96,7 @@ const toCode = (value: string, fallback: string) => {
   return cleaned || fallback;
 };
 
-/** operational node: active, not a technical code (IMP-/AUTO-), and no inactive/technical ancestor. */
-const OPERATIONAL_NODE_SQL = `(c.is_active AND c.name !~* '^(IMP|AUTO)-' AND NOT EXISTS (
-  WITH RECURSIVE up AS (SELECT x.parent_id AS pid FROM fabric_categories x WHERE x.id = c.id
-    UNION ALL SELECT p.parent_id FROM fabric_categories p JOIN up ON p.id = up.pid)
-  SELECT 1 FROM fabric_categories a JOIN up ON a.id = up.pid WHERE NOT a.is_active OR a.name ~* '^(IMP|AUTO)-'))`;
+const OPERATIONAL_NODE_SQL = operationalNodeSql('c');
 
 export const fabricCategoryRoutes: FastifyPluginAsync = async (app) => {
   app.post('/sync-from-materials', { preHandler: authenticateRequest }, async (req, reply) => {
