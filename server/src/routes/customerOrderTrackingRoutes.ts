@@ -2,6 +2,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
 import { sendError } from '../middleware/errorHandler.js';
+import { orderArrivals } from '../services/orderArrivalService.js';
 import { closeLineRemainder, listOrderLineTracking, orderLineTrackingLog, updateOrderLineTracking, STAGES, PRIORITIES } from '../services/customerOrderTrackingService.js';
 
 const bool = z.preprocess((v) => v === 'true' || v === '1' || v === true, z.boolean());
@@ -28,6 +29,13 @@ export const customerOrderTrackingRoutes: FastifyPluginAsync = async (app) => {
     if (!q.success) return sendError(reply, 400, 'مرشحات غير صالحة', 'VALIDATION');
     const db = await getPool().connect();
     try { return { ok: true, data: await listOrderLineTracking(db, req.user!, q.data) }; } finally { db.release(); }
+  });
+  // بضاعة متاحة مطابقة لبنود مفتوحة بحاجة لتأمين، مع توزيع مقترح (لا حجز تلقائي)
+  app.get('/arrivals', async (req, reply) => {
+    const q = z.object({ sinceDays: z.coerce.number().int().min(1).max(90).optional() }).safeParse(req.query);
+    if (!q.success) return sendError(reply, 400, 'مرشحات غير صالحة', 'VALIDATION');
+    const db = await getPool().connect();
+    try { return { ok: true, data: await orderArrivals(db, req.user!.companyId, q.data.sinceDays ?? 7) }; } finally { db.release(); }
   });
   app.get('/tracking/lines/:lineId/log', async (req, reply) => {
     const { lineId } = req.params as { lineId: string };

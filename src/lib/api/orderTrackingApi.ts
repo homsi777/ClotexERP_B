@@ -57,3 +57,9 @@ export function closeLineRemainder(lineId: string, reason: string) {
     method: 'POST', body: JSON.stringify({ reason }),
   }).then((r) => r.data);
 }
+
+export interface ArrivalLine { lineId: string; orderId: string; orderNo: string; customerName: string; orderDate: string; agreedDeliveryDate: string | null; priority: string; remainingSupply: number; suggested: number }
+export interface ArrivalGroup { key: string; materialName: string; designCode: string; colorCode: string; colorName: string; unit: 'meter' | 'kg'; availableQty: number; availableRolls: number; newRolls: number; newQty: number; needQty: number; lines: ArrivalLine[] }
+export function fetchOrderArrivals(sinceDays = 7) {
+  return apiFetch<{ ok: boolean; data: ArrivalGroup[] }>(`/api/customer-orders/arrivals?sinceDays=${sinceDays}`).then((r) => r.data);
+}

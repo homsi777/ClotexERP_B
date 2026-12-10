@@ -11,12 +11,18 @@ const fail = (m: string, code = 'VALIDATION') => Object.assign(new Error(m), { c
 export interface AlertSettings { inactiveCustomerDays: number; slowStockDays: number; externalLateDays: number; draftAgeDays: number; chequeDueSoonDays: number; disabledTypes: string[]; /** تنبيهات اختيارية مطفأة افتراضياً ويفعّلها الفرع صراحةً */ enabledOptionalTypes: string[] }
 export const DEFAULT_ALERT_SETTINGS: AlertSettings = { inactiveCustomerDays: 60, slowStockDays: 90, externalLateDays: 30, draftAgeDays: 3, chequeDueSoonDays: 7, disabledTypes: [], enabledOptionalTypes: [] };
 import { treeColorSummary } from './cartelaTreeColorService.js';
+import { listOrderLineTracking } from './customerOrderTrackingService.js';
+import { orderArrivals } from './orderArrivalService.js';
+import type { JwtPayload } from '../middleware/auth.js';
 export const ALERT_TYPES: Array<{ type: string; label: string; dept: string; optional?: boolean }> = [
   { type: 'CHEQUE_OVERDUE', label: 'شيك متأخر التحصيل', dept: 'المالية' }, { type: 'CHEQUE_DUE_SOON', label: 'شيك يستحق قريباً', dept: 'المالية' },
   { type: 'CREDIT_LIMIT', label: 'تجاوز حد الائتمان', dept: 'المالية' }, { type: 'PROMISE_OVERDUE', label: 'تجاوز موعد التحصيل/السداد', dept: 'المالية' },
   { type: 'PRICING_WAITING', label: 'مستند بانتظار التسعير', dept: 'المشتريات والمبيعات' }, { type: 'DRAFT_STALE', label: 'مسودة فاتورة متأخرة', dept: 'المشتريات والمبيعات' },
   { type: 'ORDER_LATE', label: 'طلبية متأخرة', dept: 'المبيعات' }, { type: 'EXTERNAL_LATE', label: 'مصنعية خارجية متأخرة', dept: 'التصنيع' },
   { type: 'WORKORDER_LATE', label: 'أمر إنتاج متأخر', dept: 'التصنيع' }, { type: 'CARTELA_NEW_COLORS', label: 'ألوان جديدة بالتصنيفات غير مضافة للكارتيلة', dept: 'الكارتيلات' }, { type: 'TRANSFER_STALE', label: 'مناقلة معلّقة قديمة', dept: 'المخزون' },
+  { type: 'ORDER_STOCK_ARRIVAL', label: 'وصول بضاعة مطابقة لطلبية مفتوحة', dept: 'المرش' }, { type: 'ORDER_AT_RISK', label: 'احتمال تأخر تسليم بند', dept: 'المرش' },
+  { type: 'ORDER_STAGE_STALE', label: 'مرحلة بند لم تُحدَّث منذ مدة', dept: 'المرش' }, { type: 'ORDER_OUT_OF_TOLERANCE', label: 'كمية بند خارج السماحية', dept: 'المرش' },
+  { type: 'SAMPLE_PENDING', label: 'عينة تنتظر إجراءً', dept: 'العينات والتطوير' },
   // اختياري: تحديد المواقع غير إلزامي بالنظام، فعدم تحديد الموقع ليس خطأً ولا يمنع بيعاً أو حجزاً أو مناقلة.
   { type: 'NO_LOCATION', label: 'أتواب بلا موقع تخزين (معلوماتي، اختياري)', dept: 'المخزون', optional: true },
 ];
@@ -124,6 +130,35 @@ export async function computeAlerts(db: Db, companyId: string, s: AlertSettings)
     for (const r of (await treeColorSummary(db, companyId)).filter((x) => x.available > 0).slice(0, 100)) {
       out.push({ key: `CARTELA_NEW_COLORS:${r.cartelaId}`, type: 'CARTELA_NEW_COLORS', severity: 'LOW', title: `${r.available} لون جديد متاح للكارتيلة ${r.serialNo || r.title}`,
         detail: `${r.material || ''} ${r.dsan} — ${r.inStock} بالمخزون و${r.available - r.inStock} من شجرة التصنيفات فقط`.trim(), href: `/cartela/library?cartela=${r.cartelaId}&suggest=1` });
+    }
+  }
+  if (['ORDER_AT_RISK', 'ORDER_STAGE_STALE', 'ORDER_OUT_OF_TOLERANCE'].some(enabled)) {
+    const sys = { companyId, role: 'admin', permissions: [], sub: '' } as unknown as JwtPayload;
+    const rows = (await listOrderLineTracking(db as unknown as PoolClient, sys, { limit: 1000 })).rows;
+    const stale = Date.now() - 7 * 86400_000;
+    for (const r of rows) {
+      const where = `${r.materialName} ${r.colorName} — طلبية ${r.orderNo} (${r.customerName})`;
+      const href = `/orders?tab=tracking&q=${encodeURIComponent(String(r.orderNo))}`;
+      if (enabled('ORDER_AT_RISK') && r.atRisk) out.push({ key: `ORDER_AT_RISK:${r.lineId}`, type: 'ORDER_AT_RISK', severity: 'HIGH', title: `احتمال تأخر: ${where}`, detail: `التسليم ${r.agreedDeliveryDate} والجاهزية المتوقعة ${r.expectedReadyDate}`, href });
+      if (enabled('ORDER_STAGE_STALE') && r.stage !== 'NONE' && r.stage !== 'READY_IN_STOCK' && (r.remainingDelivery as number) > 0.0005 && r.updatedAt && new Date(String(r.updatedAt)).getTime() < stale)
+        out.push({ key: `ORDER_STAGE_STALE:${r.lineId}`, type: 'ORDER_STAGE_STALE', severity: 'LOW', title: `مرحلة لم تُحدَّث: ${where}`, detail: `آخر تحديث ${String(r.updatedAt).slice(0, 10)}`, href });
+      if (enabled('ORDER_OUT_OF_TOLERANCE') && r.outOfTolerance) out.push({ key: `ORDER_OUT_OF_TOLERANCE:${r.lineId}`, type: 'ORDER_OUT_OF_TOLERANCE', severity: 'MEDIUM', title: `كمية خارج السماحية: ${where}`, detail: `الفرق ${r.reservedDiff} (سماحية ${r.tolerancePct}%) — يحتاج اعتماداً`, href });
+    }
+  }
+  if (enabled('ORDER_STOCK_ARRIVAL')) {
+    for (const g of (await orderArrivals(db as unknown as PoolClient, companyId, 7)).filter((x) => x.newRolls > 0).slice(0, 100)) {
+      out.push({ key: `ORDER_STOCK_ARRIVAL:${g.key}`, type: 'ORDER_STOCK_ARRIVAL', severity: 'MEDIUM', title: `وصلت بضاعة مطابقة: ${g.materialName} ${g.colorName}`,
+        detail: `${g.newRolls} توب جديد (${Math.round(g.newQty)} ${g.unit === 'kg' ? 'كغ' : 'م'}) و${g.lines.length} بند مفتوح يحتاج ${Math.round(g.needQty)} — لا حجز تلقائي`, href: '/orders?tab=arrivals' });
+    }
+  }
+  if (enabled('SAMPLE_PENDING')) {
+    for (const r of await q<{ id: string; sample_no: string; status: string; party: string | null; follow_up_date: string | null }>(
+      `SELECT s.id,s.sample_no,s.status,COALESCE(c.name,s.prospect_name) AS party,s.follow_up_date::text FROM sample_requests s LEFT JOIN customers c ON c.id=s.customer_id
+        WHERE s.company_id=$1 AND ((s.status IN ('REGISTERED','TECH_REVIEW','COSTING','TRIAL','QC','AWAITING_DECISION','REVISION_REQUESTED') AND s.updated_at < now() - interval '3 days')
+           OR (s.status='NO_RESPONSE' AND s.follow_up_date <= current_date)) ORDER BY s.updated_at LIMIT 200`)) {
+      const label: Record<string, string> = { REGISTERED: 'بانتظار التحويل للتحليل', TECH_REVIEW: 'بانتظار التحليل', COSTING: 'بانتظار التسعير', TRIAL: 'بانتظار التنفيذ', QC: 'بانتظار الفحص',
+        AWAITING_DECISION: 'بانتظار اعتماد العميل', REVISION_REQUESTED: 'بانتظار إصدار معدّل', NO_RESPONSE: 'حان موعد متابعة العميل' };
+      out.push({ key: `SAMPLE_PENDING:${r.id}`, type: 'SAMPLE_PENDING', severity: 'LOW', title: `عينة ${r.sample_no}: ${label[r.status] ?? r.status}`, detail: r.party ?? '', href: `/samples?id=${r.id}` });
     }
   }
   if (enabled('TRANSFER_STALE')) {

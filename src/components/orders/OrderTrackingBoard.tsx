@@ -34,7 +34,7 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
   const [rows, setRows] = useState<TrackingRow[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(() => new URLSearchParams(window.location.search).get('q') ?? '');
   const [stage, setStage] = useState('');
   const [priority, setPriority] = useState('');
   const [kpi, setKpi] = useState('all');

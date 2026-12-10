@@ -22,6 +22,7 @@ import { useTranslation } from 'react-i18next';
 import { useStore } from '../../store/useStore';
 import type { Customer, CustomerOrder, CustomerOrderStatus, OrderTemplate, OrderTemplateLine } from '../../types';
 import { OrderTrackingBoard } from '../../components/orders/OrderTrackingBoard';
+import { OrderArrivalsPanel } from '../../components/orders/OrderArrivalsPanel';
 import { usePermissions } from '../../hooks/usePermissions';
 import { OrderDetailModal } from '../../components/orders/OrderDetailModal';
 import { OrderFormModal } from '../../components/orders/OrderFormModal';
@@ -44,7 +45,7 @@ import {
   updateCustomerOrderStatusApi,
 } from '../../lib/api/customerOrdersApi';
 
-type TabId = 'registry' | 'tracking' | 'templates';
+type TabId = 'registry' | 'tracking' | 'arrivals' | 'templates';
 
 const emptyTplLine = (): OrderTemplateLine => ({
   materialName: '',
@@ -74,7 +75,7 @@ export function CustomerOrdersPage() {
   const inventory = useStore((s) => s.inventory);
   const { showToast } = useToast();
 
-  const [tab, setTab] = useState<TabId>('registry');
+  const [tab, setTab] = useState<TabId>(['tracking', 'arrivals', 'templates'].includes(new URLSearchParams(window.location.search).get('tab') ?? '') ? (new URLSearchParams(window.location.search).get('tab') as TabId) : 'registry');
   const { has: hasPerm } = usePermissions();
   const [metadataOptions,setMetadataOptions] = useState<OrderMetadataOptions>({offices:[],employees:[],users:[]});
   const [orderPage,setOrderPage] = useState(1);
@@ -364,6 +365,19 @@ export function CustomerOrdersPage() {
         </button>
         <button
           type="button"
+          onClick={() => setTab('arrivals')}
+          data-testid="tab-arrivals"
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-t-lg text-sm font-bold transition ${
+            tab === 'arrivals'
+              ? 'bg-white border border-b-0 border-slate-200 text-indigo-700 shadow-sm'
+              : 'text-slate-500 hover:bg-slate-100/80'
+          }`}
+        >
+          <LayoutGrid className="w-4 h-4" />
+          وصول البضاعة
+        </button>
+        <button
+          type="button"
           onClick={() => setTab('templates')}
           className={`flex items-center gap-2 px-4 py-2.5 rounded-t-lg text-sm font-bold transition ${
             tab === 'templates'
@@ -554,6 +568,10 @@ export function CustomerOrdersPage() {
           canEdit={hasPerm('customers.manage')}
           onOpenOrder={(id) => { void getCustomerOrderApi(id).then(setDetailOrder).catch((e) => setError(String(e))); }}
         />
+      )}
+
+      {tab === 'arrivals' && (
+        <OrderArrivalsPanel onOpenOrder={(id) => { void getCustomerOrderApi(id).then(setDetailOrder).catch((e) => setError(String(e))); }} />
       )}
 
       {tab === 'templates' && (
