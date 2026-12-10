@@ -1,0 +1,232 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Eye, History, Pencil, Search, X } from 'lucide-react';
+import { useToast } from '../NonBlockingToast';
+import {
+  PRIORITY_LABELS, STAGE_LABELS, TRACKING_PRIORITIES, TRACKING_STAGES, fetchOrderLineTrackingLog, fetchOrderTracking,
+  updateOrderLineTracking, type TrackingFilters, type TrackingPriority, type TrackingRow, type TrackingStage,
+} from '../../lib/api/orderTrackingApi';
+
+const fmt = (n: number) => (Math.round(n * 100) / 100).toLocaleString('en-US');
+const unitLabel = (u: string) => (u === 'kg' ? 'كغ' : 'م');
+const FIELD_LABELS: Record<string, string> = {
+  stage: 'المرحلة', priority: 'الأولوية', stock_qty: 'من المخزون', manufacture_qty: 'للتصنيع',
+  agreed_delivery_date: 'موعد التسليم', expected_ready_date: 'الجاهزية المتوقعة',
+};
+const prettyValue = (field: string, v: string | null) => {
+  if (v == null) return '—';
+  if (field === 'stage') return STAGE_LABELS[v as TrackingStage] ?? v;
+  if (field === 'priority') return PRIORITY_LABELS[v as TrackingPriority] ?? v;
+  return v;
+};
+
+interface KpiDef { key: string; label: string; filter: Partial<TrackingFilters>; tone: string }
+const KPIS: KpiDef[] = [
+  { key: 'all', label: 'كل البنود المفتوحة', filter: {}, tone: 'text-slate-800' },
+  { key: 'manufacture', label: 'تحتاج تصنيعاً', filter: { needsManufacture: true }, tone: 'text-indigo-700' },
+  { key: 'awaiting', label: 'بانتظار الحجز', filter: { awaitingReservation: true }, tone: 'text-amber-700' },
+  { key: 'partly', label: 'جاهزة جزئياً', filter: { partlyReady: true }, tone: 'text-emerald-700' },
+  { key: 'overdue', label: 'متأخرة', filter: { overdue: true }, tone: 'text-rose-700' },
+];
+
+export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (orderId: string) => void }> = ({ canEdit, onOpenOrder }) => {
+  const { showToast } = useToast();
+  const [rows, setRows] = useState<TrackingRow[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [q, setQ] = useState('');
+  const [stage, setStage] = useState('');
+  const [priority, setPriority] = useState('');
+  const [kpi, setKpi] = useState('all');
+  const [counts, setCounts] = useState<Record<string, number>>({});
+  const [editing, setEditing] = useState<TrackingRow | null>(null);
+  const [logFor, setLogFor] = useState<TrackingRow | null>(null);
+
+  const filters = useMemo<TrackingFilters>(() => ({
+    q: q.trim() || undefined, stage: stage || undefined, priority: priority || undefined,
+    ...(KPIS.find((k) => k.key === kpi)?.filter ?? {}), limit: 500,
+  }), [q, stage, priority, kpi]);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const d = await fetchOrderTracking(filters);
+      setRows(d.rows); setTotal(d.total);
+    } catch (e) {
+      showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذر تحميل المتابعة' });
+    } finally { setLoading(false); }
+  }, [filters, showToast]);
+  useEffect(() => { void load(); }, [load]);
+
+  // أعداد المؤشرات (كل مؤشر استعلام خفيف limit=1 يعيد الإجمالي)
+  useEffect(() => {
+    let stale = false;
+    void Promise.all(KPIS.map((k) => fetchOrderTracking({ ...k.filter, limit: 1 }).then((d) => [k.key, d.total] as const).catch(() => [k.key, 0] as const)))
+      .then((e) => { if (!stale) setCounts(Object.fromEntries(e)); });
+    return () => { stale = true; };
+  }, [rows.length, loading]);
+
+  return (
+    <div className="space-y-3" dir="rtl" data-testid="order-tracking-board">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+        {KPIS.map((k) => (
+          <button key={k.key} type="button" onClick={() => setKpi(k.key)} data-testid={`kpi-${k.key}`}
+            className={`rounded-xl border px-3 py-2 text-right transition ${kpi === k.key ? 'border-indigo-500 bg-indigo-50' : 'border-slate-200 bg-white hover:bg-slate-50'}`}>
+            <div className="text-xs text-slate-500">{k.label}</div>
+            <div className={`text-xl font-bold ${k.tone}`}>{counts[k.key] ?? '…'}</div>
+          </button>
+        ))}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative">
+          <Search className="pointer-events-none absolute right-2 top-2.5 h-4 w-4 text-slate-400" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="عميل، طلبية، خامة، كود، لون، باركود…"
+            className="w-72 rounded-lg border border-slate-300 py-2 pr-8 pl-2 text-sm" />
+        </div>
+        <select value={stage} onChange={(e) => setStage(e.target.value)} className="rounded-lg border border-slate-300 px-2 py-2 text-sm">
+          <option value="">كل المراحل</option>
+          {TRACKING_STAGES.map((s) => <option key={s} value={s}>{STAGE_LABELS[s]}</option>)}
+        </select>
+        <select value={priority} onChange={(e) => setPriority(e.target.value)} className="rounded-lg border border-slate-300 px-2 py-2 text-sm">
+          <option value="">كل الأولويات</option>
+          {TRACKING_PRIORITIES.map((s) => <option key={s} value={s}>{PRIORITY_LABELS[s]}</option>)}
+        </select>
+        <span className="text-xs text-slate-500">{loading ? 'جارٍ التحميل…' : `${total} بند`}</span>
+      </div>
+
+      <div className="overflow-auto rounded-xl border border-slate-200 bg-white">
+        <table className="min-w-[1500px] w-full text-sm">
+          <thead className="sticky top-0 bg-slate-50 text-xs text-slate-600">
+            <tr>
+              {['الطلبية', 'العميل', 'الخامة', 'الدسان', 'اللون', 'المطلوب', 'من المخزون', 'للتصنيع', 'غير موزّع', 'المحجوز', 'المسلّم*', 'المتبقي للتسليم', 'المتبقي للتأمين', 'المرحلة', 'الأولوية', 'موعد التسليم', 'الجاهزية المتوقعة', 'المسؤول', ''].map((h) => (
+                <th key={h} className="whitespace-nowrap px-2 py-2 text-right font-semibold">{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.lineId} className={`border-t border-slate-100 ${r.overdue ? 'bg-rose-50/60' : r.atRisk ? 'bg-amber-50/60' : ''}`}>
+                <td className="whitespace-nowrap px-2 py-1.5 font-medium">{r.orderNo}<div className="text-[10px] text-slate-400">بند {r.lineNo} · {r.orderDate}</div></td>
+                <td className="px-2 py-1.5">{r.customerName}</td>
+                <td className="px-2 py-1.5">{r.materialName}</td>
+                <td className="px-2 py-1.5">{r.designCode || '—'}</td>
+                <td className="px-2 py-1.5">{r.colorName || '—'}{r.colorCode ? <span className="mr-1 text-xs text-slate-400">({r.colorCode})</span> : null}</td>
+                <td className="px-2 py-1.5 font-semibold">{fmt(r.ordered)} {unitLabel(r.unit)}</td>
+                <td className="px-2 py-1.5">{fmt(r.stockQty)}</td>
+                <td className="px-2 py-1.5">{fmt(r.manufactureQty)}</td>
+                <td className={`px-2 py-1.5 ${r.unassigned > 0.0005 ? 'text-amber-700 font-semibold' : 'text-slate-400'}`}>{fmt(r.unassigned)}</td>
+                <td className="px-2 py-1.5">{fmt(r.reserved)}</td>
+                <td className="px-2 py-1.5">{fmt(r.delivered)}</td>
+                <td className="px-2 py-1.5">{fmt(r.remainingDelivery)}</td>
+                <td className="px-2 py-1.5">{fmt(r.remainingSupply)}</td>
+                <td className="whitespace-nowrap px-2 py-1.5">{STAGE_LABELS[r.stage]}{r.stage !== 'NONE' && <span className="mr-1 text-[10px] text-slate-400">{r.stageConfirmed ? '(مؤكدة)' : '(يدوية)'}</span>}</td>
+                <td className={`px-2 py-1.5 ${r.priority === 'URGENT' ? 'font-bold text-rose-700' : ''}`}>{PRIORITY_LABELS[r.priority]}</td>
+                <td className="whitespace-nowrap px-2 py-1.5">{r.agreedDeliveryDate ?? '—'}{r.overdue && <span className="mr-1 text-rose-700">متأخرة</span>}</td>
+                <td className="whitespace-nowrap px-2 py-1.5">{r.expectedReadyDate ?? '—'}{r.atRisk && <span className="mr-1 text-amber-700">قد تتأخر</span>}</td>
+                <td className="px-2 py-1.5">{r.followUpName ?? '—'}</td>
+                <td className="whitespace-nowrap px-2 py-1.5">
+                  <button type="button" title="فتح الطلبية" onClick={() => onOpenOrder?.(r.orderId)} className="p-1 text-slate-500 hover:text-indigo-700"><Eye className="h-4 w-4" /></button>
+                  <button type="button" title="سجل التعديلات" onClick={() => setLogFor(r)} className="p-1 text-slate-500 hover:text-indigo-700"><History className="h-4 w-4" /></button>
+                  {canEdit && <button type="button" title="تعديل المتابعة" data-testid={`edit-${r.lineId}`} onClick={() => setEditing(r)} className="p-1 text-slate-500 hover:text-indigo-700"><Pencil className="h-4 w-4" /></button>}
+                </td>
+              </tr>
+            ))}
+            {!rows.length && !loading && <tr><td colSpan={19} className="px-3 py-8 text-center text-slate-400">لا توجد بنود مطابقة</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      <p className="text-[11px] text-slate-500">
+        * المسلّم يُحتسب حالياً من الفواتير المعتمدة المرتبطة بالبند (لا يوجد إثبات تسليم مستقل بعد). المرحلة «يدوية» ما لم تُؤكَّد من حركة فعلية. التوزيع (مخزون/تصنيع) اقتراح إداري ولا يحجز شيئاً.
+      </p>
+
+      {editing && <EditDialog row={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void load(); }} />}
+      {logFor && <LogDialog row={logFor} onClose={() => setLogFor(null)} />}
+    </div>
+  );
+};
+
+const Shell: React.FC<{ title: string; onClose: () => void; children: React.ReactNode }> = ({ title, onClose, children }) => (
+  <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" dir="rtl">
+    <div className="max-h-[90vh] w-full max-w-lg overflow-auto rounded-2xl bg-white p-5 shadow-xl">
+      <div className="mb-3 flex items-center justify-between"><h3 className="text-lg font-bold">{title}</h3>
+        <button type="button" onClick={onClose}><X className="h-5 w-5" /></button></div>
+      {children}
+    </div>
+  </div>
+);
+
+const EditDialog: React.FC<{ row: TrackingRow; onClose: () => void; onSaved: () => void }> = ({ row, onClose, onSaved }) => {
+  const { showToast } = useToast();
+  const [stock, setStock] = useState(String(row.stockQty));
+  const [manu, setManu] = useState(String(row.manufactureQty));
+  const [stage, setStage] = useState<TrackingStage>(row.stage);
+  const [priority, setPriority] = useState<TrackingPriority>(row.priority);
+  const [agreed, setAgreed] = useState(row.agreedDeliveryDate ?? '');
+  const [expected, setExpected] = useState(row.expectedReadyDate ?? '');
+  const [reason, setReason] = useState('');
+  const [note, setNote] = useState(row.note ?? '');
+  const [busy, setBusy] = useState(false);
+  const sum = (Number(stock) || 0) + (Number(manu) || 0);
+  const max = row.ordered - row.cancelledQty;
+  const needsReason = (!!row.agreedDeliveryDate && agreed !== row.agreedDeliveryDate) || (!!row.expectedReadyDate && expected !== row.expectedReadyDate);
+  const save = async () => {
+    setBusy(true);
+    try {
+      await updateOrderLineTracking(row.lineId, {
+        stockQty: Number(stock) || 0, manufactureQty: Number(manu) || 0, stage, priority,
+        agreedDeliveryDate: agreed || null, expectedReadyDate: expected || null, note: note.trim() || null, reason: reason.trim() || undefined,
+      });
+      showToast({ type: 'success', message: 'تم حفظ المتابعة' });
+      onSaved();
+    } catch (e) {
+      showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذر الحفظ' });
+    } finally { setBusy(false); }
+  };
+  const fieldCls = 'w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm';
+  return (
+    <Shell title={`متابعة: ${row.materialName} ${row.colorName} — طلبية ${row.orderNo}`} onClose={onClose}>
+      <div className="space-y-3 text-sm">
+        <div className="rounded-lg bg-slate-50 p-2 text-xs text-slate-600">المطلوب {fmt(row.ordered)} {unitLabel(row.unit)} · المحجوز {fmt(row.reserved)} · المسلّم {fmt(row.delivered)}</div>
+        <div className="grid grid-cols-2 gap-2">
+          <label>من المخزون<input className={fieldCls} type="number" min="0" value={stock} onChange={(e) => setStock(e.target.value)} /></label>
+          <label>للتصنيع<input className={fieldCls} type="number" min="0" value={manu} onChange={(e) => setManu(e.target.value)} /></label>
+        </div>
+        <div className={`text-xs ${sum > max + 0.0005 ? 'text-rose-700' : 'text-slate-500'}`}>المجموع {fmt(sum)} من {fmt(max)} — غير الموزّع {fmt(Math.max(0, max - sum))}</div>
+        <div className="grid grid-cols-2 gap-2">
+          <label>المرحلة (يدوية)<select className={fieldCls} value={stage} onChange={(e) => setStage(e.target.value as TrackingStage)}>
+            {TRACKING_STAGES.map((s) => <option key={s} value={s}>{STAGE_LABELS[s]}</option>)}</select></label>
+          <label>الأولوية<select className={fieldCls} value={priority} onChange={(e) => setPriority(e.target.value as TrackingPriority)}>
+            {TRACKING_PRIORITIES.map((s) => <option key={s} value={s}>{PRIORITY_LABELS[s]}</option>)}</select></label>
+          <label>موعد التسليم<input className={fieldCls} type="date" value={agreed} onChange={(e) => setAgreed(e.target.value)} /></label>
+          <label>الجاهزية المتوقعة<input className={fieldCls} type="date" value={expected} onChange={(e) => setExpected(e.target.value)} /></label>
+        </div>
+        {needsReason && <label className="block">سبب تعديل الموعد (إلزامي)<input className={fieldCls} value={reason} onChange={(e) => setReason(e.target.value)} /></label>}
+        <label className="block">ملاحظة<input className={fieldCls} value={note} onChange={(e) => setNote(e.target.value)} /></label>
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="rounded-lg border px-4 py-2">إلغاء</button>
+          <button type="button" disabled={busy || sum > max + 0.0005 || (needsReason && !reason.trim())} onClick={() => void save()}
+            className="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white disabled:opacity-50">حفظ</button>
+        </div>
+      </div>
+    </Shell>
+  );
+};
+
+const LogDialog: React.FC<{ row: TrackingRow; onClose: () => void }> = ({ row, onClose }) => {
+  const [log, setLog] = useState<Awaited<ReturnType<typeof fetchOrderLineTrackingLog>> | null>(null);
+  useEffect(() => { void fetchOrderLineTrackingLog(row.lineId).then(setLog).catch(() => setLog([])); }, [row.lineId]);
+  return (
+    <Shell title={`سجل: ${row.materialName} ${row.colorName}`} onClose={onClose}>
+      {!log ? <div className="text-sm text-slate-500">جارٍ التحميل…</div> : !log.length ? <div className="text-sm text-slate-500">لا توجد تعديلات مسجّلة</div> : (
+        <ul className="space-y-2 text-sm">
+          {log.map((e, i) => (
+            <li key={i} className="rounded-lg border border-slate-200 p-2">
+              <div className="font-medium">{FIELD_LABELS[e.field] ?? e.field}: {prettyValue(e.field, e.old_value)} ← {prettyValue(e.field, e.new_value)}</div>
+              <div className="text-xs text-slate-500">{new Date(e.created_at).toLocaleString('ar')} · {e.user_name ?? '—'}{e.reason ? ` · السبب: ${e.reason}` : ''}</div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Shell>
+  );
+};

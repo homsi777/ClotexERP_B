@@ -21,6 +21,8 @@ import { ar, tr } from 'date-fns/locale';
 import { useTranslation } from 'react-i18next';
 import { useStore } from '../../store/useStore';
 import type { Customer, CustomerOrder, CustomerOrderStatus, OrderTemplate, OrderTemplateLine } from '../../types';
+import { OrderTrackingBoard } from '../../components/orders/OrderTrackingBoard';
+import { usePermissions } from '../../hooks/usePermissions';
 import { OrderDetailModal } from '../../components/orders/OrderDetailModal';
 import { OrderFormModal } from '../../components/orders/OrderFormModal';
 import type { OrderFormSubmitPayload } from '../../components/orders/OrderFormModal';
@@ -42,7 +44,7 @@ import {
   updateCustomerOrderStatusApi,
 } from '../../lib/api/customerOrdersApi';
 
-type TabId = 'registry' | 'templates';
+type TabId = 'registry' | 'tracking' | 'templates';
 
 const emptyTplLine = (): OrderTemplateLine => ({
   materialName: '',
@@ -73,6 +75,7 @@ export function CustomerOrdersPage() {
   const { showToast } = useToast();
 
   const [tab, setTab] = useState<TabId>('registry');
+  const { has: hasPerm } = usePermissions();
   const [metadataOptions,setMetadataOptions] = useState<OrderMetadataOptions>({offices:[],employees:[],users:[]});
   const [orderPage,setOrderPage] = useState(1);
   const [orderTotal,setOrderTotal] = useState(0);
@@ -317,7 +320,7 @@ export function CustomerOrdersPage() {
               <Plus className="w-4 h-4" />
               {t('newOrderButton')}
             </button>
-          ) : (
+          ) : tab === 'templates' ? (
             <button
               type="button"
               onClick={() => {
@@ -329,7 +332,7 @@ export function CustomerOrdersPage() {
               <FileStack className="w-4 h-4" />
               {t('newTemplateButton')}
             </button>
-          )}
+          ) : null}
         </div>
       </div>
 
@@ -345,6 +348,19 @@ export function CustomerOrdersPage() {
         >
           <ListOrdered className="w-4 h-4" />
           {t('tabs.registry')}
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('tracking')}
+          data-testid="tab-tracking"
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-t-lg text-sm font-bold transition ${
+            tab === 'tracking'
+              ? 'bg-white border border-b-0 border-slate-200 text-indigo-700 shadow-sm'
+              : 'text-slate-500 hover:bg-slate-100/80'
+          }`}
+        >
+          <ClipboardList className="w-4 h-4" />
+          متابعة المرش
         </button>
         <button
           type="button"
@@ -531,6 +547,13 @@ export function CustomerOrdersPage() {
            <button type="button" disabled={loading || orderPage*200>=orderTotal} onClick={()=>setOrderPage(p=>p+1)} className="border rounded px-3 py-1 disabled:opacity-50">التالي</button>
           </div>
         </div>
+      )}
+
+      {tab === 'tracking' && (
+        <OrderTrackingBoard
+          canEdit={hasPerm('customers.manage')}
+          onOpenOrder={(id) => { void getCustomerOrderApi(id).then(setDetailOrder).catch((e) => setError(String(e))); }}
+        />
       )}
 
       {tab === 'templates' && (

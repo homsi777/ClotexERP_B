@@ -1,0 +1,52 @@
+import { apiFetch } from './client';
+
+export const TRACKING_STAGES = ['NONE', 'AWAIT_WEAVING', 'WEAVING', 'AWAIT_FINISHING', 'FINISHING', 'INSPECTION', 'READY_IN_STOCK'] as const;
+export type TrackingStage = (typeof TRACKING_STAGES)[number];
+export const TRACKING_PRIORITIES = ['LOW', 'NORMAL', 'HIGH', 'URGENT'] as const;
+export type TrackingPriority = (typeof TRACKING_PRIORITIES)[number];
+
+export const STAGE_LABELS: Record<TrackingStage, string> = {
+  NONE: 'غير محدد', AWAIT_WEAVING: 'بانتظار النسيج', WEAVING: 'قيد النسيج', AWAIT_FINISHING: 'بانتظار التجهيز',
+  FINISHING: 'قيد التجهيز', INSPECTION: 'قيد الفحص', READY_IN_STOCK: 'جاهز بالمخزون',
+};
+export const PRIORITY_LABELS: Record<TrackingPriority, string> = { LOW: 'منخفضة', NORMAL: 'عادية', HIGH: 'مرتفعة', URGENT: 'عاجلة' };
+
+export interface TrackingRow {
+  orderId: string; orderNo: string; orderDate: string; orderStatus: string;
+  customerId: string; customerName: string; salesName: string | null;
+  lineId: string; lineNo: number; materialName: string; designCode: string; colorCode: string; colorName: string;
+  referenceBarcode: string | null; unit: 'meter' | 'kg';
+  ordered: number; stockQty: number; manufactureQty: number; cancelledQty: number; unassigned: number;
+  reserved: number; invoiced: number; delivered: number; deliveredBasis: string;
+  remainingDelivery: number; remainingSupply: number;
+  stage: TrackingStage; stageConfirmed: boolean; priority: TrackingPriority;
+  agreedDeliveryDate: string | null; expectedReadyDate: string | null; actualReadyDate: string | null;
+  overdue: boolean; atRisk: boolean; followUpUserId: string | null; followUpName: string | null;
+  note: string | null; updatedAt: string | null; updatedBy: string | null; price?: number; currency?: string;
+}
+
+export interface TrackingFilters {
+  q?: string; stage?: string; priority?: string; overdue?: boolean; needsManufacture?: boolean;
+  awaitingReservation?: boolean; partlyReady?: boolean; includeClosed?: boolean; dueFrom?: string; dueTo?: string;
+  limit?: number; offset?: number;
+}
+
+export interface TrackingUpdate {
+  stockQty?: number; manufactureQty?: number; stage?: TrackingStage; priority?: TrackingPriority;
+  agreedDeliveryDate?: string | null; expectedReadyDate?: string | null; note?: string | null; reason?: string;
+}
+
+export function fetchOrderTracking(f: TrackingFilters) {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(f)) if (v !== undefined && v !== '' && v !== false) p.set(k, String(v));
+  return apiFetch<{ ok: boolean; data: { rows: TrackingRow[]; total: number } }>(`/api/customer-orders/tracking?${p}`).then((r) => r.data);
+}
+export function updateOrderLineTracking(lineId: string, body: TrackingUpdate) {
+  return apiFetch<{ ok: boolean }>(`/api/customer-orders/tracking/lines/${lineId}`, {
+    method: 'PUT', body: JSON.stringify(body),
+  });
+}
+export function fetchOrderLineTrackingLog(lineId: string) {
+  return apiFetch<{ ok: boolean; data: Array<{ field: string; old_value: string | null; new_value: string | null; reason: string | null; created_at: string; user_name: string | null }> }>(
+    `/api/customer-orders/tracking/lines/${lineId}/log`).then((r) => r.data);
+}
