@@ -92,7 +92,20 @@ export interface CustomersListResult {
   financeTotals?: Array<CustomerCurrencyFinance & { customers: number }>;
 }
 
+/** the server caps one page at 100 rows; callers asking for more (pickers) get ALL pages merged, never a silent cut. */
+const SERVER_MAX_PAGE = 100;
 export async function listCustomers(params: CustomersListParams = {}): Promise<CustomersListResult> {
+  if ((params.pageSize ?? 0) > SERVER_MAX_PAGE && (params.page ?? 1) === 1) {
+    const wanted = params.pageSize!;
+    const first = await listCustomers({ ...params, page: 1, pageSize: SERVER_MAX_PAGE });
+    const all = [...first.data];
+    for (let page = 2; all.length < Math.min(first.total, wanted) && page <= 100; page += 1) {
+      const next = await listCustomers({ ...params, page, pageSize: SERVER_MAX_PAGE });
+      if (!next.data.length) break;
+      all.push(...next.data);
+    }
+    return { ...first, data: all.slice(0, wanted), page: 1, pageSize: wanted };
+  }
   const q = new URLSearchParams();
   if (params.search) q.set('search', params.search);
   if (params.status) q.set('status', params.status);

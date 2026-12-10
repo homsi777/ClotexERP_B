@@ -7,6 +7,7 @@ import { createDraftSalesInvoiceForRolls } from './draftSaleFromRollsService.js'
 import { getOrderLineFulfilledMeters } from './customerOrderFulfillmentService.js';
 import { deleteSalesInvoiceDraft, reconcileDraftInvoiceWithRolls } from './salesInvoiceService.js';
 import { notifyReservation } from './stockReservationInvoiceHooks.js';
+import { commercialItemCodeSql } from '../utils/commercialItemCode.js';
 
 /**
  * حجوزات البضاعة: ترويسة (stock_reservations) فوق قفل الأتواب الحالي (inventory_roll_reservations، مالك STOCK_RESERVATION).
@@ -484,7 +485,7 @@ export async function getReservationDetail(db: PoolClient, company: string, id: 
   if (!h) fail('الحجز غير موجود', 'NOT_FOUND');
   const rolls = (await db.query(
     `SELECT rr.seq,rr.roll_id,rr.sold_at,rr.removed_at,rr.order_line_id,fr.barcode,fr.roll_no,fr.batch_no AS lot,fr.entry_basis,fr.length_m::float AS length_m,
-            COALESCE(fr.actual_weight_kg,fr.calculated_weight_kg)::float AS weight_kg,fi.id AS item_id,fi.name AS material_name,fi.internal_code AS dsam,
+            COALESCE(fr.actual_weight_kg,fr.calculated_weight_kg)::float AS weight_kg,fi.id AS item_id,fi.name AS material_name,${commercialItemCodeSql('fi')} AS dsam,
             fc.id AS color_id,fc.name_ar AS color_name,fc.color_code
        FROM stock_reservation_rolls rr JOIN fabric_rolls fr ON fr.id=rr.roll_id LEFT JOIN fabric_items fi ON fi.id=fr.item_id LEFT JOIN fabric_colors fc ON fc.id=fr.color_id
       WHERE rr.company_id=$1 AND rr.reservation_id=$2 ORDER BY rr.seq`, [company, id])).rows;
@@ -534,7 +535,7 @@ export async function getLegacyDetail(db: PoolClient, company: string, kind: 'DR
   }
   const rolls = (await db.query(
     `SELECT h.order_line_id,fr.id AS roll_id,fr.barcode,fr.roll_no,fr.batch_no AS lot,fr.entry_basis,fr.length_m::float AS length_m,
-            COALESCE(fr.actual_weight_kg,fr.calculated_weight_kg)::float AS weight_kg,fi.id AS item_id,fi.name AS material_name,fi.internal_code AS dsam,
+            COALESCE(fr.actual_weight_kg,fr.calculated_weight_kg)::float AS weight_kg,fi.id AS item_id,fi.name AS material_name,${commercialItemCodeSql('fi')} AS dsam,
             fc.id AS color_id,fc.name_ar AS color_name,fc.color_code
        FROM (${holdSql}) h JOIN fabric_rolls fr ON fr.id=h.roll_id LEFT JOIN fabric_items fi ON fi.id=fr.item_id LEFT JOIN fabric_colors fc ON fc.id=fr.color_id
       ORDER BY fr.barcode`, holdParams)).rows;

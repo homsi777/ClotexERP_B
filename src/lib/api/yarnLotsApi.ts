@@ -1,3 +1,4 @@
+import { mergePages, SERVER_MAX_PAGE } from './pagedAll';
 import { apiFetch } from './client';
 
 export type YarnProperties = {fiber?:string;spinningType?:string;count?:string;countSystem?:'Ne'|'Nm'|'Denier'|'Tex';blend?:Array<{fiber:string;percent:number}>};
@@ -97,6 +98,9 @@ export interface YarnLotUpdatePayload {
 }
 
 export async function listYarnLots(filters: YarnLotListFilters = {}): Promise<YarnLotListResult> {
+  if ((filters.pageSize ?? 0) > SERVER_MAX_PAGE && (filters.page ?? 1) === 1) {
+    return mergePages((page, pageSize) => listYarnLots({ ...filters, page, pageSize }), filters.pageSize!);
+  }
   const q = new URLSearchParams();
   if(filters.materialKind)q.set('materialKind',filters.materialKind);
   if (filters.ownerType) q.set('ownerType', filters.ownerType);

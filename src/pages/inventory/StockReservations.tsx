@@ -16,6 +16,8 @@ import {
 import { exportPrintHtmlToPdf, openDocumentPrintWindow } from '../../lib/printing/documentPrint';
 import { renderReservationDocsHtml, renderReservationsListHtml, ALL_LIST_COLS, LIST_COLUMNS, type ListColKey, type Orientation } from '../../lib/printing/renderReservationDocs';
 import { exportReservationExcel, exportReservationsListExcel } from '../../lib/reservationExport';
+import { groupRollRows, rollDisplayRowsFromReservation, ROLL_COLUMNS } from '../../lib/rolls/rollDisplay';
+import { displayInventoryMaterialCode } from '../../lib/importDisplay';
 
 const errMsg = (e: unknown) => (e instanceof ApiRequestError || e instanceof Error ? e.message : 'تعذّر تنفيذ العملية');
 const n2 = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -45,7 +47,7 @@ type PickRoll = { id: string; barcode: string; name: string; code: string; color
 const fmtQty = (r: Pick<PickRoll, 'weight' | 'amount'>) => `${r.amount.toFixed(2)} ${r.weight ? 'كجم' : 'م'}`;
 const toPick = (r: FabricRollDto): PickRoll => {
   const weight = r.entry_basis === 'WEIGHT';
-  return { id: r.id, barcode: r.barcode, name: r.item_name ?? '', code: r.internal_code ?? '', color: r.color_name_ar ?? '', colorCode: r.color_code ?? '', lot: r.lot_no ?? r.batch_no ?? '',
+  return { id: r.id, barcode: r.barcode, name: r.item_name ?? '', code: displayInventoryMaterialCode(r), color: r.color_name_ar ?? '', colorCode: r.color_code ?? '', lot: r.lot_no ?? r.batch_no ?? '',
     weight, amount: Number(weight ? (r.actual_weight_kg ?? r.calculated_weight_kg ?? r.length_m) : r.length_m) || 0 };
 };
 
@@ -307,8 +309,8 @@ function Preview({ id, legacyKind, onClose, onChanged, onEdit, prefs, branch }: 
   };
   const printDoc = (mode: 'DETAILED' | 'SUMMARY' | 'DISPATCH') => openDocumentPrintWindow(renderReservationDocsHtml([d], mode, prefs.orientation, branch), mode === 'DISPATCH' ? 'إرسالية حجز بضاعة' : 'مستند حجز');
   const pdfDoc = (mode: 'DETAILED' | 'SUMMARY' | 'DISPATCH') => exportPrintHtmlToPdf(renderReservationDocsHtml([d], mode, prefs.orientation, branch), `${mode === 'DISPATCH' ? 'إرسالية' : 'حجز'}_${h.reservationNo}`).catch((e) => showToast({ type: 'error', message: errMsg(e) }));
-  const groupsMap = new Map<string, ReservationDetail['rolls']>();
-  for (const r of d.rolls.filter((x) => !x.removed)) { const k = `${r.itemId}|${r.colorId ?? ''}`; groupsMap.set(k, [...(groupsMap.get(k) ?? []), r]); }
+  const rollById = new Map(d.rolls.map((x) => [x.rollId, x]));
+  const viewGroups = groupRollRows(rollDisplayRowsFromReservation(d.rolls));
 
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-start justify-center overflow-auto p-2 sm:p-6" dir="rtl">
@@ -347,17 +349,24 @@ function Preview({ id, legacyKind, onClose, onChanged, onEdit, prefs, branch }: 
           </div>
           <div className="overflow-auto">
             <table className="w-full text-xs border">
-              <thead className="bg-violet-700 text-white"><tr><th className="p-1.5">#</th><th>الخامة</th><th>الدسان</th><th>اللون</th><th>اللوط</th><th>الباركود</th><th>الطول (م)</th><th>الوزن (كجم)</th><th></th></tr></thead>
+              <thead className="bg-violet-700 text-white"><tr>{ROLL_COLUMNS.map((c) => <th key={c.key} className="p-1.5 text-right">{c.label}</th>)}<th /></tr></thead>
               <tbody>
-                {[...groupsMap.values()].map((g, gi) => {
-                  const m = g.reduce((a, r) => a + (r.entryBasis === 'WEIGHT' ? 0 : r.lengthM), 0); const kg = g.reduce((a, r) => a + (r.entryBasis === 'WEIGHT' ? Number(r.weightKg ?? r.lengthM) : 0), 0);
-                  return (
-                    <React.Fragment key={gi}>
-                      {g.map((r) => <tr key={r.rollId} className="border-t"><td className="p-1 text-center">{r.seq}</td><td>{r.materialName}</td><td>{r.dsam}</td><td>{r.colorName} {r.colorCode ? `(${r.colorCode})` : ''}</td><td className="text-center">{r.lot ?? '—'}</td><td className="font-mono">{r.barcode}</td><td className="font-mono text-left" dir="ltr">{r.entryBasis === 'WEIGHT' ? '—' : n2(r.lengthM)}</td><td className="font-mono text-left" dir="ltr">{r.entryBasis === 'WEIGHT' ? n2(Number(r.weightKg ?? r.lengthM)) : '—'}</td><td className="text-center text-emerald-700">{r.sold ? 'مباع' : ''}{h.orderId && !legacy && !r.sold && lines.length > 0 && (() => { const sel = lines.find((l) => l.id === r.orderLineId); const full = (l: (typeof lines)[number]) => `${l.lineNo}. ${l.materialName}${l.dsam ? ` — ${l.dsam}` : ''} — ${l.colorName || l.colorCode || 'بدون لون'}${l.colorCode && l.colorName ? ` (${l.colorCode})` : ''} — ${l.ordered} ${l.unit === 'kg' ? 'كغ' : 'م'}`; return <div className="min-w-[12rem] text-start"><select className="border rounded text-xs w-full" value={r.orderLineId ?? ''} onChange={(e) => void run(() => assignRollLine(h.id, r.rollId, e.target.value || null), 'تم ربط التوب بالسطر')}><option value="">— سطر الأوردر —</option>{lines.map((l) => <option key={l.id} value={l.id}>{full(l)}</option>)}</select>{sel && <div className="mt-0.5 text-[10px] leading-tight text-slate-600 whitespace-normal break-words" data-testid="line-full">{full(sel)} · المتبقي {sel.remaining}</div>}</div>; })()}</td></tr>)}
-                      <tr className="bg-slate-100 font-bold"><td colSpan={6} className="p-1">إجمالي {g[0].materialName} — {g[0].colorName} ({g.length} توب)</td><td className="font-mono text-left" dir="ltr">{n2(m)}</td><td className="font-mono text-left" dir="ltr">{n2(kg)}</td><td /></tr>
-                    </React.Fragment>);
-                })}
-                <tr className="bg-violet-100 font-bold"><td colSpan={6} className="p-1.5">الإجمالي العام — {d.totals.rolls} توب</td><td className="font-mono text-left" dir="ltr">{n2(d.totals.meters)}</td><td className="font-mono text-left" dir="ltr">{n2(d.totals.kg)}</td><td /></tr>
+                {viewGroups.materials.map((mg) => (
+                  <React.Fragment key={mg.key}>
+                    {mg.colors.map((cg) => (
+                      <React.Fragment key={cg.key}>
+                        {cg.rows.map((vr) => { const r = rollById.get(vr.rollId)!; return (
+                          <tr key={vr.rollId} className="border-t"><td className="p-1">{vr.materialName}</td><td className="text-center font-mono">{vr.dsan}</td><td className="text-center font-mono">{vr.colorCode}</td><td>{vr.colorName}</td>
+                            <td className="font-mono text-left" dir="ltr">{vr.meters ? n2(vr.meters) : '—'}</td><td className="font-mono text-left" dir="ltr">{vr.kg ? n2(vr.kg) : '—'}</td>
+                            <td className="text-center">{vr.seq}</td><td className="font-mono">{vr.barcode}</td><td className="text-center">{vr.lot || '—'}</td>
+                            <td className="text-center text-emerald-700">{r.sold ? 'مباع' : ''}{h.orderId && !legacy && !r.sold && lines.length > 0 && (() => { const sel = lines.find((l) => l.id === r.orderLineId); const full = (l: (typeof lines)[number]) => `${l.lineNo}. ${l.materialName}${l.dsam ? ` — ${l.dsam}` : ''} — ${l.colorName || l.colorCode || 'بدون لون'}${l.colorCode && l.colorName ? ` (${l.colorCode})` : ''} — ${l.ordered} ${l.unit === 'kg' ? 'كغ' : 'م'}`; return <div className="min-w-[12rem] text-start"><select className="border rounded text-xs w-full" value={r.orderLineId ?? ''} onChange={(e) => void run(() => assignRollLine(h.id, r.rollId, e.target.value || null), 'تم ربط التوب بالسطر')}><option value="">— سطر الأوردر —</option>{lines.map((l) => <option key={l.id} value={l.id}>{full(l)}</option>)}</select>{sel && <div className="mt-0.5 text-[10px] leading-tight text-slate-600 whitespace-normal break-words" data-testid="line-full">{full(sel)} · المتبقي {sel.remaining}</div>}</div>; })()}</td></tr>); })}
+                        <tr className="bg-slate-100 font-bold"><td colSpan={4} className="p-1">إجمالي اللون — {cg.row.colorName}{cg.row.colorCode ? ` (${cg.row.colorCode})` : ''} ({cg.totals.rolls} توب)</td><td className="font-mono text-left" dir="ltr">{n2(cg.totals.meters)}</td><td className="font-mono text-left" dir="ltr">{n2(cg.totals.kg)}</td><td colSpan={4} /></tr>
+                      </React.Fragment>
+                    ))}
+                    <tr className="bg-violet-50 font-bold"><td colSpan={4} className="p-1">إجمالي الخامة — {mg.materialName}{mg.dsan ? ` (${mg.dsan})` : ''} ({mg.totals.rolls} توب)</td><td className="font-mono text-left" dir="ltr">{n2(mg.totals.meters)}</td><td className="font-mono text-left" dir="ltr">{n2(mg.totals.kg)}</td><td colSpan={4} /></tr>
+                  </React.Fragment>
+                ))}
+                <tr className="bg-violet-100 font-bold"><td colSpan={4} className="p-1.5">الإجمالي العام — {viewGroups.grand.rolls} توب</td><td className="font-mono text-left" dir="ltr">{n2(viewGroups.grand.meters)}</td><td className="font-mono text-left" dir="ltr">{n2(viewGroups.grand.kg)}</td><td colSpan={4} /></tr>
               </tbody>
             </table>
           </div>

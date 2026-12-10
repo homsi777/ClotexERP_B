@@ -1,3 +1,4 @@
+import { mergePages, SERVER_MAX_PAGE } from './pagedAll';
 import { apiFetch } from './client';
 
 export interface ApiFabricVariant {
@@ -44,6 +45,9 @@ export interface FabricVariantsListResult {
 }
 
 export async function listFabricVariants(params: FabricVariantsListParams = {}): Promise<FabricVariantsListResult> {
+  if ((params.pageSize ?? 0) > SERVER_MAX_PAGE && (params.page ?? 1) === 1) {
+    return mergePages((page, pageSize) => listFabricVariants({ ...params, page, pageSize }), params.pageSize!);
+  }
   const q = new URLSearchParams();
   if (params.search) q.set('search', params.search);
   if (params.status) q.set('status', params.status);

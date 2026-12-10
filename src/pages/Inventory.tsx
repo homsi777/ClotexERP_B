@@ -70,7 +70,7 @@ type InventoryMaterialSort = { field: 'item_name' | 'internal_code'; dir: 'asc' 
 
 /** حالة عرض المخزون المحفوظة بالجلسة (تبقى عند الذهاب لتفاصيل توب والرجوع) */
 interface InventoryViewState {
-  search: string; filterColorId: string; selectedMaterialCode: string; inventoryScope: InventoryScope;
+  search: string; filterColorId: string; selectedMaterialCode: string; selectedMaterialName?: string; inventoryScope: InventoryScope;
   filterWarehouseId: string; classFilter: ClassFilter; sortBy: InventorySortableField; sortDir: 'asc' | 'desc';
   materialSort: InventoryMaterialSort; filterLot: string;
 }
@@ -106,7 +106,7 @@ interface StatusModalProps {
 
 interface MaterialCodeOption {
   code: string;
-  materialNames: string[];
+  materialName: string;
   rollCount: number;
   totalMeters: number;
 }
@@ -117,7 +117,8 @@ interface MaterialCodePickerModalProps {
   options: MaterialCodeOption[];
   selectedCode: string;
   onClose: () => void;
-  onSelect: (code: string) => void;
+  onSelect: (code: string, materialName: string) => void;
+  selectedName?: string;
 }
 
 const MaterialCodePickerModal = ({
@@ -125,10 +126,11 @@ const MaterialCodePickerModal = ({
   search,
   options,
   selectedCode,
+  selectedName = '',
   onClose,
   onSelect,
 }: MaterialCodePickerModalProps) => {
-  const { t, i18n } = useTranslation('inventory');
+  const { t } = useTranslation('inventory');
   if (!open) return null;
 
   return (
@@ -176,12 +178,12 @@ const MaterialCodePickerModal = ({
 
         <div className="max-h-[58vh] space-y-2 overflow-y-auto p-3 sm:p-4">
           {options.map((option) => {
-            const isSelected = selectedCode === option.code;
+            const isSelected = selectedCode === option.code && (!selectedName || selectedName === option.materialName);
             return (
               <button
-                key={option.code}
+                key={`${option.materialName}\u0001${option.code}`}
                 type="button"
-                onClick={() => onSelect(option.code)}
+                onClick={() => onSelect(option.code, option.materialName)}
                 className={`flex w-full items-center justify-between gap-3 rounded-2xl border px-3 py-3 text-right transition active:scale-[0.99] sm:px-4 ${
                   isSelected
                     ? 'border-indigo-300 bg-indigo-50/80 ring-2 ring-indigo-100'
@@ -189,10 +191,8 @@ const MaterialCodePickerModal = ({
                 }`}
               >
                 <span className="min-w-0">
-                  <span className="block truncate font-mono text-sm font-black text-slate-900">{option.code}</span>
-                  <span className="mt-1 block truncate text-xs text-slate-500">
-                    {option.materialNames.join(i18n.language === 'ar' ? '، ' : ', ')}
-                  </span>
+                  <span className="block truncate text-sm font-black text-slate-900" dir="ltr">{option.materialName}</span>
+                  <span className="mt-1 block truncate font-mono text-xs font-bold text-indigo-700" dir="ltr">{option.code}</span>
                 </span>
                 <span className="flex shrink-0 items-center gap-2">
                   <span className="text-left text-[11px] leading-5 text-slate-500">
@@ -779,6 +779,7 @@ export const Inventory = () => {
    const [debouncedSearch, setDebouncedSearch] = useState(() => (searchParams.get('search') ?? savedView.search ?? '').trim());
    const [filterColorId, setFilterColorId] = useState(() => searchParams.get('colorId') ?? savedView.filterColorId ?? '');
    const [selectedMaterialCode, setSelectedMaterialCode] = useState(savedView.selectedMaterialCode ?? '');
+   const [selectedMaterialName, setSelectedMaterialName] = useState(savedView.selectedMaterialName ?? '');
    const [materialCodeOptions, setMaterialCodeOptions] = useState<MaterialCodeOption[]>([]);
    const [materialCodePickerOpen, setMaterialCodePickerOpen] = useState(false);
    const searchInputRef = useRef((searchParams.get('search') ?? savedView.search ?? '').trim());
@@ -815,8 +816,8 @@ export const Inventory = () => {
    const [rollsReportOpen, setRollsReportOpen] = useState(false);
    const [patternOptions, setPatternOptions] = useState<FabricPattern[]>([]);
    useEffect(() => {
-     saveInventoryView({ search, filterColorId, selectedMaterialCode, inventoryScope, filterWarehouseId, classFilter, sortBy, sortDir, materialSort, filterLot });
-   }, [search, filterColorId, selectedMaterialCode, inventoryScope, filterWarehouseId, classFilter, sortBy, sortDir, materialSort, filterLot]);
+     saveInventoryView({ search, filterColorId, selectedMaterialCode, selectedMaterialName, inventoryScope, filterWarehouseId, classFilter, sortBy, sortDir, materialSort, filterLot });
+   }, [search, filterColorId, selectedMaterialCode, selectedMaterialName, inventoryScope, filterWarehouseId, classFilter, sortBy, sortDir, materialSort, filterLot]);
    useEffect(() => { void listPatterns(true).then(setPatternOptions).catch(() => setPatternOptions([])); }, []);
 
   // إحصائيات الصفحة الحالية فقط (مع توضيح نطاق العرض في التسميات)
@@ -884,28 +885,24 @@ export const Inventory = () => {
         }
 
         const materialSearch = requestedSearch.toLocaleLowerCase();
-        const optionsByCode = new Map<string, { materialNames: Set<string>; rollCount: number; totalMeters: number }>();
+        const optionsByCode = new Map<string, { materialName: string; code: string; rollCount: number; totalMeters: number }>();
         if (materialSearch) {
           for (const roll of allRows) {
             const materialName = String(roll.item_name ?? '').trim();
             if (!materialName || !materialName.toLocaleLowerCase().includes(materialSearch)) continue;
             const code = displayInventoryMaterialCode(roll).trim();
             if (!code) continue;
-            const current = optionsByCode.get(code) ?? { materialNames: new Set<string>(), rollCount: 0, totalMeters: 0 };
-            current.materialNames.add(materialName);
+            // سطر مستقل لكل (اسم خامة + كود دسان): لا دمج عدة خامات بسطر واحد
+            const key = `${materialName.toLocaleLowerCase()}\u0001${code.toLocaleLowerCase()}`;
+            const current = optionsByCode.get(key) ?? { materialName, code, rollCount: 0, totalMeters: 0 };
             current.rollCount += 1;
             current.totalMeters += Number.parseFloat(roll.length_m || '0') || 0;
-            optionsByCode.set(code, current);
+            optionsByCode.set(key, current);
           }
         }
-        const nextMaterialCodeOptions = [...optionsByCode.entries()]
-          .map(([code, value]) => ({
-            code,
-            materialNames: [...value.materialNames],
-            rollCount: value.rollCount,
-            totalMeters: value.totalMeters,
-          }))
-          .sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true, sensitivity: 'base' }));
+        const nextMaterialCodeOptions = [...optionsByCode.values()]
+          .sort((a, b) => a.materialName.localeCompare(b.materialName, undefined, { sensitivity: 'base' })
+            || a.code.localeCompare(b.code, undefined, { numeric: true, sensitivity: 'base' }));
         setMaterialCodeOptions(nextMaterialCodeOptions);
         if (requestedSearch && !selectedMaterialCode && nextMaterialCodeOptions.length > 0) {
           setMaterialCodePickerOpen(true);
@@ -924,7 +921,8 @@ export const Inventory = () => {
            : uniqueRows;
         const codeScopedRows = selectedMaterialCode
           ? visibleRows.filter(
-              (roll) => displayInventoryMaterialCode(roll).trim().toLocaleLowerCase() === selectedMaterialCode.toLocaleLowerCase(),
+              (roll) => displayInventoryMaterialCode(roll).trim().toLocaleLowerCase() === selectedMaterialCode.toLocaleLowerCase()
+                && (!selectedMaterialName || String(roll.item_name ?? '').trim().toLocaleLowerCase() === selectedMaterialName.toLocaleLowerCase()),
             )
           : visibleRows;
         if (requestId !== rollsRequestIdRef.current || requestedSearch !== searchInputRef.current) return;
@@ -936,7 +934,7 @@ export const Inventory = () => {
       } finally {
         if (requestId === rollsRequestIdRef.current) setLoading(false);
       }
-   }, [debouncedSearch, inventoryScope, filterWarehouseId, filterColorId, filterLot, classFilter, sortBy, sortDir, materialSort, selectedMaterialCode]);
+   }, [debouncedSearch, inventoryScope, filterWarehouseId, filterColorId, filterLot, classFilter, sortBy, sortDir, materialSort, selectedMaterialCode, selectedMaterialName]);
 
   // خيارات فلتر اللوط: لوطات الخامة/البحث والمستودع الحاليين
   useEffect(() => {
@@ -1291,7 +1289,7 @@ return (
                   searchInputRef.current = value.trim();
                   rollsRequestIdRef.current += 1;
                   setLoading(false);
-                  setSelectedMaterialCode('');
+                  setSelectedMaterialCode(''); setSelectedMaterialName('');
                   setMaterialCodePickerOpen(false);
                   setFilterColorId('');
                   setSearch(value);
@@ -1306,12 +1304,12 @@ return (
             {selectedMaterialCode && (
               <div className="mt-1.5 flex items-center justify-between gap-2 text-xs">
                 <span className="truncate text-slate-500">
-                  {t('main.selectedCodePrefix')}<strong className="font-mono text-indigo-700">{selectedMaterialCode}</strong>
+                  {t('main.selectedCodePrefix')}<strong className="font-mono text-indigo-700">{selectedMaterialName ? `${selectedMaterialName} · ` : ''}{selectedMaterialCode}</strong>
                 </span>
                 <button
                   type="button"
                   onClick={() => {
-                    setSelectedMaterialCode('');
+                    setSelectedMaterialCode(''); setSelectedMaterialName('');
                     setMaterialCodePickerOpen(true);
                   }}
                   className="shrink-0 font-bold text-indigo-600 hover:text-indigo-800"
@@ -1875,9 +1873,11 @@ return (
         search={search.trim()}
         options={materialCodeOptions}
         selectedCode={selectedMaterialCode}
+        selectedName={selectedMaterialName}
         onClose={() => setMaterialCodePickerOpen(false)}
-        onSelect={(code) => {
+        onSelect={(code, materialName) => {
           setSelectedMaterialCode(code);
+          setSelectedMaterialName(materialName);
           setMaterialCodePickerOpen(false);
         }}
       />

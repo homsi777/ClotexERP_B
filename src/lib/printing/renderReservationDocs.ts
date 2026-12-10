@@ -1,4 +1,5 @@
 import { BRAND } from '../../branding';
+import { groupRollRows, rollDisplayRowsFromReservation, ROLL_COLUMNS } from '../rolls/rollDisplay';
 import { STATUS_LABEL, type ReservationDetail, type ReservationRow, type ReservationSummary } from '../api/stockReservationsApi';
 
 /**
@@ -96,38 +97,35 @@ function metaBlock(d: ReservationDetail) {
 }
 const qty = (r: { entryBasis: string | null; lengthM: number; weightKg: number | null }) => (r.entryBasis === 'WEIGHT' ? { m: 0, kg: Number(r.weightKg ?? r.lengthM) } : { m: Number(r.lengthM), kg: 0 });
 
-function groups(d: ReservationDetail) {
-  const live = d.rolls.filter((r) => !r.removed);
-  const map = new Map<string, { material: string; dsam: string; color: string; code: string; rolls: typeof live }>();
-  for (const r of live) {
-    const k = `${r.itemId}|${r.colorId ?? ''}`;
-    if (!map.has(k)) map.set(k, { material: r.materialName ?? '—', dsam: r.dsam ?? '', color: r.colorName ?? '—', code: r.colorCode ?? '', rolls: [] });
-    map.get(k)!.rolls.push(r);
+/** جدول الأتواب الموحّد (نفس تعريف التوب وترتيب الأعمدة بكل الشاشات): الخامة، الدسان، كود اللون، اسم اللون، المتر، الكيلو، رقم التوب، الباركود، اللوط. */
+function rollsTableHtml(d: ReservationDetail, mode: 'DETAILED' | 'SUMMARY' | 'DISPATCH'): { table: string; materials: number; colors: number } {
+  const rows = rollDisplayRowsFromReservation(d.rolls);
+  const { materials, grand } = groupRollRows(rows);
+  const colorsCount = materials.reduce((a, m) => a + m.colors.length, 0);
+  if (mode === 'SUMMARY') {
+    const body = materials.map((m) => m.colors.map((c) => `<tr><td>${esc(m.materialName)}</td><td class="c">${esc(m.dsan)}</td><td class="c">${esc(c.row.colorCode)}</td><td>${esc(c.row.colorName)}</td><td class="c">${c.totals.rolls}</td><td class="n">${n2(c.totals.meters)}</td><td class="n">${n2(c.totals.kg)}</td></tr>`).join('')
+      + `<tr class="sub"><td colspan="4">إجمالي الخامة — ${esc(m.materialName)}${m.dsan ? ` (${esc(m.dsan)})` : ''}</td><td class="c">${m.totals.rolls}</td><td class="n">${n2(m.totals.meters)}</td><td class="n">${n2(m.totals.kg)}</td></tr>`).join('');
+    return {
+      table: `<table><thead><tr><th>اسم الخامة</th><th>كود الدسان</th><th>كود اللون</th><th>اسم اللون</th><th>عدد الأتواب</th><th>المتر</th><th>الكيلو</th></tr></thead><tbody>${body || '<tr><td colspan="7" class="c">لا أتواب</td></tr>'}
+      <tr class="tot"><td colspan="4">الإجمالي العام — ${grand.rolls} توب / ${colorsCount} لون</td><td class="c">${grand.rolls}</td><td class="n">${n2(grand.meters)}</td><td class="n">${n2(grand.kg)}</td></tr></tbody></table>`,
+      materials: materials.length, colors: colorsCount,
+    };
   }
-  return [...map.values()];
+  const body = materials.map((m) => m.colors.map((c) => c.rows.map((r) => `<tr><td>${esc(r.materialName)}</td><td class="c">${esc(r.dsan)}</td><td class="c">${esc(r.colorCode)}</td><td>${esc(r.colorName)}</td><td class="n">${r.meters ? n2(r.meters) : '—'}</td><td class="n">${r.kg ? n2(r.kg) : '—'}</td><td class="c">${r.seq}</td><td class="n">${esc(r.barcode)}</td><td class="c">${esc(r.lot || '—')}</td></tr>`).join('')
+      + `<tr class="sub"><td colspan="4">إجمالي اللون — ${esc(c.row.colorName)}${c.row.colorCode ? ` (${esc(c.row.colorCode)})` : ''} — ${c.totals.rolls} توب</td><td class="n">${n2(c.totals.meters)}</td><td class="n">${n2(c.totals.kg)}</td><td colspan="3"></td></tr>`).join('')
+      + `<tr class="grp"><td colspan="4">إجمالي الخامة — ${esc(m.materialName)}${m.dsan ? ` (${esc(m.dsan)})` : ''} — ${m.totals.rolls} توب</td><td class="n">${n2(m.totals.meters)}</td><td class="n">${n2(m.totals.kg)}</td><td colspan="3"></td></tr>`).join('');
+  return {
+    table: `<table><thead><tr>${ROLL_COLUMNS.map((c) => `<th>${c.label}</th>`).join('')}</tr></thead><tbody>${body || '<tr><td colspan="9" class="c">لا أتواب</td></tr>'}
+    <tr class="tot"><td colspan="4">الإجمالي العام — ${grand.rolls} توب / ${colorsCount} لون</td><td class="n">${n2(grand.meters)}</td><td class="n">${n2(grand.kg)}</td><td colspan="3"></td></tr></tbody></table>`,
+    materials: materials.length, colors: colorsCount,
+  };
 }
 
 function docBody(d: ReservationDetail, mode: 'DETAILED' | 'SUMMARY' | 'DISPATCH', branch?: string): string {
   const title = mode === 'DISPATCH' ? 'إرسالية حجز بضاعة' : mode === 'SUMMARY' ? 'مستند حجز بضاعة — إجمالي' : 'مستند حجز بضاعة — تفصيلي';
-  const gs = groups(d);
-  const showBarcode = mode !== 'SUMMARY';
-  let seq = 0;
-  const body = gs.map((g) => {
-    const sums = g.rolls.reduce((a, r) => ({ m: a.m + qty(r).m, kg: a.kg + qty(r).kg }), { m: 0, kg: 0 });
-    const head = `<tr class="grp"><td colspan="${showBarcode ? 7 : 5}">${esc(g.material)}${g.dsam ? ` — دسان ${esc(g.dsam)}` : ''} — ${esc(g.color)}${g.code ? ` (${esc(g.code)})` : ''}</td></tr>`;
-    const lines = showBarcode ? g.rolls.map((r) => { seq += 1; const q = qty(r); return `<tr><td class="c">${r.seq}</td><td class="n">${esc(r.barcode)}</td><td class="c">${esc(r.lot ?? '—')}</td><td class="c">${esc(r.rollNo ?? '—')}</td><td class="n">${q.m ? n2(q.m) : '—'}</td><td class="n">${q.kg ? n2(q.kg) : '—'}</td><td class="c">${r.sold ? 'مباع' : ''}</td></tr>`; }).join('') : '';
-    const sub = showBarcode
-      ? `<tr class="sub"><td colspan="4">إجمالي اللون — ${g.rolls.length} توب</td><td class="n">${n2(sums.m)}</td><td class="n">${n2(sums.kg)}</td><td></td></tr>`
-      : `<tr><td>${esc(g.material)}</td><td>${esc(g.color)}</td><td class="c">${g.rolls.length}</td><td class="n">${n2(sums.m)}</td><td class="n">${n2(sums.kg)}</td></tr>`;
-    return head + lines + sub;
-  }).join('');
-  const thead = showBarcode
-    ? '<tr><th>#</th><th>الباركود</th><th>اللوط</th><th>رقم التوب</th><th>الطول (م)</th><th>الوزن (كجم)</th><th></th></tr>'
-    : '<tr><th>الخامة</th><th>اللون</th><th>عدد الأتواب</th><th>الأمتار</th><th>الكيلو</th></tr>';
   return `<div class="doc">${brand()}<div class="doc-title">${title}</div>${metaBlock(d)}
     ${mode === 'DISPATCH' ? '<div class="warn">إرسالية حجز بضاعة — ليست إذن تسليم ولا فاتورة بيع</div>' : ''}
-    <table><thead>${thead}</thead><tbody>${body || `<tr><td colspan="7" class="c">لا أتواب</td></tr>`}
-    <tr class="tot"><td colspan="${showBarcode ? 4 : 2}">الإجمالي العام — ${d.totals.rolls} توب / ${gs.length} لون</td>${showBarcode ? '' : `<td class="c">${d.totals.rolls}</td>`}<td class="n">${n2(d.totals.meters)}</td><td class="n">${n2(d.totals.kg)}</td>${showBarcode ? '<td></td>' : ''}</tr></tbody></table>
+    ${rollsTableHtml(d, mode).table}
     ${d.header.notes ? `<div class="note"><b>ملاحظات:</b> ${esc(d.header.notes)}</div>` : ''}
     ${mode === 'DISPATCH' ? '<div class="sign"><div>أمين المستودع</div><div>المستلم</div><div>المراجع</div></div>' : ''}
     <div class="foot">${branch ? esc(branch) + ' — ' : ''}${esc(BRAND.name)}</div></div>`;

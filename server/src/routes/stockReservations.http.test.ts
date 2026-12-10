@@ -81,6 +81,14 @@ test('stock reservations via real routes: warehouse vs accounting separation, no
     assert.ok(!/total|price|amount/i.test(list.body.replace(/"totalAmount"/g, '')), 'لا أسعار في القائمة');
     const det = await wkc('GET', `/api/stock-reservations/${id}`);
     assert.equal(det.json().data.finance, undefined);
+    // مرجع FB0001580: الدسان التجاري فقط (D5) لا المعرّف الداخلي IMP-MUSSOLINE-YARN-DYED-D5، ولا يُخترع كود عند غيابه
+    await q("UPDATE fabric_items SET name='MUSSOLINE YARN DYED', internal_code='IMP-MUSSOLINE-YARN-DYED-D5', supplier_code=NULL WHERE id=$1", [item]);
+    const det2 = await wkc('GET', `/api/stock-reservations/${id}`);
+    assert.ok(det2.json().data.rolls.length > 0);
+    for (const r of det2.json().data.rolls) assert.equal(r.dsam, 'D5');
+    await q("UPDATE fabric_items SET internal_code='IMP-AUTO-123' WHERE id=$1", [item]);
+    for (const r of (await wkc('GET', `/api/stock-reservations/${id}`)).json().data.rolls) assert.equal(r.dsam, '', 'لا كود تجاري = فارغ لا كود مخترع');
+    await q("UPDATE fabric_items SET internal_code='D1', name='POPLIN' WHERE id=$1", [item]);
     assert.equal((await wkc('GET', '/api/stock-reservations/accounting/queue')).statusCode, 403);
     assert.equal((await wkc('POST', `/api/stock-reservations/accounting/${id}/start`, {})).statusCode, 403);
 

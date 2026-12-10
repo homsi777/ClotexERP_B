@@ -1,3 +1,4 @@
+import { mergePages, SERVER_MAX_PAGE } from './pagedAll';
 import { apiFetch } from './client';
 
 export interface ApiFabricColor {
@@ -39,6 +40,9 @@ export interface FabricColorsListResult {
 }
 
 export async function listFabricColors(params: FabricColorsListParams = {}): Promise<FabricColorsListResult> {
+  if ((params.pageSize ?? 0) > SERVER_MAX_PAGE && (params.page ?? 1) === 1) {
+    return mergePages((page, pageSize) => listFabricColors({ ...params, page, pageSize }), params.pageSize!);
+  }
   const q = new URLSearchParams();
   if (params.search) q.set('search', params.search);
   if (params.status) q.set('status', params.status);

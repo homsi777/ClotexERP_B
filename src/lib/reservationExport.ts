@@ -1,5 +1,6 @@
 import * as XLSX from 'xlsx';
 import { STATUS_LABEL, type ReservationDetail, type ReservationRow } from './api/stockReservationsApi';
+import { cellValue, groupRollRows, rollDisplayRowsFromReservation, ROLL_COLUMNS } from './rolls/rollDisplay';
 
 const dt = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString('en-GB', { hour12: false }).replace(',', '') : '');
 
@@ -29,27 +30,27 @@ export function exportReservationsListExcel(items: ReservationRow[], fileName = 
 
 /** حجز واحد: ورقة الأتواب التفصيلية + ورقة الإجمالي حسب الخامة واللون. */
 export function exportReservationExcel(d: ReservationDetail) {
-  const live = d.rolls.filter((r) => !r.removed);
-  const q = (r: ReservationDetail['rolls'][number]) => (r.entryBasis === 'WEIGHT' ? { m: 0, kg: Number(r.weightKg ?? r.lengthM) } : { m: Number(r.lengthM), kg: 0 });
-  const detail = live.map((r) => ({
-    '#': r.seq, 'الخامة': r.materialName ?? '', 'الدسان': r.dsam ?? '', 'اللون': r.colorName ?? '', 'كود اللون': r.colorCode ?? '', 'اللوط': r.lot ?? '',
-    'الباركود': r.barcode, 'رقم التوب': r.rollNo ?? '', 'الطول (م)': q(r).m, 'الوزن (كجم)': q(r).kg, 'مباع': r.sold ? 'نعم' : '',
-  }));
-  const agg = new Map<string, { 'الخامة': string; 'الدسان': string; 'اللون': string; 'كود اللون': string; 'عدد الأتواب': number; 'الأمتار': number; 'الكيلو': number }>();
-  for (const r of live) {
-    const k = `${r.itemId}|${r.colorId ?? ''}`;
-    const cur = agg.get(k) ?? { 'الخامة': r.materialName ?? '', 'الدسان': r.dsam ?? '', 'اللون': r.colorName ?? '', 'كود اللون': r.colorCode ?? '', 'عدد الأتواب': 0, 'الأمتار': 0, 'الكيلو': 0 };
-    cur['عدد الأتواب'] += 1; cur['الأمتار'] += q(r).m; cur['الكيلو'] += q(r).kg; agg.set(k, cur);
+  const rows = rollDisplayRowsFromReservation(d.rolls);
+  const { materials, grand } = groupRollRows(rows);
+  // نفس أعمدة الشاشة والمطبوع وبنفس الترتيب (التعريف الموحّد للتوب)
+  const detail = rows.map((r) => Object.fromEntries(ROLL_COLUMNS.map((c) => [c.label, cellValue(r, c.key)])));
+  const agg: Array<Record<string, string | number>> = [];
+  for (const m of materials) {
+    for (const c of m.colors) {
+      agg.push({ 'اسم الخامة': m.materialName, 'كود الدسان': m.dsan, 'كود اللون': c.row.colorCode, 'اسم اللون': c.row.colorName, 'عدد الأتواب': c.totals.rolls, 'المتر': Number(c.totals.meters.toFixed(2)), 'الكيلو': Number(c.totals.kg.toFixed(2)) });
+    }
+    agg.push({ 'اسم الخامة': `إجمالي ${m.materialName}`, 'كود الدسان': m.dsan, 'كود اللون': '', 'اسم اللون': '', 'عدد الأتواب': m.totals.rolls, 'المتر': Number(m.totals.meters.toFixed(2)), 'الكيلو': Number(m.totals.kg.toFixed(2)) });
   }
+  agg.push({ 'اسم الخامة': 'الإجمالي العام', 'كود الدسان': '', 'كود اللون': '', 'اسم اللون': '', 'عدد الأتواب': grand.rolls, 'المتر': Number(grand.meters.toFixed(2)), 'الكيلو': Number(grand.kg.toFixed(2)) });
   const head = [
     ['رقم الحجز', d.header.reservationNo], ['العميل', d.header.customerName], ['الأوردر', d.header.orderNo ?? ''], ['الحالة', STATUS_LABEL[d.header.status]],
     ['التاريخ', dt(d.header.createdAt)], ['الموظف', d.header.userName ?? ''], ['ملاحظات', d.header.notes ?? ''], [],
-    ['إجمالي الأتواب', d.totals.rolls], ['إجمالي الأمتار', d.totals.meters], ['إجمالي الكيلو', d.totals.kg],
+    ['إجمالي الأتواب', grand.rolls], ['إجمالي الأمتار', Number(grand.meters.toFixed(2))], ['إجمالي الكيلو', Number(grand.kg.toFixed(2))],
   ];
   const wb = XLSX.utils.book_new();
   wb.Workbook = { Views: [{ RTL: true }] };
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(head), 'الحجز');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(detail), 'الأتواب');
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([...agg.values()]), 'الإجمالي');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(agg), 'الإجمالي');
   save(wb, `حجز_${d.header.reservationNo}`);
 }
