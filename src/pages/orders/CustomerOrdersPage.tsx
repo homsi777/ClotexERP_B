@@ -22,6 +22,7 @@ import { useTranslation } from 'react-i18next';
 import { useStore } from '../../store/useStore';
 import type { Customer, CustomerOrder, CustomerOrderStatus, OrderTemplate, OrderTemplateLine } from '../../types';
 import { OrderTrackingBoard } from '../../components/orders/OrderTrackingBoard';
+import { OrderImportDialog } from '../../components/orders/OrderImportDialog';
 import { OrderArrivalsPanel } from '../../components/orders/OrderArrivalsPanel';
 import { usePermissions } from '../../hooks/usePermissions';
 import { OrderDetailModal } from '../../components/orders/OrderDetailModal';
@@ -77,6 +78,7 @@ export function CustomerOrdersPage() {
 
   const [tab, setTab] = useState<TabId>(['tracking', 'arrivals', 'templates'].includes(new URLSearchParams(window.location.search).get('tab') ?? '') ? (new URLSearchParams(window.location.search).get('tab') as TabId) : 'registry');
   const { has: hasPerm } = usePermissions();
+  const [importOpen, setImportOpen] = useState(false);
   const [metadataOptions,setMetadataOptions] = useState<OrderMetadataOptions>({offices:[],employees:[],users:[]});
   const [orderPage,setOrderPage] = useState(1);
   const [orderTotal,setOrderTotal] = useState(0);
@@ -321,6 +323,9 @@ export function CustomerOrdersPage() {
               <Plus className="w-4 h-4" />
               {t('newOrderButton')}
             </button>
+          ) : null}
+          {tab === 'registry' && hasPerm('customers.manage') ? (
+            <button type="button" data-testid="order-import-btn" onClick={() => setImportOpen(true)} className="rounded-lg border border-slate-300 px-4 py-2 font-medium text-slate-700 hover:bg-slate-50">استيراد من Excel</button>
           ) : tab === 'templates' ? (
             <button
               type="button"
@@ -569,6 +574,8 @@ export function CustomerOrdersPage() {
           onOpenOrder={(id) => { void getCustomerOrderApi(id).then(setDetailOrder).catch((e) => setError(String(e))); }}
         />
       )}
+
+      {importOpen && <OrderImportDialog onClose={() => setImportOpen(false)} onDone={() => window.location.reload()} />}
 
       {tab === 'arrivals' && (
         <OrderArrivalsPanel onOpenOrder={(id) => { void getCustomerOrderApi(id).then(setDetailOrder).catch((e) => setError(String(e))); }} />

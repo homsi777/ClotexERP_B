@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { getPool } from '../db/pool.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { createReservationRequest, listReservationRequests, resolveReservationRequest } from '../services/orderReservationRequestService.js';
+import { commitOrderImport, previewOrderImport } from '../services/orderImportService.js';
 import { orderArrivals } from '../services/orderArrivalService.js';
 import { closeLineRemainder, listOrderLineTracking, orderLineTrackingLog, updateOrderLineTracking, STAGES, PRIORITIES } from '../services/customerOrderTrackingService.js';
 
@@ -114,5 +115,21 @@ export const customerOrderTrackingRoutes: FastifyPluginAsync = async (app) => {
     const b = z.object({ action: z.enum(['REJECT', 'CANCEL', 'DONE']), reason: z.string().max(500).optional() }).safeParse(req.body ?? {});
     if (!b.success || !z.string().uuid().safeParse(id).success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
     return guarded(reply, (db) => resolveReservationRequest(db, req.user!, id, b.data.action, b.data.reason), true);
+  });
+  const importRow = z.object({
+    externalNo: z.string().max(60).optional(), customer: z.string().max(200), date: z.string().max(10).optional(), material: z.string().max(200).default(''), design: z.string().max(60).optional(),
+    colorName: z.string().max(100).optional(), colorCode: z.string().max(40).optional(), qty: z.number(), stage: z.string().max(60).optional(), deliveryDate: z.string().max(10).optional(),
+    readyDate: z.string().max(10).optional(), followUp: z.string().max(100).optional(), note: z.string().max(1000).optional(), cartela: z.string().max(60).optional(),
+  });
+  const importBody = z.object({ rows: z.array(importRow).min(1).max(2000) });
+  app.post('/import/preview', async (req, reply) => {
+    const b = importBody.safeParse(req.body ?? {});
+    if (!b.success) return sendError(reply, 400, 'بيانات الاستيراد غير صالحة', 'VALIDATION');
+    return guarded(reply, (db) => previewOrderImport(db, req.user!.companyId, b.data.rows), false);
+  });
+  app.post('/import/commit', async (req, reply) => {
+    const b = importBody.safeParse(req.body ?? {});
+    if (!b.success) return sendError(reply, 400, 'بيانات الاستيراد غير صالحة', 'VALIDATION');
+    return guarded(reply, (db) => commitOrderImport(db, req.user!, b.data.rows), true);
   });
 };
