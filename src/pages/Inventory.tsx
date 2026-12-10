@@ -178,7 +178,7 @@ const MaterialCodePickerModal = ({
 
         <div className="max-h-[58vh] space-y-2 overflow-y-auto p-3 sm:p-4">
           {options.map((option) => {
-            const isSelected = selectedCode === option.code && (!selectedName || selectedName === option.materialName);
+            const isSelected = selectedCode === option.code && selectedName === option.materialName;
             return (
               <button
                 key={`${option.materialName}\u0001${option.code}`}
@@ -192,7 +192,7 @@ const MaterialCodePickerModal = ({
               >
                 <span className="min-w-0">
                   <span className="block truncate text-sm font-black text-slate-900" dir="ltr">{option.materialName}</span>
-                  <span className="mt-1 block truncate font-mono text-xs font-bold text-indigo-700" dir="ltr">{option.code}</span>
+                  <span className="mt-1 block truncate font-mono text-xs font-bold text-indigo-700" dir="ltr">{option.code || t('modal.materialPicker.noCode', { defaultValue: 'بدون كود تجاري' })}</span>
                 </span>
                 <span className="flex shrink-0 items-center gap-2">
                   <span className="text-left text-[11px] leading-5 text-slate-500">
@@ -891,7 +891,6 @@ export const Inventory = () => {
             const materialName = String(roll.item_name ?? '').trim();
             if (!materialName || !materialName.toLocaleLowerCase().includes(materialSearch)) continue;
             const code = displayInventoryMaterialCode(roll).trim();
-            if (!code) continue;
             // سطر مستقل لكل (اسم خامة + كود دسان): لا دمج عدة خامات بسطر واحد
             const key = `${materialName.toLocaleLowerCase()}\u0001${code.toLocaleLowerCase()}`;
             const current = optionsByCode.get(key) ?? { materialName, code, rollCount: 0, totalMeters: 0 };
@@ -904,7 +903,7 @@ export const Inventory = () => {
           .sort((a, b) => a.materialName.localeCompare(b.materialName, undefined, { sensitivity: 'base' })
             || a.code.localeCompare(b.code, undefined, { numeric: true, sensitivity: 'base' }));
         setMaterialCodeOptions(nextMaterialCodeOptions);
-        if (requestedSearch && !selectedMaterialCode && nextMaterialCodeOptions.length > 0) {
+        if (requestedSearch && !selectedMaterialCode && !selectedMaterialName && nextMaterialCodeOptions.length > 0) {
           setMaterialCodePickerOpen(true);
         }
 
@@ -919,7 +918,7 @@ export const Inventory = () => {
                  getRollLengthMeters(r) > 1e-6,
              )
            : uniqueRows;
-        const codeScopedRows = selectedMaterialCode
+        const codeScopedRows = (selectedMaterialCode || selectedMaterialName)
           ? visibleRows.filter(
               (roll) => displayInventoryMaterialCode(roll).trim().toLocaleLowerCase() === selectedMaterialCode.toLocaleLowerCase()
                 && (!selectedMaterialName || String(roll.item_name ?? '').trim().toLocaleLowerCase() === selectedMaterialName.toLocaleLowerCase()),
@@ -1301,10 +1300,10 @@ return (
                 className="w-full pr-9 pl-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500 text-sm"
               />
             </div>
-            {selectedMaterialCode && (
+            {(selectedMaterialCode || selectedMaterialName) && (
               <div className="mt-1.5 flex items-center justify-between gap-2 text-xs">
                 <span className="truncate text-slate-500">
-                  {t('main.selectedCodePrefix')}<strong className="font-mono text-indigo-700">{selectedMaterialName ? `${selectedMaterialName} · ` : ''}{selectedMaterialCode}</strong>
+                  {t('main.selectedCodePrefix')}<strong className="font-mono text-indigo-700">{selectedMaterialName ? `${selectedMaterialName} · ` : ''}{selectedMaterialCode || t('modal.materialPicker.noCode', { defaultValue: 'بدون كود تجاري' })}</strong>
                 </span>
                 <button
                   type="button"
