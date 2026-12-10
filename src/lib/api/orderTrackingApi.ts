@@ -22,6 +22,7 @@ export interface TrackingRow {
   stage: TrackingStage; stageConfirmed: boolean; priority: TrackingPriority;
   agreedDeliveryDate: string | null; expectedReadyDate: string | null; actualReadyDate: string | null;
   overdue: boolean; atRisk: boolean; followUpUserId: string | null; followUpName: string | null;
+  sampleRef: string | null; awaitingSample: { sampleNo: string; status: string } | null;
   tolerancePct: number; toleranceOwn: boolean; closedRemainderReason: string | null; reservedDiff: number; outOfTolerance: boolean;
   note: string | null; updatedAt: string | null; updatedBy: string | null; price?: number; currency?: string;
 }

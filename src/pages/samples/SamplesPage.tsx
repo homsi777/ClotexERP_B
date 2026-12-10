@@ -1,0 +1,290 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { FlaskConical, Plus, Search, X } from 'lucide-react';
+import { useToast } from '../../components/NonBlockingToast';
+import { usePermissions } from '../../hooks/usePermissions';
+import { listCustomers, type ApiCustomer } from '../../lib/api/customersApi';
+import {
+  PURPOSE_LABELS, SOURCE_LABELS, STAGE_LABELS, STATUS_LABELS, changeSampleStatus, convertSampleToOrder, createSample, createSampleVersion, decideSampleVersion,
+  getSample, listSamples, moveSampleCustody, updateSampleVersion, type SampleColor, type SampleDetail, type SampleRow,
+} from '../../lib/api/samplesApi';
+
+const inputCls = 'w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm';
+const msg = (e: unknown) => (e instanceof Error ? e.message : 'تعذر التنفيذ');
+const STATUS_TONE: Record<string, string> = {
+  APPROVED: 'bg-emerald-100 text-emerald-800', CONVERTED: 'bg-indigo-100 text-indigo-800', REJECTED: 'bg-rose-100 text-rose-800',
+  REVISION_REQUESTED: 'bg-amber-100 text-amber-800', NO_RESPONSE: 'bg-amber-100 text-amber-800', ARCHIVED: 'bg-slate-200 text-slate-600',
+};
+
+export const SamplesPage: React.FC = () => {
+  const { showToast } = useToast();
+  const { has } = usePermissions();
+  const [params, setParams] = useSearchParams();
+  const [rows, setRows] = useState<SampleRow[]>([]);
+  const [total, setTotal] = useState(0);
+  const [q, setQ] = useState(params.get('q') ?? '');
+  const [status, setStatus] = useState(params.get('status') ?? '');
+  const [openOnly, setOpenOnly] = useState(params.get('open') === '1');
+  const [creating, setCreating] = useState(false);
+  const [openId, setOpenId] = useState<string | null>(params.get('id'));
+  const canManage = has('customers.manage');
+
+  const load = useCallback(async () => {
+    try { const d = await listSamples({ q: q.trim(), status, openOnly }); setRows(d.rows); setTotal(d.total); }
+    catch (e) { showToast({ type: 'error', message: msg(e) }); }
+  }, [q, status, openOnly, showToast]);
+  useEffect(() => { const h = setTimeout(() => void load(), 200); return () => clearTimeout(h); }, [load]);
+  // المحافظة على الفلاتر عند الرجوع
+  useEffect(() => {
+    const n = new URLSearchParams();
+    if (q) n.set('q', q); if (status) n.set('status', status); if (openOnly) n.set('open', '1'); if (openId) n.set('id', openId);
+    setParams(n, { replace: true });
+  }, [q, status, openOnly, openId, setParams]);
+
+  return (
+    <div className="space-y-4" dir="rtl" data-testid="samples-page">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="flex items-center gap-2 text-2xl font-bold text-slate-900"><FlaskConical className="h-7 w-7 text-indigo-600" />العينات والتطوير</h2>
+        {canManage && <button type="button" data-testid="new-sample-btn" onClick={() => setCreating(true)} className="flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-700"><Plus className="h-4 w-4" />تسجيل عينة</button>}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative"><Search className="pointer-events-none absolute right-2 top-2.5 h-4 w-4 text-slate-400" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="رقم/باركود، عميل، خامة، لون، تركيبة، مكان الحفظ…" className="w-80 rounded-lg border border-slate-300 py-2 pr-8 pl-2 text-sm" /></div>
+        <select value={status} onChange={(e) => setStatus(e.target.value)} className="rounded-lg border border-slate-300 px-2 py-2 text-sm">
+          <option value="">كل الحالات</option>{Object.entries(STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+        <label className="flex items-center gap-1 text-sm"><input type="checkbox" checked={openOnly} onChange={(e) => setOpenOnly(e.target.checked)} />المفتوحة فقط</label>
+        <span className="text-xs text-slate-500">{total} عينة</span>
+      </div>
+      <div className="overflow-auto rounded-xl border border-slate-200 bg-white">
+        <table className="w-full min-w-[900px] text-sm">
+          <thead className="bg-slate-50 text-xs text-slate-600"><tr>{['الرقم', 'العميل / المصدر', 'الخامة', 'الأغراض', 'الحالة', 'الإصدار', 'المسؤول', 'الإنجاز المتوقع', 'المكان', ''].map((h) => <th key={h} className="px-2 py-2 text-right">{h}</th>)}</tr></thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.id} className="cursor-pointer border-t border-slate-100 hover:bg-slate-50" onClick={() => setOpenId(r.id)} data-testid={`sample-row-${r.sample_no}`}>
+                <td className="px-2 py-1.5 font-mono font-bold">{r.sample_no}<div className="text-[10px] text-slate-400">{r.barcode}</div></td>
+                <td className="px-2 py-1.5">{r.party_name ?? '—'}<div className="text-[10px] text-slate-400">{SOURCE_LABELS[r.source_kind]}</div></td>
+                <td className="px-2 py-1.5">{r.material_name || '—'}</td>
+                <td className="px-2 py-1.5 text-xs">{r.purposes.map((p) => PURPOSE_LABELS[p]).join('، ') || '—'}</td>
+                <td className="px-2 py-1.5"><span className={`rounded-full px-2 py-0.5 text-xs font-bold ${STATUS_TONE[r.status] ?? 'bg-sky-100 text-sky-800'}`}>{STATUS_LABELS[r.status]}</span></td>
+                <td className="px-2 py-1.5">V{r.current_version}{r.approved_version ? <span className="mr-1 text-xs text-emerald-700">(معتمد V{r.approved_version})</span> : null}</td>
+                <td className="px-2 py-1.5">{r.follow_up_name ?? '—'}</td>
+                <td className="px-2 py-1.5">{r.expected_date ?? '—'}</td>
+                <td className="px-2 py-1.5">{r.storage_location ?? '—'}</td>
+                <td className="px-2 py-1.5 text-indigo-700">فتح</td>
+              </tr>
+            ))}
+            {!rows.length && <tr><td colSpan={10} className="px-3 py-8 text-center text-slate-400">لا توجد عينات</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      {creating && <CreateDialog onClose={() => setCreating(false)} onCreated={(id) => { setCreating(false); setOpenId(id); void load(); }} />}
+      {openId && <DetailDrawer id={openId} canManage={canManage} onClose={() => { setOpenId(null); void load(); }} />}
+    </div>
+  );
+};
+
+const Modal: React.FC<{ title: string; onClose: () => void; wide?: boolean; children: React.ReactNode }> = ({ title, onClose, wide, children }) => (
+  <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" dir="rtl">
+    <div className={`max-h-[92vh] w-full overflow-auto rounded-2xl bg-white p-5 shadow-xl ${wide ? 'max-w-4xl' : 'max-w-xl'}`}>
+      <div className="mb-3 flex items-center justify-between"><h3 className="text-lg font-bold">{title}</h3><button type="button" onClick={onClose}><X className="h-5 w-5" /></button></div>
+      {children}
+    </div>
+  </div>
+);
+
+const CreateDialog: React.FC<{ onClose: () => void; onCreated: (id: string) => void }> = ({ onClose, onCreated }) => {
+  const { showToast } = useToast();
+  const [customers, setCustomers] = useState<ApiCustomer[]>([]);
+  const [source, setSource] = useState('CUSTOMER_PHYSICAL');
+  const [customerId, setCustomerId] = useState('');
+  const [prospect, setProspect] = useState('');
+  const [material, setMaterial] = useState('');
+  const [purposes, setPurposes] = useState<string[]>([]);
+  const [desc, setDesc] = useState('');
+  const [expected, setExpected] = useState('');
+  const [location, setLocation] = useState('');
+  const [mustReturn, setMustReturn] = useState(false);
+  const [colors, setColors] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { void listCustomers({ pageSize: 500 }).then((r) => setCustomers(r.data)).catch(() => undefined); }, []);
+  const save = async () => {
+    setBusy(true);
+    try {
+      const cols: SampleColor[] = colors.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const [name, code, qty] = l.split(/[\t,;]/).map((x) => x.trim()); return { name: name ?? '', code: code || undefined, qty: qty ? Number(qty) : undefined }; });
+      const r = await createSample({
+        sourceKind: source, customerId: customerId || null, prospectName: prospect.trim() || null, purposes, materialName: material.trim(), description: desc.trim() || null,
+        expectedDate: expected || null, storageLocation: location.trim() || null, mustReturn, colors: cols,
+      });
+      showToast({ type: 'success', message: `تم تسجيل العينة ${r.sampleNo}` });
+      onCreated(r.id);
+    } catch (e) { showToast({ type: 'error', message: msg(e) }); } finally { setBusy(false); }
+  };
+  return (
+    <Modal title="تسجيل عينة" onClose={onClose}>
+      <div className="space-y-3 text-sm">
+        <label className="block">المصدر<select className={inputCls} value={source} onChange={(e) => setSource(e.target.value)}>{Object.entries(SOURCE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+        <div className="grid grid-cols-2 gap-2">
+          <label>العميل<select className={inputCls} value={customerId} onChange={(e) => setCustomerId(e.target.value)}><option value="">— عميل محتمل / داخلي —</option>{customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+          <label>اسم العميل المحتمل<input className={inputCls} value={prospect} disabled={!!customerId} onChange={(e) => setProspect(e.target.value)} /></label>
+        </div>
+        <label className="block">اسم الخامة المبدئي<input className={inputCls} value={material} onChange={(e) => setMaterial(e.target.value)} /></label>
+        <fieldset className="rounded-lg border p-2"><legend className="px-1 text-xs text-slate-500">الأغراض (تحدد المراحل الإلزامية)</legend>
+          <div className="grid grid-cols-2 gap-1">{Object.entries(PURPOSE_LABELS).map(([k, v]) => (
+            <label key={k} className="flex items-center gap-1"><input type="checkbox" checked={purposes.includes(k)} onChange={(e) => setPurposes((p) => (e.target.checked ? [...p, k] : p.filter((x) => x !== k)))} />{v}</label>))}</div></fieldset>
+        <label className="block">الألوان (سطر لكل لون: الاسم، الكود، الكمية — اختياري)<textarea rows={3} className={`${inputCls} font-mono text-xs`} value={colors} onChange={(e) => setColors(e.target.value)} /></label>
+        <div className="grid grid-cols-2 gap-2">
+          <label>الإنجاز المتوقع<input type="date" className={inputCls} value={expected} onChange={(e) => setExpected(e.target.value)} /></label>
+          <label>مكان حفظ العينة<input className={inputCls} value={location} onChange={(e) => setLocation(e.target.value)} /></label>
+        </div>
+        <label className="block">الوصف والملاحظات<textarea rows={2} className={inputCls} value={desc} onChange={(e) => setDesc(e.target.value)} /></label>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={mustReturn} onChange={(e) => setMustReturn(e.target.checked)} />يجب إعادة العينة للعميل</label>
+        <div className="flex justify-end gap-2"><button type="button" onClick={onClose} className="rounded-lg border px-4 py-2">إلغاء</button>
+          <button type="button" disabled={busy} data-testid="create-sample-confirm" onClick={() => void save()} className="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white disabled:opacity-50">تسجيل</button></div>
+      </div>
+    </Modal>
+  );
+};
+
+const SPEC_FIELDS: Array<[string, string]> = [
+  ['fabric_type', 'نوع الخامة'], ['composition', 'التركيبة ونسبها'], ['warp_yarn', 'خيوط السدى'], ['weft_yarn', 'خيوط اللحمة'], ['yarn_counts', 'نمر الخيوط'],
+  ['weave', 'نوع الحياكة'], ['density', 'كثافة السدى واللحمة'], ['width_raw', 'العرض الخام'], ['width_final', 'العرض النهائي'], ['gsm', 'الوزن GSM'],
+  ['finishing', 'نوع التجهيز والتحضير'], ['pattern', 'الخطوط والكارو وأبعادها'], ['tech_notes', 'ملاحظات فنية'],
+];
+
+const DetailDrawer: React.FC<{ id: string; canManage: boolean; onClose: () => void }> = ({ id, canManage, onClose }) => {
+  const { showToast } = useToast();
+  const navigate = useNavigate();
+  const [d, setD] = useState<SampleDetail | null>(null);
+  const [tab, setTab] = useState<'file' | 'flow' | 'custody' | 'history'>('file');
+  const reload = useCallback(async () => { try { setD(await getSample(id)); } catch (e) { showToast({ type: 'error', message: msg(e) }); } }, [id, showToast]);
+  useEffect(() => { void reload(); }, [reload]);
+  const act = async (fn: () => Promise<unknown>, ok: string) => { try { await fn(); showToast({ type: 'success', message: ok }); await reload(); } catch (e) { showToast({ type: 'error', message: msg(e) }); } };
+  if (!d) return <Modal title="العينة" onClose={onClose}><div className="text-sm text-slate-500">جارٍ التحميل…</div></Modal>;
+  const s = d.sample; const cur = d.versions[d.versions.length - 1];
+  const closed = ['CONVERTED', 'ARCHIVED'].includes(s.status);
+  const editable = canManage && !closed && cur.customer_decision === 'PENDING';
+  return (
+    <Modal wide title={`${s.sample_no} — ${s.material_name || 'عينة'} · ${STATUS_LABELS[s.status]}`} onClose={onClose}>
+      <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+        <span className="font-mono">{s.barcode}</span><span>{s.party_name ?? '—'}</span><span>{SOURCE_LABELS[s.source_kind]}</span>
+        {d.orders.map((o) => <button key={o.id} type="button" className="text-indigo-700 underline" onClick={() => navigate(`/orders?order=${o.id}`)}>طلبية {o.order_no}</button>)}
+      </div>
+      <div className="mb-3 flex gap-2 border-b">{([['file', 'الملف الفني والإصدارات'], ['flow', 'دورة العمل'], ['custody', 'العهدة والمكان'], ['history', 'السجل']] as const).map(([k, l]) => (
+        <button key={k} type="button" onClick={() => setTab(k)} className={`px-3 py-2 text-sm font-bold ${tab === k ? 'border-b-2 border-indigo-600 text-indigo-700' : 'text-slate-500'}`}>{l}</button>))}</div>
+      {tab === 'file' && <VersionPanel d={d} editable={editable} act={act} id={id} />}
+      {tab === 'flow' && <FlowPanel d={d} canManage={canManage} closed={closed} act={act} id={id} onOrder={(oid) => navigate(`/orders?order=${oid}`)} />}
+      {tab === 'custody' && <CustodyPanel d={d} canManage={canManage} act={act} id={id} />}
+      {tab === 'history' && (
+        <ul className="space-y-1 text-sm">{d.events.map((e) => (
+          <li key={e.id} className="rounded border border-slate-200 p-2"><b>{e.event_type}</b>{e.to_status ? ` : ${STATUS_LABELS[e.from_status ?? ''] ?? e.from_status ?? ''} ← ${STATUS_LABELS[e.to_status]}` : ''}
+            {e.note ? ` — ${e.note}` : ''}<div className="text-xs text-slate-500">{new Date(e.created_at).toLocaleString('ar')} · {e.user_name ?? '—'}</div></li>))}</ul>)}
+    </Modal>
+  );
+};
+
+type Act = (fn: () => Promise<unknown>, ok: string) => Promise<void>;
+
+const VersionPanel: React.FC<{ d: SampleDetail; editable: boolean; act: Act; id: string }> = ({ d, editable, act, id }) => {
+  const [vno, setVno] = useState(d.versions.length);
+  const v = d.versions.find((x) => x.version_no === vno) ?? d.versions[d.versions.length - 1];
+  const isCurrent = v.version_no === d.versions.length;
+  const canEdit = editable && isCurrent;
+  const [spec, setSpec] = useState<Record<string, string>>({});
+  const [colors, setColors] = useState('');
+  const [qa, setQa] = useState('');
+  const [qaNotes, setQaNotes] = useState('');
+  const [cost, setCost] = useState(''); const [price, setPrice] = useState(''); const [cur, setCur] = useState('USD');
+  useEffect(() => {
+    setSpec(Object.fromEntries(SPEC_FIELDS.map(([k]) => [k, String(v.spec[k] ?? '')])));
+    setColors(v.colors.map((c) => [c.name, c.code ?? '', c.qty ?? ''].join(', ')).join('\n'));
+    setQa(v.qa_result ?? ''); setQaNotes(v.qa_notes ?? '');
+    setCost(v.cost_amount ?? ''); setPrice(v.price_amount ?? ''); setCur(v.cost_currency ?? v.price_currency ?? 'USD');
+  }, [v.id, v.spec, v.colors, v.qa_result, v.qa_notes, v.cost_amount, v.price_amount, v.cost_currency, v.price_currency]);
+  const save = () => act(() => updateSampleVersion(id, v.id, {
+    spec: Object.fromEntries(Object.entries(spec).filter(([, x]) => x !== '')),
+    colors: colors.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const [name, code, qty] = l.split(/[\t,;]/).map((x) => x.trim()); return { name: name ?? '', code: code || undefined, qty: qty ? Number(qty) : undefined }; }),
+    qaResult: qa || null, qaNotes: qaNotes || null,
+    ...(d.canSeeCost && cost !== '' ? { costAmount: Number(cost), costCurrency: cur } : {}), ...(d.canSeePrice && price !== '' ? { priceAmount: Number(price), priceCurrency: cur } : {}),
+  }), 'تم حفظ الإصدار');
+  return (
+    <div className="space-y-3 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        {d.versions.map((x) => <button key={x.id} type="button" onClick={() => setVno(x.version_no)} className={`rounded-full border px-3 py-1 text-xs font-bold ${x.version_no === v.version_no ? 'border-indigo-600 bg-indigo-50 text-indigo-700' : 'text-slate-600'}`}>
+          V{x.version_no}{d.sample.approved_version_id === x.id ? ' ✓ معتمد' : ''}{x.customer_decision === 'REJECTED' ? ' ✗' : ''}</button>)}
+        {editable && <button type="button" data-testid="new-version-btn" className="mr-auto rounded-lg border border-indigo-300 px-3 py-1 text-xs text-indigo-700" onClick={() => {
+          const r = window.prompt('سبب التعديل المطلوب (إصدار جديد)'); if (r?.trim()) void act(() => createSampleVersion(id, r.trim()), 'تم إنشاء إصدار جديد'); }}>+ إصدار جديد</button>}
+      </div>
+      {v.reason && <div className="rounded bg-amber-50 p-2 text-xs">سبب هذا الإصدار: {v.reason}</div>}
+      {!isCurrent && <div className="rounded bg-slate-100 p-2 text-xs">إصدار سابق للقراءة فقط.</div>}
+      <div className="grid grid-cols-2 gap-2">{SPEC_FIELDS.map(([k, l]) => (
+        <label key={k}>{l}<input disabled={!canEdit} className={inputCls} value={spec[k] ?? ''} onChange={(e) => setSpec((p) => ({ ...p, [k]: e.target.value }))} /></label>))}</div>
+      <label className="block">الألوان (الاسم، الكود، الكمية)<textarea disabled={!canEdit} rows={4} className={`${inputCls} font-mono text-xs`} value={colors} onChange={(e) => setColors(e.target.value)} /></label>
+      <div className="grid grid-cols-3 gap-2">
+        <label>نتيجة الفحص<select disabled={!canEdit} className={inputCls} value={qa} onChange={(e) => setQa(e.target.value)}><option value="">—</option><option value="PASS">ناجح</option><option value="CONDITIONAL">بشرط</option><option value="FAIL">راسب</option></select></label>
+        <label className="col-span-2">ملاحظات الفحص<input disabled={!canEdit} className={inputCls} value={qaNotes} onChange={(e) => setQaNotes(e.target.value)} /></label>
+        {d.canSeeCost && <label>التكلفة<input disabled={!canEdit} type="number" className={inputCls} value={cost} onChange={(e) => setCost(e.target.value)} /></label>}
+        {d.canSeePrice && <label>سعر البيع<input disabled={!canEdit} type="number" className={inputCls} value={price} onChange={(e) => setPrice(e.target.value)} /></label>}
+        {(d.canSeeCost || d.canSeePrice) && <label>العملة<input disabled={!canEdit} className={inputCls} value={cur} onChange={(e) => setCur(e.target.value.toUpperCase())} /></label>}
+      </div>
+      {v.customer_decision !== 'PENDING' && <div className="rounded bg-slate-50 p-2 text-xs">القرار: {v.customer_decision}{v.decision_note ? ` — ${v.decision_note}` : ''}</div>}
+      {canEdit && <div className="flex justify-end"><button type="button" data-testid="save-version-btn" onClick={() => void save()} className="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white">حفظ الإصدار</button></div>}
+    </div>
+  );
+};
+
+const FlowPanel: React.FC<{ d: SampleDetail; canManage: boolean; closed: boolean; act: Act; id: string; onOrder: (id: string) => void }> = ({ d, canManage, closed, act, id, onOrder }) => {
+  const s = d.sample; const cur = d.versions[d.versions.length - 1];
+  const move = (status: string, extra: { note?: string; skip?: string[]; followUpDate?: string | null } = {}) => act(() => changeSampleStatus(id, { status, ...extra }), 'تم نقل العينة');
+  const missing = s.required_stages.filter((x: string) => !s.done_stages.includes(x) && !s.skipped_stages.includes(x));
+  return (
+    <div className="space-y-3 text-sm">
+      <div className="flex flex-wrap gap-1">{s.required_stages.length ? s.required_stages.map((x: string) => (
+        <span key={x} className={`rounded-full px-2 py-0.5 text-xs font-bold ${s.done_stages.includes(x) ? 'bg-emerald-100 text-emerald-800' : s.skipped_stages.includes(x) ? 'bg-slate-200 text-slate-600' : 'bg-amber-100 text-amber-800'}`}>
+          {STAGE_LABELS[x]} {s.done_stages.includes(x) ? '✓' : s.skipped_stages.includes(x) ? '(متخطاة)' : '(مطلوبة)'}</span>)) : <span className="text-slate-500">لا مراحل إلزامية — حدّد الأغراض لاشتقاقها.</span>}</div>
+      {canManage && !closed && (
+        <div className="space-y-2">
+          <div className="flex flex-wrap gap-2">{['TECH_REVIEW', 'COSTING', 'QUOTED', 'TRIAL', 'QC', 'AWAITING_DECISION', 'NO_RESPONSE', 'ARCHIVED'].filter((x) => x !== s.status).map((x) => (
+            <button key={x} type="button" className="rounded-lg border px-3 py-1.5 hover:bg-slate-50" data-testid={`move-${x}`} onClick={() => {
+              if (x === 'NO_RESPONSE') { const dt = window.prompt('موعد المتابعة (YYYY-MM-DD)'); if (dt) void move(x, { followUpDate: dt }); } else void move(x);
+            }}>{STATUS_LABELS[x]}</button>))}</div>
+          {missing.length > 0 && <button type="button" className="text-xs text-amber-700 underline" onClick={() => {
+            const why = window.prompt(`تخطي المراحل الإلزامية (${missing.map((m: string) => STAGE_LABELS[m]).join('، ')}) — اكتب السبب`);
+            if (why?.trim()) void move('AWAITING_DECISION', { skip: missing, note: why.trim() }); }}>تخطي المراحل الإلزامية المتبقية بسبب مسجّل…</button>}
+          {cur.customer_decision === 'PENDING' && (
+            <div className="flex flex-wrap gap-2 rounded-lg bg-slate-50 p-2">
+              <span className="self-center text-xs text-slate-500">قرار الإصدار V{cur.version_no}:</span>
+              <button type="button" data-testid="decide-approve" className="rounded-lg bg-emerald-600 px-3 py-1.5 text-white" onClick={() => void act(() => decideSampleVersion(id, cur.id, { decision: 'APPROVED' }), 'تم الاعتماد')}>اعتماد</button>
+              <button type="button" className="rounded-lg bg-amber-500 px-3 py-1.5 text-white" onClick={() => { const n = window.prompt('التعديلات المطلوبة'); if (n?.trim()) void act(() => decideSampleVersion(id, cur.id, { decision: 'REVISION', note: n.trim() }), 'سُجّل طلب التعديل'); }}>طلب تعديل</button>
+              <button type="button" className="rounded-lg bg-rose-600 px-3 py-1.5 text-white" onClick={() => { const n = window.prompt('سبب الرفض'); if (n?.trim()) void act(() => decideSampleVersion(id, cur.id, { decision: 'REJECTED', note: n.trim() }), 'سُجّل الرفض'); }}>رفض</button>
+            </div>)}
+        </div>)}
+      {canManage && ['APPROVED', 'CONVERTED'].includes(s.status) && s.customer_id && (
+        <button type="button" data-testid="convert-btn" className="rounded-lg bg-indigo-600 px-4 py-2 text-white" onClick={() => void act(async () => { const r = await convertSampleToOrder(id); onOrder(r.orderId); }, 'أُنشئت طلبية (مسودة) من العينة')}>
+          تحويل إلى طلبية (مسودة)</button>)}
+      {['APPROVED'].includes(s.status) && !s.customer_id && <div className="text-xs text-amber-700">لا يمكن التحويل: العينة لعميل محتمل غير مسجّل — سجّله كعميل ثم اربطه بالعينة.</div>}
+      <p className="text-xs text-slate-500">الاعتماد الفني لا يعني موافقة العميل على الشراء؛ الطلبية تُنشأ كمسودة وتُرسل للمرش بعد إضافة الكميات والمواعيد.</p>
+    </div>
+  );
+};
+
+const CustodyPanel: React.FC<{ d: SampleDetail; canManage: boolean; act: Act; id: string }> = ({ d, canManage, act, id }) => {
+  const s = d.sample;
+  const [dept, setDept] = useState(''); const [loc, setLoc] = useState(''); const [note, setNote] = useState('');
+  return (
+    <div className="space-y-3 text-sm">
+      <div className="rounded-lg bg-slate-50 p-2">المكان الحالي: <b>{s.storage_location ?? '—'}</b> · القسم/المستلم: <b>{s.holder_department ?? s.holder_name ?? '—'}</b>
+        {s.must_return && <span className="mr-2 rounded bg-amber-100 px-2 text-xs">مطلوب إعادتها — {s.return_status === 'RETURNED' ? 'أُعيدت' : 'لم تُعد بعد'}</span>}</div>
+      {canManage && (
+        <div className="grid grid-cols-3 gap-2">
+          <label>القسم المستلم<input className={inputCls} value={dept} onChange={(e) => setDept(e.target.value)} /></label>
+          <label>المكان<input className={inputCls} value={loc} onChange={(e) => setLoc(e.target.value)} /></label>
+          <label>ملاحظة<input className={inputCls} value={note} onChange={(e) => setNote(e.target.value)} /></label>
+          <div className="col-span-3 flex gap-2">
+            <button type="button" className="rounded-lg bg-indigo-600 px-3 py-1.5 text-white" onClick={() => void act(() => moveSampleCustody(id, { toDepartment: dept || null, toLocation: loc || null, note: note || null }), 'سُجّل نقل العينة')}>تسجيل انتقال</button>
+            {s.must_return && s.return_status !== 'RETURNED' && <button type="button" className="rounded-lg border px-3 py-1.5" onClick={() => void act(() => moveSampleCustody(id, { returned: true, note: note || null }), 'سُجّلت إعادتها للعميل')}>تمت إعادتها للعميل</button>}
+          </div>
+        </div>)}
+      <ul className="space-y-1">{d.custody.map((m) => <li key={m.id} className="rounded border p-2">{m.to_department ?? ''} {m.to_location ?? ''} {m.note ?? ''}<div className="text-xs text-slate-500">{new Date(m.created_at).toLocaleString('ar')}</div></li>)}</ul>
+    </div>
+  );
+};

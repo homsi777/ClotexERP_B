@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Eye, History, Pencil, Search, X } from 'lucide-react';
 import { useToast } from '../NonBlockingToast';
+import { requestTrialSample } from '../../lib/api/samplesApi';
 import {
   PRIORITY_LABELS, STAGE_LABELS, TRACKING_PRIORITIES, TRACKING_STAGES, fetchOrderLineTrackingLog, fetchOrderTracking,
   updateOrderLineTracking, closeLineRemainder, type TrackingFilters, type TrackingPriority, type TrackingRow, type TrackingStage,
@@ -108,7 +109,7 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
               <tr key={r.lineId} className={`border-t border-slate-100 ${r.overdue ? 'bg-rose-50/60' : r.atRisk ? 'bg-amber-50/60' : ''}`}>
                 <td className="whitespace-nowrap px-2 py-1.5 font-medium">{r.orderNo}<div className="text-[10px] text-slate-400">بند {r.lineNo} · {r.orderDate}</div></td>
                 <td className="px-2 py-1.5">{r.customerName}</td>
-                <td className="px-2 py-1.5">{r.materialName}</td>
+                <td className="px-2 py-1.5">{r.materialName}{r.sampleRef && <div className="text-[10px] text-indigo-600">عينة {r.sampleRef}</div>}{r.awaitingSample && <div className="text-[10px] font-bold text-amber-700">بانتظار اعتماد عينة {r.awaitingSample.sampleNo}</div>}</td>
                 <td className="px-2 py-1.5">{r.designCode || '—'}</td>
                 <td className="px-2 py-1.5">{r.colorName || '—'}{r.colorCode ? <span className="mr-1 text-xs text-slate-400">({r.colorCode})</span> : null}</td>
                 <td className="px-2 py-1.5 font-semibold">{fmt(r.ordered)} {unitLabel(r.unit)}</td>
@@ -127,6 +128,11 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
                 <td className="whitespace-nowrap px-2 py-1.5">
                   <button type="button" title="فتح الطلبية" onClick={() => onOpenOrder?.(r.orderId)} className="p-1 text-slate-500 hover:text-indigo-700"><Eye className="h-4 w-4" /></button>
                   <button type="button" title="سجل التعديلات" onClick={() => setLogFor(r)} className="p-1 text-slate-500 hover:text-indigo-700"><History className="h-4 w-4" /></button>
+                  {canEdit && !r.awaitingSample && <button type="button" title="طلب عينة تجريبية قبل التصنيع" data-testid={`trial-${r.lineId}`} className="p-1 text-xs text-slate-500 hover:text-indigo-700" onClick={async () => {
+                    if (!window.confirm('إنشاء ملف عينة تجريبية لهذا البند؟ ستنتظر الكمية اعتماد العينة قبل متابعة التصنيع.')) return;
+                    try { const m = await requestTrialSample(r.lineId); showToast({ type: 'success', message: `أُنشئت العينة ${m.sampleNo}` }); void load(); }
+                    catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذر الإنشاء' }); }
+                  }}>🧪</button>}
                   {canEdit && <button type="button" title="تعديل المتابعة" data-testid={`edit-${r.lineId}`} onClick={() => setEditing(r)} className="p-1 text-slate-500 hover:text-indigo-700"><Pencil className="h-4 w-4" /></button>}
                 </td>
               </tr>

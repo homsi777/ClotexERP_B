@@ -262,6 +262,7 @@ import { Partners } from './pages/Partners';
 import { SystemSettings } from './pages/SystemSettings';
 import { DesktopSettings } from './pages/settings/DesktopSettings';
 import { CustomerOrdersPage } from './pages/orders/CustomerOrdersPage';
+import { SamplesPage } from './pages/samples/SamplesPage';
 import { ThemeApplier } from './theme/ThemeApplier';
 import { Login } from './pages/Login';
 import { RequireAuth } from './components/RequireAuth';
@@ -365,6 +366,7 @@ export default function App() {
             <Route path="invoices/statement/:id" element={<InvoiceStatement />} />
 
             <Route path="orders" element={<CustomerOrdersPage />} />
+            <Route path="samples" element={<SamplesPage />} />
 
             <Route path="treasury" element={<Safes />} />
             <Route path="treasury/safes" element={<Safes />} />

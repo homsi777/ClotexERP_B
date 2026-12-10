@@ -245,6 +245,7 @@ const Topbar = () => {
       ],
     },
     { labelKey: 'orders', to: '/orders', icon: ClipboardList },
+    { labelKey: 'samples', to: '/samples', icon: ClipboardList },
     {
       labelKey: 'parties',
       icon: Users,
