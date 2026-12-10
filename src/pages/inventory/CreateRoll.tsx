@@ -164,7 +164,9 @@ export const CreateRoll = () => {
   const whStage = warehouses.find((w) => w.id === warehouseId)?.fabric_stage ?? '';
   useEffect(() => {
     if (!warehouses.length) return;
-    void getCategoryTree(whStage).then(setCategoryTree).catch(() => undefined);
+    let stale = false;
+    void getCategoryTree(whStage).then((tr) => { if (!stale) setCategoryTree(tr); }).catch(() => undefined);
+    return () => { stale = true; };
   }, [whStage, warehouses.length]);
 
   useEffect(() => {
