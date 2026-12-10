@@ -121,26 +121,26 @@ test('opening cheques: no effect on registration, once-only collection/return, p
       return mk(no, { sourceVoucherLineId: vl });
     };
 
-    // (أ) شيك بسند: الاستلام خفّض الذمة؛ الإيداع بلا أثر (تحت التحصيل)؛ التحصيل ينقل 1104→البنك دون لمس العميل
+    // (أ) شيك بسند (السياسة المعتمدة): الاستلام والإيداع بلا أثر على الذمة؛ التحصيل الفعلي ينقل 1104→البنك ويخفّض الذمة
     const base = await snap();
     const va = await voucherCheck('NV-A');
     const rcv = await snap();
-    assert.deepEqual([rcv.ar, rcv.g, rcv.cb], [base.ar - 100, base.g + 100, base.cb + 100], 'الاستلام بسند: الذمة -100 و1104 +100');
+    assert.deepEqual([rcv.ar, rcv.g, rcv.cb], [base.ar, base.g + 100, base.cb + 100], 'الاستلام بسند: الذمة بلا أثر (مقابل الوسيط 2195) و1104 +100');
     await depositCheck(client, { companyId: co, checkId: va.id, bankCashboxId: bank, depositDate: '2026-12-02', userId: user });
     assert.deepEqual(await snap(), rcv, 'إيداع شيك بسند: لا أثر محاسبي ولا حركة صندوق (تحت التحصيل)');
     await assert.rejects(() => depositCheck(client, { companyId: co, checkId: va.id, bankCashboxId: bank, userId: user }), /مستلم/, 'لا إيداع مكرر');
     await markCheckCleared(client, { companyId: co, checkId: va.id, userId: user });
     const dep = await snap();
-    assert.deepEqual([dep.ar, dep.g, dep.cb, dep.bb, dep.gb], [rcv.ar, base.g, base.cb, rcv.bb + 100, rcv.gb + 100], 'التحصيل: نقل 1104→البنك، الذمة لا تتغير');
+    assert.deepEqual([dep.ar, dep.g, dep.cb, dep.bb, dep.gb], [rcv.ar - 100, base.g, base.cb, rcv.bb + 100, rcv.gb + 100], 'التحصيل: نقل 1104→البنك وتنخفض الذمة عندها فقط');
     await assert.rejects(() => markCheckCleared(client, { companyId: co, checkId: va.id, userId: user }), /مودَع/, 'لا تحصيل مكرر');
 
-    // مودَع ولم يُحصَّل ثم ارتدّ: يعود الأثر كما قبل الإيداع (الذمة +100 من 1104/خزينة الشيكات)، لا يمس البنك
+    // مودَع ولم يُحصَّل ثم ارتدّ: الذمة لا تتأثر (لم تتأثر أصلاً)، يخرج الشيك من 1104/خزينة الشيكات، لا يمس البنك
     const va2 = await voucherCheck('NV-A2');
     await depositCheck(client, { companyId: co, checkId: va2.id, bankCashboxId: bank, userId: user });
     const d2 = await snap();
     await returnCheck(client, { companyId: co, checkId: va2.id, userId: user });
     const r2 = await snap();
-    assert.deepEqual([r2.ar, r2.bb, r2.gb, r2.g, r2.cb], [d2.ar + 100, d2.bb, d2.gb, d2.g - 100, d2.cb - 100], 'ارتجاع شيك بسند بعد الإيداع وقبل التحصيل: الذمة +100 من 1104، والبنك لا يتأثر');
+    assert.deepEqual([r2.ar, r2.bb, r2.gb, r2.g, r2.cb], [d2.ar, d2.bb, d2.gb, d2.g - 100, d2.cb - 100], 'ارتجاع شيك بسند بعد الإيداع وقبل التحصيل: الذمة بلا أثر، والبنك لا يتأثر');
     await assert.rejects(() => returnCheck(client, { companyId: co, checkId: va2.id, userId: user }), /بهذه الحالة/, 'لا ارتجاع مكرر');
 
     // (ب) شيك بسند ارتدّ قبل الإيداع: تعود الذمة ويخرج من 1104 وخزينة الشيكات
@@ -159,7 +159,11 @@ test('opening cheques: no effect on registration, once-only collection/return, p
     await markCheckCleared(client, { companyId: co, checkId: nc.id, userId: user });
     const c1 = await snap();
     assert.deepEqual([c1.ar, c1.g, c1.cb, c1.bb, c1.gb], [c0.ar - 100, c0.g, c0.cb, c0.bb + 100, c0.gb + 100], 'تحصيل شيك بلا سند: الذمة -100 والبنك +100، و1104 وخزينة الشيكات بلا مساس');
-    await assert.rejects(() => returnCheck(client, { companyId: co, checkId: nc.id, userId: user }), /بهذه الحالة/, 'لا ارتجاع بعد التحصيل النهائي');
+    // ارتداد بعد التحصيل النهائي: تعود الذمة ويخرج المبلغ من البنك، ولا ارتداد ثانٍ
+    await returnCheck(client, { companyId: co, checkId: nc.id, userId: user });
+    const c2 = await snap();
+    assert.deepEqual([c2.ar, c2.bb, c2.gb, c2.g, c2.cb], [c1.ar + 100, c1.bb - 100, c1.gb - 100, c1.g, c1.cb], 'ارتداد بعد التحصيل: الذمة +100 والبنك -100');
+    await assert.rejects(() => returnCheck(client, { companyId: co, checkId: nc.id, userId: user }), /بهذه الحالة/, 'لا ارتداد ثانٍ');
     // شيك بلا سند مودَع ثم ارتدّ قبل التحصيل: لا أثر إطلاقاً
     const ne = await mk('NORM-E');
     const e0 = await snap();
@@ -172,7 +176,7 @@ test('opening cheques: no effect on registration, once-only collection/return, p
     const nd = await mk('NORM-D');
     await returnCheck(client, { companyId: co, checkId: nd.id, userId: user });
     assert.deepEqual(await snap(), d0, 'ارتجاع قبل التحصيل لشيك لم تُخصم قيمته: لا يزيد مديونية العميل ولا أي أثر');
-    assert.equal((await q("SELECT count(*)::int n FROM journal_entries WHERE source_type IN ('CHECK_DEPOSIT','CHECK_RETURN') AND source_id=$1", [nc.id]))[0].n, 1);
+    assert.equal((await q("SELECT count(*)::int n FROM journal_entries WHERE source_type IN ('CHECK_DEPOSIT','CHECK_RETURN') AND source_id=$1", [nc.id]))[0].n, 2);
     await db.query('ROLLBACK');
   } finally {
     await db.query('ROLLBACK').catch(() => undefined);

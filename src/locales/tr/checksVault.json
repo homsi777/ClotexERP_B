@@ -40,6 +40,8 @@
   "clear.button": "Tahsili Onayla",
   "clear.success": "Çek tahsili onaylandı",
   "clear.failed": "Tahsil onaylanamadı",
+  "returnAfterClear.button": "Tahsilden sonra iade",
+  "returnAfterClear.confirmPrompt": "Bu çek tahsil edildikten sonra iade edilsin mi? Tutar müşteri borcuna geri yazılır ve tahsil edildiği banka hesabından düşülür.",
   "return.button": "İade",
   "return.confirmPrompt": "Bu çekin iadesi onaylansın mı? Müşteri hesabına yansıyacaktır.",
   "return.success": "Çek iadesi kaydedildi",

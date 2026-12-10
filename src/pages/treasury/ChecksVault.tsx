@@ -214,8 +214,8 @@ export const ChecksVault: React.FC = () => {
     }
   };
 
-  const doReturn = async (checkId: string) => {
-    if (!window.confirm(t('return.confirmPrompt'))) return;
+  const doReturn = async (checkId: string, afterClear = false) => {
+    if (!window.confirm(afterClear ? t('returnAfterClear.confirmPrompt') : t('return.confirmPrompt'))) return;
     try {
       await returnCheck(checkId);
       showToast({ type: 'success', message: t('return.success') });
@@ -503,6 +503,11 @@ export const ChecksVault: React.FC = () => {
                       {c.status === 'PAID_OUT' && (
                         <button type="button" onClick={() => void clear(c.id)} className="text-xs bg-emerald-50 text-emerald-700 px-2 py-1 rounded border border-emerald-100 flex items-center gap-1">
                           <CheckCircle2 className="w-3.5 h-3.5" /> {t('closePaid.button')}
+                        </button>
+                      )}
+                      {c.status === 'CLEARED' && c.party_type === 'CUSTOMER' && c.check_kind !== 'OPENING' && (
+                        <button type="button" onClick={() => void doReturn(c.id, true)} className="text-xs bg-rose-50 text-rose-700 px-2 py-1 rounded border border-rose-100 flex items-center gap-1" data-testid="return-after-clear">
+                          <Undo2 className="w-3.5 h-3.5" /> {t('returnAfterClear.button')}
                         </button>
                       )}
                       {(c.status === 'RECEIVED' || c.status === 'DEPOSITED' || c.status === 'PAID_OUT') && (

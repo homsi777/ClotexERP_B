@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
-import { VOUCHER_CHECK_AMOUNT } from './partyStatementService.js';
+import { VOUCHER_CHECK_AMOUNT, CHECK_WAS_CLEARED, CHECK_EVENT_DATE, CHECK_NO_VOUCHER } from './partyStatementService.js';
 
 type Db = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
 export type PartyKind = 'CUSTOMER' | 'SUPPLIER';
@@ -50,7 +50,18 @@ export const CUSTOMER_LEDGER = `
     FROM voucher_lines vl
     JOIN vouchers v ON v.id = vl.voucher_id AND v.company_id = vl.company_id
     JOIN checks c ON c.id = vl.check_id AND c.company_id = vl.company_id
-   WHERE v.company_id=$1 AND v.party_type='CUSTOMER' AND v.voucher_type='RECEIPT' AND v.status='CONFIRMED' AND c.status='CLEARED'
+   WHERE v.company_id=$1 AND v.party_type='CUSTOMER' AND v.voucher_type='RECEIPT' AND v.status='CONFIRMED' AND c.status IN ('CLEARED','RETURNED') AND ${CHECK_WAS_CLEARED}
+  UNION ALL
+  SELECT c.party_id, ${CHECK_EVENT_DATE('CLEARED')}, 'CHECK_COLLECTION', c.currency_code, 0::numeric, c.amount
+    FROM checks c
+   WHERE c.company_id=$1 AND c.party_type='CUSTOMER' AND c.check_kind='NORMAL' AND c.status IN ('CLEARED','RETURNED') AND ${CHECK_WAS_CLEARED} AND ${CHECK_NO_VOUCHER}
+  UNION ALL
+  SELECT COALESCE(c.party_id, v.party_id), ${CHECK_EVENT_DATE('RETURNED')}, 'CHECK_RETURN', c.currency_code, c.amount, 0::numeric
+    FROM checks c
+    LEFT JOIN voucher_lines vl ON vl.check_id = c.id AND vl.company_id = c.company_id
+    LEFT JOIN vouchers v ON v.id = vl.voucher_id AND v.company_id = vl.company_id AND v.party_type='CUSTOMER' AND v.voucher_type='RECEIPT' AND v.status='CONFIRMED'
+   WHERE c.company_id=$1 AND c.status='RETURNED' AND c.check_kind='NORMAL' AND ${CHECK_WAS_CLEARED}
+     AND ((c.party_type='CUSTOMER' AND vl.id IS NULL) OR v.id IS NOT NULL)
   UNION ALL
   SELECT v.party_id, v.voucher_date, 'PAYMENT', v.currency_code, v.amount, 0::numeric
     FROM vouchers v WHERE v.company_id=$1 AND v.party_type='CUSTOMER' AND v.voucher_type='PAYMENT' AND v.status='CONFIRMED'
