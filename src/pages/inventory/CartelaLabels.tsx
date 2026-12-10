@@ -34,9 +34,9 @@ import {
   cartelaListLabel,
   createCartelaFiberType,
   generateCartelaLabel,
-  listSiblingColors,
-  cloneCartelaSiblings,
-  type SiblingColorsResult,
+  fetchTreeColorSuggestions,
+  fetchTreeColorSummary,
+  linkCartelaToTree,
   deleteCartelaFiberType,
   deleteCartelaLabel,
   getCartelaLabel,
@@ -83,6 +83,9 @@ import { ElectronPrintAdapter } from '../../lib/printing/electronPrintAdapter';
 import { canUseSilentLabelPrinting, getPrintAdapter, isElectronRenderer } from '../../lib/printing/printAdapters';
 import { useElectronSettings } from '../../lib/electron/useElectronSettings';
 import { useToast } from '../../components/NonBlockingToast';
+import { loadLastCartelaDefaults, saveLastCartelaDefaults } from '../../lib/cartela/cartelaDefaults';
+import { CartelaTreeColorsModal, TaxonomyManagerModal } from '../../components/cartela/CartelaTreeColorsModal';
+import { TAXONOMY_CHANGED_EVENT } from '../../lib/api/fabricCategoriesApi';
 import { CartelaColorScanPanel, CartelaColorSwatchesPanel } from '../../components/cartela/CartelaColorPanels';
 import {
   loadDefaultCartelaFontSizePt,
@@ -116,6 +119,11 @@ const emptyCompositionLine = (): CartelaCompositionLine => ({
 });
 
 const emptyPayload = (): CartelaLabelPayload => ({
+  ...BASE_EMPTY_PAYLOAD(),
+  ...loadLastCartelaDefaults(),
+});
+
+const BASE_EMPTY_PAYLOAD = (): CartelaLabelPayload => ({
   title: '',
   artCode: '',
   designNo: '',
@@ -187,21 +195,43 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
   const [activeTab, setActiveTab] = useState<CartelaTab>(mode === 'library' ? 'registry' : 'form');
   const [registryPrintingId, setRegistryPrintingId] = useState<string | null>(null);
   const [registryPreview, setRegistryPreview] = useState<{ id: string; html: string } | null>(null);
-  /** بعد إنشاء كارتيلة مرتبطة: سؤال إنشاء كارتيلات بقية ألوان نفس كود الدسان (يُسأل دائماً). */
-  const [siblingPrompt, setSiblingPrompt] = useState<{ cartelaId: string; data: SiblingColorsResult; picked: Set<string> } | null>(null);
-  const [siblingBusy, setSiblingBusy] = useState(false);
-  // ألوان جديدة ظهرت بشجرة التصنيف/المخزون بعد إنشاء الكارتيلة ولم تُضف لها بعد
-  const [pendingColors, setPendingColors] = useState<{ cartelaId: string; data: SiblingColorsResult } | null>(null);
+  /** نافذة اقتراح الألوان الفرعية من الشجرة (واحدة لكل المسارات). تخطّيها يغلقها فقط ويبقى الزر الدائم. */
+  const [treeModal, setTreeModal] = useState<{ cartelaId: string } | null>(null);
+  /** نافذة «إدارة التصنيفات والألوان» من شاشة الكارتيلة (شجرة /inventory/categories نفسها) */
+  const [taxonomyOpen, setTaxonomyOpen] = useState(false);
+  // عدد الألوان الجديدة المتاحة للكارتيلة المحددة (من شجرة التصنيفات الفعالة) — يُحدَّث فوراً عند أي تعديل بالتصنيفات
+  const [treeCount, setTreeCount] = useState<{ cartelaId: string; available: number; inStock: number; matched: boolean; linked: boolean } | null>(null);
   const [pendingDismissed, setPendingDismissed] = useState<string | null>(null);
+  const [colorsReload, setColorsReload] = useState(0);
+  const [treeTick, setTreeTick] = useState(0);
   useEffect(() => {
-    setPendingColors(null);
-    if (!selectedId) return;
+    const h = () => setTreeTick((n) => n + 1);
+    window.addEventListener(TAXONOMY_CHANGED_EVENT, h);
+    return () => window.removeEventListener(TAXONOMY_CHANGED_EVENT, h);
+  }, []);
+  // رابط من التنبيهات: /cartela/library?cartela=<id>&suggest=1 يفتح نافذة اقتراح الألوان لتلك الكارتيلة مباشرة
+  useEffect(() => {
+    const c = searchParams.get('cartela');
+    if (c && searchParams.get('suggest') === '1') setTreeModal({ cartelaId: c });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // أعداد الألوان المتاحة لكل كارتيلة (المكتبة) — تتحدّث بعد أي إضافة أو تعديل بالتصنيفات
+  const [suggestCounts, setSuggestCounts] = useState<Record<string, number>>({});
+  useEffect(() => {
     let cancelled = false;
-    listSiblingColors(selectedId)
-      .then((d) => { if (!cancelled && d.linked && d.candidates.length > 0) setPendingColors({ cartelaId: selectedId, data: d }); })
+    fetchTreeColorSummary()
+      .then((rows) => { if (!cancelled) setSuggestCounts(Object.fromEntries(rows.map((r) => [r.cartelaId, r.available]))); })
       .catch(() => undefined);
     return () => { cancelled = true; };
-  }, [selectedId]);
+  }, [treeTick]);
+  useEffect(() => {
+    if (!selectedId) { setTreeCount(null); return; }
+    let cancelled = false;
+    fetchTreeColorSuggestions(selectedId)
+      .then((d) => { if (!cancelled) setTreeCount({ cartelaId: selectedId, available: d.candidates.length, inStock: d.candidates.filter((c) => c.source === 'STOCK').length, matched: d.treeMatched, linked: d.linked }); })
+      .catch(() => { if (!cancelled) setTreeCount(null); });
+    return () => { cancelled = true; };
+  }, [selectedId, treeTick]);
   const [selectedCartelaIds, setSelectedCartelaIds] = useState<Set<string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState<PrintMode | null>(null);
   /** معاينة الطباعة الجماعية قبل الإرسال (ملاحظة بشير). */
@@ -478,9 +508,19 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
     qrSvg: qr,
   });
 
+  /** آخر حالة محفوظة/محمَّلة للنموذج — لتنبيه التعديلات غير المحفوظة عند «إنشاء كارتيلة جديدة» */
+  const lastSavedJson = React.useRef<string>(JSON.stringify(form));
+  const applyLoadedForm = (p: CartelaLabelPayload) => { setForm(p); lastSavedJson.current = JSON.stringify(p); };
+
+  /** إنشاء كارتيلة جديدة فارغة: يُحتفظ بالإعدادات الافتراضية المحفوظة فقط (لا خامة/دسان/ألوان/تسلسلي/باركودات) */
+  const startNewBlank = () => {
+    if (JSON.stringify(form) !== lastSavedJson.current && !window.confirm('توجد تعديلات غير محفوظة في هذه الكارتيلة. إنشاء كارتيلة جديدة سيتجاهلها. متابعة؟')) return;
+    startNew();
+  };
+
   const startNew = () => {
     setSelectedId(null);
-    setForm(emptyPayload());
+    applyLoadedForm(emptyPayload());
     setActiveTab('form');
     setCartelaMode('linked');
     clearFabricItemSelection();
@@ -546,7 +586,8 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
     try {
       const row = await getCartelaLabel(id);
       setSelectedId(id);
-      setForm(cartelaDtoToPayload(row));
+      applyLoadedForm(cartelaDtoToPayload(row));
+      saveLastCartelaDefaults(cartelaDtoToPayload(row));
       clearFabricItemSelection();
       if (row.fabric_item_id) {
         try {
@@ -592,7 +633,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
         fabricColorId: selectedColorId || null,
       });
       setSelectedId(row.id);
-      setForm(cartelaDtoToPayload(row));
+      applyLoadedForm(cartelaDtoToPayload(row));
       setLinkedItemLabel(selectedFabricItem ? `${selectedFabricItem.name} (${commercialItemCode(selectedFabricItem)})` : null);
       await loadList();
       showToast({
@@ -604,16 +645,10 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
       scrollToColorsPanel();
       if (row.fabric_item_id) {
         try {
-          const sib = await listSiblingColors(row.id);
-          if (sib.candidates.length > 0) {
-            setSiblingPrompt({
-              cartelaId: row.id,
-              data: sib,
-              picked: new Set(sib.candidates.map((c) => `${c.itemId}|${c.colorId}`)),
-            });
-          }
+          const sug = await fetchTreeColorSuggestions(row.id);
+          if (sug.candidates.length > 0) setTreeModal({ cartelaId: row.id });
         } catch {
-          /* السؤال اختياري؛ فشل جلبه لا يُفشل الإنشاء */
+          /* الاقتراح اختياري؛ فشل جلبه لا يُفشل الإنشاء (الزر الدائم متاح) */
         }
       }
     } catch (e) {
@@ -626,45 +661,24 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
   /** من تنبيه الربط: يربط الكارتيلة الخارجية بصنفها ثم يعرض اقتراح الألوان الفرعية نفسه الذي يظهر بعد التوليد أول مرة. */
   const linkAndReviewColors = async (sug: CartelaLinkSuggestion) => {
     try {
-      const row = await getCartelaLabel(sug.cartela_id);
-      const linked = await updateCartelaLabel(sug.cartela_id, { ...cartelaDtoToPayload(row), fabricItemId: sug.item_id, fabricColorId: null });
+      let linked;
+      if (sug.item_id) {
+        const row = await getCartelaLabel(sug.cartela_id);
+        linked = await updateCartelaLabel(sug.cartela_id, { ...cartelaDtoToPayload(row), fabricItemId: sug.item_id, fabricColorId: null });
+      } else {
+        // لا صنف مخزون بعد: ربط بالتصنيف المطابق تماماً (الخامة + الدسان) بعد تحقق الخادم — بلا مخزون وهمي
+        await linkCartelaToTree(sug.cartela_id);
+        linked = await getCartelaLabel(sug.cartela_id);
+      }
       await loadOne(linked.id);
       await loadList();
       setLinkSuggestions((cur) => cur.filter((x) => x.cartela_id !== sug.cartela_id));
-      const sib = await listSiblingColors(linked.id);
-      if (sib.candidates.length > 0) {
-        setSiblingPrompt({ cartelaId: linked.id, data: sib, picked: new Set(sib.candidates.map((c) => `${c.itemId}|${c.colorId}`)) });
-      } else {
-        showToast({ type: 'info', message: 'رُبطت الكارتيلة بالصنف — لا ألوان جديدة لإضافتها' });
-      }
+      setTreeModal({ cartelaId: linked.id });
     } catch (e) {
       showToast({ type: 'error', message: e instanceof Error ? e.message : t('toast.generateFailed') });
     }
   };
 
-  const confirmSiblings = async () => {
-    if (!siblingPrompt || siblingPrompt.picked.size === 0) return;
-    setSiblingBusy(true);
-    try {
-      const colors = siblingPrompt.data.candidates
-        .filter((c) => siblingPrompt.picked.has(`${c.itemId}|${c.colorId}`))
-        .map((c) => ({ itemId: c.itemId, colorId: c.colorId }));
-      const res = await cloneCartelaSiblings(siblingPrompt.cartelaId, colors);
-      await loadList();
-      showToast({
-        type: res.failed.length ? 'warning' : 'success',
-        message: res.failed.length
-          ? t('siblings.partial', { created: res.created.length, failed: res.failed.length, reason: res.failed[0].message })
-          : t('siblings.created', { count: res.created.length }),
-      });
-      setSiblingPrompt(null);
-      setPendingColors(null);
-    } catch (e) {
-      showToast({ type: 'error', message: e instanceof Error ? e.message : t('siblings.failed') });
-    } finally {
-      setSiblingBusy(false);
-    }
-  };
 
   const handleSaveUpdate = async () => {
     if (!selectedId) {
@@ -684,7 +698,8 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
         fabricItemId: selectedFabricItem?.id ?? null,
         fabricColorId: selectedColorId || null,
       });
-      setForm(cartelaDtoToPayload(row));
+      applyLoadedForm(cartelaDtoToPayload(row));
+      saveLastCartelaDefaults(cartelaDtoToPayload(row));
       if (row.fabric_item_id && !linkedItemLabel) {
         setLinkedItemLabel(selectedFabricItem ? `${selectedFabricItem.name} (${commercialItemCode(selectedFabricItem)})` : null);
         clearFabricItemSelection();
@@ -710,7 +725,8 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
     try {
       const row = await generateCartelaLabel({ ...buildSavePayload(), serialNo: '' });
       setSelectedId(row.id);
-      setForm(cartelaDtoToPayload(row));
+      applyLoadedForm(cartelaDtoToPayload(row));
+      saveLastCartelaDefaults(cartelaDtoToPayload(row));
       await loadList();
       showToast({
         type: 'success',
@@ -871,8 +887,8 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
           <p className="font-black text-amber-900">تنبيه: {linkSuggestions.length} كارتيلة خارجية لها صنف مطابق بألوانه في شجرة التصنيف/المخزون ولم تُربط به — اربطها لتُقترح عليك ألوانها كألوان فرعية</p>
           <ul className="mt-2 space-y-1.5 text-sm">
             {linkSuggestions.slice(0, 8).map((s) => (
-              <li key={`${s.cartela_id}-${s.item_id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white/70 px-3 py-1.5">
-                <span><b>{s.art_code}</b>{s.design_no ? ` · ${s.design_no}` : ''} ⟷ صنف المخزون <b>{s.item_name}</b>{s.internal_code ? ` (${s.internal_code})` : ''} · {s.colors_count ?? 0} لون ({s.colors_in_stock ?? 0} بالمخزون · {Math.max(0, (s.colors_count ?? 0) - (s.colors_in_stock ?? 0))} من الشجرة)</span>
+              <li key={`${s.cartela_id}-${s.item_id || 'tree'}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white/70 px-3 py-1.5">
+                <span><b>{s.art_code}</b>{s.design_no ? ` · ${s.design_no}` : ''} ⟷ {s.item_id ? <>صنف المخزون <b>{s.item_name}</b>{s.internal_code ? ` (${s.internal_code})` : ''}</> : <>التصنيف <b>{s.item_name}</b> ({s.internal_code})</>} · تم العثور على {s.tree_colors_count ?? s.colors_count ?? 0} لون مطابق — {s.tree_colors_in_stock ?? s.colors_in_stock ?? 0} بالمخزون و{(s.tree_colors_count ?? s.colors_count ?? 0) - (s.tree_colors_in_stock ?? s.colors_in_stock ?? 0)} من شجرة التصنيفات</span>
                 <button
                   type="button"
                   onClick={() => { void linkAndReviewColors(s); }}
@@ -994,6 +1010,11 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
               </button>
             </div>
           </div>
+          {Object.values(suggestCounts).some((n) => n > 0) && (
+            <div className="mx-4 mb-2 flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900" role="status" data-testid="library-new-colors-banner">
+              {Object.values(suggestCounts).filter((n) => n > 0).length} كارتيلة فيها ألوان جديدة متاحة للإضافة من شجرة التصنيفات — استخدمي «اقتراح وإضافة الألوان» بجانب كل كارتيلة.
+            </div>
+          )}
           <CartelaWarehouseFilter selected={whFilter} onChange={setWhFilter} />
           {registryView === 'tree' ? (
             listLoading ? (
@@ -1008,6 +1029,8 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                 onEdit={(id) => openForEdit(id)}
                 onPrintCartela={(id) => void handleRegistryPrint(id)}
                 onPreviewCartela={(id) => void handleRegistryPreview(id)}
+                suggestCounts={suggestCounts}
+                onSuggestColors={(id) => setTreeModal({ cartelaId: id })}
               />
             )
           ) : (
@@ -1150,6 +1173,13 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                     </td>
                     <td className="p-3">
                       <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setTreeModal({ cartelaId: item.id })}
+                          className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-bold text-indigo-800 hover:bg-indigo-100"
+                        >
+                          اقتراح وإضافة الألوان <span className={`rounded-full px-1.5 text-[11px] ${(suggestCounts[item.id] ?? 0) > 0 ? 'bg-amber-300 text-slate-900' : 'bg-white text-slate-500'}`}>{suggestCounts[item.id] ?? 0}</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => openForEdit(item.id)}
@@ -1310,13 +1340,13 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                         className={inputCls}
                       >
                         <option value="">{t('form.linkVariantPlaceholder')}</option>
-                        {itemColors.map((c) => (
+                        {[...itemColors].sort((a, b) => (a.color_code ?? '').localeCompare(b.color_code ?? '', 'en', { numeric: true, sensitivity: 'base' })).map((c) => (
                           <option key={c.color_id} value={c.color_id}>
-                            {c.name_ar || c.color_code}
+                            {c.color_code ? `${c.color_code} — ` : ''}{c.name_ar || c.color_code}
                             {' — '}
-                            {c.variant_id
-                              ? t('form.linkColorRollsKnown', { count: c.roll_count, meters: Number(c.total_meters).toFixed(0) })
-                              : t('form.linkColorUnlinked', { count: c.roll_count })}
+                            {Number(c.roll_count) > 0
+                              ? `${c.roll_count} توب — ${Number(c.total_meters).toFixed(0)} م`
+                              : 'من شجرة التصنيفات'}
                           </option>
                         ))}
                       </select>
@@ -1675,6 +1705,25 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
             )}
             <button
               type="button"
+              onClick={() => setTaxonomyOpen(true)}
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50"
+              data-testid="form-manage-taxonomy"
+            >
+              إدارة التصنيفات والألوان
+            </button>
+            {selectedId && (
+              <button
+                type="button"
+                onClick={startNewBlank}
+                className="inline-flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-5 py-2.5 text-sm font-bold text-emerald-800 hover:bg-emerald-100"
+                data-testid="new-blank-cartela"
+              >
+                <Plus className="w-4 h-4" />
+                إنشاء كارتيلة جديدة
+              </button>
+            )}
+            <button
+              type="button"
               onClick={() => void runPrint('dialog')}
               disabled={Boolean(busy)}
               className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-bold text-white hover:bg-black disabled:opacity-50"
@@ -1733,101 +1782,39 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
         </aside>
       </div>
 
-      {pendingColors && pendingColors.cartelaId === selectedId && pendingDismissed !== selectedId && (
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900" role="status">
-          <span className="font-bold">{t('siblings.pendingBanner', { count: pendingColors.data.candidates.length })}</span>
-          <button type="button" className="ms-auto rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-bold text-white"
-            onClick={() => setSiblingPrompt({ cartelaId: pendingColors.cartelaId, data: pendingColors.data, picked: new Set(pendingColors.data.candidates.map((c) => `${c.itemId}|${c.colorId}`)) })}>
-            {t('siblings.pendingReview')}
+      {selectedId && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm" data-testid="cartela-colors-toolbar">
+          <button type="button" onClick={() => setTreeModal({ cartelaId: selectedId })} className="flex items-center gap-2 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700" data-testid="suggest-colors-btn">
+            اقتراح الألوان الفرعية
+            <span className={`rounded-full px-2 py-0.5 text-[11px] ${treeCount && treeCount.cartelaId === selectedId && treeCount.available > 0 ? 'bg-amber-300 text-slate-900' : 'bg-white/25'}`} data-testid="suggest-colors-count">
+              {treeCount && treeCount.cartelaId === selectedId ? treeCount.available : '…'}
+            </span>
           </button>
-          <button type="button" className="rounded-lg border border-amber-300 px-3 py-1.5 text-xs" onClick={() => setPendingDismissed(selectedId)}>{t('siblings.pendingLater')}</button>
+          <button type="button" onClick={() => setTaxonomyOpen(true)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50" data-testid="manage-taxonomy-btn">
+            إدارة التصنيفات والألوان
+          </button>
+          {treeCount && treeCount.cartelaId === selectedId && treeCount.available > 0 && pendingDismissed !== selectedId && (
+            <span className="ms-auto flex items-center gap-2 rounded-lg bg-amber-50 px-2 py-1 text-xs font-bold text-amber-900" role="status">
+              {treeCount.available} لون جديد متاح للإضافة ({treeCount.inStock} بالمخزون و{treeCount.available - treeCount.inStock} من الشجرة)
+              <button type="button" className="rounded border border-amber-300 px-2 py-0.5" onClick={() => setPendingDismissed(selectedId)}>إخفاء</button>
+            </span>
+          )}
         </div>
       )}
       {selectedId && (
-        <CartelaColorSwatchesPanel cartelaId={selectedId} serialNo={form.serialNo} />
+        <CartelaColorSwatchesPanel key={`${selectedId}-${colorsReload}`} cartelaId={selectedId} serialNo={form.serialNo} />
       )}
       </>
       )}
 
-      {siblingPrompt && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">
-          <div className="max-h-[90vh] w-full max-w-lg space-y-3 overflow-auto rounded-xl bg-white p-4">
-            <h3 className="text-base font-bold text-slate-900">{t('siblings.title')}</h3>
-            <p className="text-sm text-slate-600">
-              {t('siblings.question', { count: siblingPrompt.data.candidates.length, code: siblingPrompt.data.designCode || '—' })}
-            </p>
-            <p className="text-xs text-slate-500">
-              {t('siblings.sourceSummary', {
-                stock: siblingPrompt.data.candidates.filter((c) => c.source === 'STOCK').length,
-                tree: siblingPrompt.data.candidates.filter((c) => c.source !== 'STOCK').length,
-              })}
-            </p>
-            <div className="flex items-center justify-between text-xs">
-              <button
-                type="button"
-                className="font-bold text-violet-700 hover:underline"
-                onClick={() =>
-                  setSiblingPrompt((p) => {
-                    if (!p) return p;
-                    const all = p.data.candidates.map((c) => `${c.itemId}|${c.colorId}`);
-                    return { ...p, picked: p.picked.size === all.length ? new Set() : new Set(all) };
-                  })
-                }
-              >
-                {t('siblings.toggleAll')}
-              </button>
-              <span className="text-slate-500">{t('siblings.selected', { count: siblingPrompt.picked.size })}</span>
-            </div>
-            <div className="max-h-72 space-y-1 overflow-auto rounded-lg border border-slate-200 p-2">
-              {siblingPrompt.data.candidates.map((c) => {
-                const key = `${c.itemId}|${c.colorId}`;
-                return (
-                  <label key={key} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-slate-50">
-                    <input
-                      type="checkbox"
-                      checked={siblingPrompt.picked.has(key)}
-                      onChange={(e) =>
-                        setSiblingPrompt((p) => {
-                          if (!p) return p;
-                          const next = new Set(p.picked);
-                          if (e.target.checked) next.add(key);
-                          else next.delete(key);
-                          return { ...p, picked: next };
-                        })
-                      }
-                    />
-                    <span className="font-bold">{c.colorName || c.colorCode}</span>
-                    {c.colorCode && <span className="font-mono text-xs text-slate-500" dir="ltr">{c.colorCode}</span>}
-                    <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${c.source === 'STOCK' ? 'bg-emerald-100 text-emerald-800' : 'bg-sky-100 text-sky-800'}`}>
-                      {c.source === 'STOCK' ? t('siblings.badgeStock') : t('siblings.badgeTree')}
-                    </span>
-                    <span className="ms-auto text-xs text-slate-500">{c.itemName}</span>
-                  </label>
-                );
-              })}
-            </div>
-            <p className="text-xs text-slate-500">{t('siblings.note')}</p>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                disabled={siblingBusy}
-                onClick={() => setSiblingPrompt(null)}
-                className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-              >
-                {t('siblings.skip')}
-              </button>
-              <button
-                type="button"
-                disabled={siblingBusy || siblingPrompt.picked.size === 0}
-                onClick={() => void confirmSiblings()}
-                className="rounded-lg bg-slate-900 px-3 py-2 text-sm font-bold text-white disabled:opacity-50"
-              >
-                {t('siblings.confirm', { count: siblingPrompt.picked.size })}
-              </button>
-            </div>
-          </div>
-        </div>
+      {treeModal && (
+        <CartelaTreeColorsModal
+          cartelaId={treeModal.cartelaId}
+          onClose={() => { setTreeModal(null); setTreeTick((n) => n + 1); }}
+          onChanged={() => { void loadList(); setTreeTick((n) => n + 1); setColorsReload((n) => n + 1); }}
+        />
       )}
+      {taxonomyOpen && <TaxonomyManagerModal focusCategoryId={null} onClose={() => { setTaxonomyOpen(false); setTreeTick((n) => n + 1); }} />}
 
       {bulkPreview && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">

@@ -110,6 +110,8 @@ export interface CartelaLinkSuggestion {
   item_id: string; item_name: string; internal_code: string | null; rolls_in_stock: number;
   /** ألوان الصنف الفعّالة (شجرة + مخزون) وأيّها بالمخزون */
   colors_count?: number; colors_in_stock?: number;
+  /** ألوان شجرة التصنيفات الفعالة المطابقة وغير المضافة (حتى بلا مخزون) وأيّها بالمخزون */
+  tree_colors_count?: number; tree_colors_in_stock?: number;
 }
 
 /** كارتيلات خارجية غير مربوطة لها صنف مطابق في المخزون (للتنبيه بالربط). */
@@ -308,6 +310,24 @@ export async function cloneCartelaSiblings(cartelaId: string, colors: { itemId: 
     body: JSON.stringify({ colors }),
   });
   return res.data;
+}
+
+// ───── المرحلة 2: اقتراح/إضافة الألوان الفرعية من شجرة التصنيفات ─────
+export interface TreeColorCandidate { categoryId: string; codeCategoryId: string; colorName: string; colorCode: string; source: 'STOCK' | 'TREE'; stockRolls: number; stockMeters: number }
+export interface TreeColorBlocked { categoryId: string; colorName: string; reason: 'NO_CODE' | 'MULTIPLE_CODES' | 'INVALID_CODE'; codes: string[] }
+export interface TreeColorSuggestions { cartelaId: string; linked: boolean; treeMatched: boolean; material: string; dsan: string; level1Id: string | null; level2Id: string | null; candidates: TreeColorCandidate[]; blocked: TreeColorBlocked[]; alreadyAdded: number }
+export interface TreeColorSummaryRow { cartelaId: string; serialNo: string; title: string; material: string; dsan: string; linked: boolean; available: number; inStock: number; blocked: number }
+export async function fetchTreeColorSuggestions(cartelaId: string): Promise<TreeColorSuggestions> {
+  return (await apiFetch<{ ok: boolean; data: TreeColorSuggestions }>(`/api/cartela/${cartelaId}/color-suggestions`)).data;
+}
+export async function addTreeColorsToCartela(cartelaId: string, categoryIds: string[]): Promise<{ created: { id: string; colorCode: string; colorName: string; barcodeCode: string }[]; skipped: { colorCode: string; colorName: string; message: string }[] }> {
+  return (await apiFetch<{ ok: boolean; data: never }>(`/api/cartela/${cartelaId}/color-suggestions`, { method: 'POST', body: JSON.stringify({ categoryIds }) })).data;
+}
+export async function linkCartelaToTree(cartelaId: string): Promise<{ itemId: string; alreadyLinked: boolean }> {
+  return (await apiFetch<{ ok: boolean; data: { itemId: string; alreadyLinked: boolean } }>(`/api/cartela/${cartelaId}/link-tree`, { method: 'POST', body: JSON.stringify({}) })).data;
+}
+export async function fetchTreeColorSummary(): Promise<TreeColorSummaryRow[]> {
+  return (await apiFetch<{ ok: boolean; data: TreeColorSummaryRow[] }>('/api/cartela/color-suggestions-summary')).data;
 }
 
 export interface CartelaWarehouse { id: string; name: string; linked: boolean }

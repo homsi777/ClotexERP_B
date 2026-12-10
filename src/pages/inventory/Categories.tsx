@@ -74,7 +74,7 @@ function sortCategories(list: ApiCategory[]): ApiCategory[] {
   return [...list].sort((a, b) => a.name.localeCompare(b.name, 'ar'));
 }
 
-export const Categories = () => {
+export const Categories = ({ embedded = false, focusCategoryId = null }: { embedded?: boolean; focusCategoryId?: string | null } = {}) => {
   const { t } = useTranslation('categories');
   const COLUMN_LABELS = [
     t('columnLabels.materialName'),
@@ -242,6 +242,14 @@ export const Categories = () => {
       await ensureChildren(id, true);
     }
   }, [ensureChildren, loadRoots, selectedPath]);
+
+  // داخل نافذة الكارتيلة: تحديد الخامة والكود المرتبطين تلقائياً بعد تحميل الجذور
+  const focusedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!focusCategoryId || initialLoading || focusedRef.current === focusCategoryId) return;
+    focusedRef.current = focusCategoryId;
+    void expandToCategory(focusCategoryId);
+  }, [focusCategoryId, initialLoading, expandToCategory]);
 
   const syncCategoriesFromImportedItems = useCallback(async () => {
     if (autoSyncing) return;
@@ -526,11 +534,11 @@ export const Categories = () => {
     .join(' › ');
 
   return (
-    <div className={fullscreen ? 'fixed inset-0 z-40 flex flex-col gap-2 overflow-hidden bg-slate-100 p-3' : 'flex h-[calc(100vh-100px)] flex-col gap-3'}>
+    <div className={embedded ? 'flex h-full min-h-0 flex-col gap-2 overflow-hidden' : fullscreen ? 'fixed inset-0 z-40 flex flex-col gap-2 overflow-hidden bg-slate-100 p-3' : 'flex h-[calc(100vh-100px)] flex-col gap-3'}>
       <div className="flex justify-between items-start shrink-0 gap-3 flex-wrap">
         <div>
-          <h2 className="text-2xl font-bold text-slate-900">{t('pageTitle')}</h2>
-          <p className={`text-slate-500 mt-1 text-sm ${fullscreen ? 'hidden' : ''}`}>
+          <h2 className={`text-2xl font-bold text-slate-900 ${embedded ? 'hidden' : ''}`}>{t('pageTitle')}</h2>
+          <p className={`text-slate-500 mt-1 text-sm ${fullscreen || embedded ? 'hidden' : ''}`}>
             {t('pageSubtitlePrefix')} <strong>{t('levelMaterialName')}</strong> {t('pageSubtitleArrow')} <strong>{t('levelMaterialCode')}</strong> {t('pageSubtitleArrow')} <strong>{t('levelColor')}</strong> {t('pageSubtitleArrow')}{' '}
             <strong>{t('levelColorCode')}</strong>. {t('quickAddHint')}
           </p>

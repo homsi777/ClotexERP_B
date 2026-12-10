@@ -48,11 +48,16 @@ export async function getCategoryTree(stage?: 'RAW' | 'FINISHED' | '' | null): P
   return res.data;
 }
 
+/** حدث عام: أي إضافة/تعديل/تفعيل لتصنيف تُعلِم الشاشات المفتوحة (الكارتيلات…) لتحديث ألوانها فوراً دون إعادة تحميل. */
+export const TAXONOMY_CHANGED_EVENT = 'clotex:taxonomy-changed';
+export const notifyTaxonomyChanged = () => { try { window.dispatchEvent(new Event(TAXONOMY_CHANGED_EVENT)); } catch { /* بلا نافذة */ } };
+
 export async function createCategory(payload: CategoryPayload): Promise<ApiCategory> {
   const res = await apiFetch<{ ok: boolean; data: ApiCategory }>('/api/fabric/categories', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
+  notifyTaxonomyChanged();
   return res.data;
 }
 
@@ -61,6 +66,7 @@ export async function updateCategory(id: string, payload: CategoryPayload): Prom
     method: 'PUT',
     body: JSON.stringify(payload),
   });
+  notifyTaxonomyChanged();
   return res.data;
 }
 
@@ -69,6 +75,7 @@ export async function toggleCategoryStatus(id: string): Promise<{ id: string; is
     `/api/fabric/categories/${id}/toggle-status`,
     { method: 'PATCH' },
   );
+  notifyTaxonomyChanged();
   return res.data;
 }
 

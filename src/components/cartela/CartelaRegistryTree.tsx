@@ -21,6 +21,9 @@ type Props = {
   onPrintCartela: (cartelaId: string) => void;
   /** معاينة ستيكر الكارتيلة قبل الطباعة (ملاحظة بشير). */
   onPreviewCartela?: (cartelaId: string) => void;
+  /** المرحلة 2: عدد الألوان الجديدة المتاحة لكل كارتيلة + فتح نافذة الاقتراح مباشرة (دون دخول وضع التعديل) */
+  suggestCounts?: Record<string, number>;
+  onSuggestColors?: (cartelaId: string) => void;
 };
 
 /**
@@ -35,6 +38,8 @@ export const CartelaRegistryTree: React.FC<Props> = ({
   onEdit,
   onPrintCartela,
   onPreviewCartela,
+  suggestCounts,
+  onSuggestColors,
 }) => {
   const { t } = useTranslation('cartelaLabels');
   const { showToast } = useToast();
@@ -177,6 +182,17 @@ export const CartelaRegistryTree: React.FC<Props> = ({
                                     )}
                                   </button>
                                   <span className="flex-1" />
+                                  {onSuggestColors && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onSuggestColors(cartela.id)}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-bold text-indigo-800 hover:bg-indigo-100"
+                                      data-testid="library-suggest-colors"
+                                    >
+                                      اقتراح وإضافة الألوان
+                                      <span className={`rounded-full px-1.5 text-[11px] ${(suggestCounts?.[cartela.id] ?? 0) > 0 ? 'bg-amber-300 text-slate-900' : 'bg-white text-slate-500'}`}>{suggestCounts?.[cartela.id] ?? 0}</span>
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={() => onEdit(cartela.id)}

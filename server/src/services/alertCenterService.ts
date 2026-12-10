@@ -10,12 +10,13 @@ const fail = (m: string, code = 'VALIDATION') => Object.assign(new Error(m), { c
 
 export interface AlertSettings { inactiveCustomerDays: number; slowStockDays: number; externalLateDays: number; draftAgeDays: number; chequeDueSoonDays: number; disabledTypes: string[]; /** تنبيهات اختيارية مطفأة افتراضياً ويفعّلها الفرع صراحةً */ enabledOptionalTypes: string[] }
 export const DEFAULT_ALERT_SETTINGS: AlertSettings = { inactiveCustomerDays: 60, slowStockDays: 90, externalLateDays: 30, draftAgeDays: 3, chequeDueSoonDays: 7, disabledTypes: [], enabledOptionalTypes: [] };
+import { treeColorSummary } from './cartelaTreeColorService.js';
 export const ALERT_TYPES: Array<{ type: string; label: string; dept: string; optional?: boolean }> = [
   { type: 'CHEQUE_OVERDUE', label: 'شيك متأخر التحصيل', dept: 'المالية' }, { type: 'CHEQUE_DUE_SOON', label: 'شيك يستحق قريباً', dept: 'المالية' },
   { type: 'CREDIT_LIMIT', label: 'تجاوز حد الائتمان', dept: 'المالية' }, { type: 'PROMISE_OVERDUE', label: 'تجاوز موعد التحصيل/السداد', dept: 'المالية' },
   { type: 'PRICING_WAITING', label: 'مستند بانتظار التسعير', dept: 'المشتريات والمبيعات' }, { type: 'DRAFT_STALE', label: 'مسودة فاتورة متأخرة', dept: 'المشتريات والمبيعات' },
   { type: 'ORDER_LATE', label: 'طلبية متأخرة', dept: 'المبيعات' }, { type: 'EXTERNAL_LATE', label: 'مصنعية خارجية متأخرة', dept: 'التصنيع' },
-  { type: 'WORKORDER_LATE', label: 'أمر إنتاج متأخر', dept: 'التصنيع' }, { type: 'TRANSFER_STALE', label: 'مناقلة معلّقة قديمة', dept: 'المخزون' },
+  { type: 'WORKORDER_LATE', label: 'أمر إنتاج متأخر', dept: 'التصنيع' }, { type: 'CARTELA_NEW_COLORS', label: 'ألوان جديدة بالتصنيفات غير مضافة للكارتيلة', dept: 'الكارتيلات' }, { type: 'TRANSFER_STALE', label: 'مناقلة معلّقة قديمة', dept: 'المخزون' },
   // اختياري: تحديد المواقع غير إلزامي بالنظام، فعدم تحديد الموقع ليس خطأً ولا يمنع بيعاً أو حجزاً أو مناقلة.
   { type: 'NO_LOCATION', label: 'أتواب بلا موقع تخزين (معلوماتي، اختياري)', dept: 'المخزون', optional: true },
 ];
@@ -116,6 +117,13 @@ export async function computeAlerts(db: Db, companyId: string, s: AlertSettings)
     for (const r of await q<{ id: string; work_order_no: string; planned_end_date: string }>(
       `SELECT id, work_order_no, planned_end_date::text FROM manufacturing_work_orders WHERE company_id=$1 AND status IN ('RELEASED','IN_PROGRESS') AND planned_end_date < current_date ORDER BY planned_end_date LIMIT 200`)) {
       out.push({ key: `WORKORDER_LATE:${r.id}`, type: 'WORKORDER_LATE', severity: 'MEDIUM', title: `أمر إنتاج متأخر ${r.work_order_no}`, detail: `النهاية المخططة ${r.planned_end_date}`, href: '/manufacturing' });
+    }
+  }
+  if (enabled('CARTELA_NEW_COLORS')) {
+    // ألوان فعالة بشجرة التصنيفات (للخامة+الدسان نفسهما) لم تُضف بعد للكارتيلة — حتى لو لا مخزون لها
+    for (const r of (await treeColorSummary(db, companyId)).filter((x) => x.available > 0).slice(0, 100)) {
+      out.push({ key: `CARTELA_NEW_COLORS:${r.cartelaId}`, type: 'CARTELA_NEW_COLORS', severity: 'LOW', title: `${r.available} لون جديد متاح للكارتيلة ${r.serialNo || r.title}`,
+        detail: `${r.material || ''} ${r.dsan} — ${r.inStock} بالمخزون و${r.available - r.inStock} من شجرة التصنيفات فقط`.trim(), href: `/cartela/library?cartela=${r.cartelaId}&suggest=1` });
     }
   }
   if (enabled('TRANSFER_STALE')) {

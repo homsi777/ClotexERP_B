@@ -274,7 +274,25 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
         LIMIT 100`,
       [companyId],
     );
-    return reply.send({ ok: true, data: r.rows });
+    // المرحلة 2: ألوان الشجرة الفعالة (حتى بلا مخزون) + كارتيلات خارجية لها خامة+دسان مطابقان بالشجرة وليس لهما صنف مخزون بعد
+    const db = getPool();
+    const rows = r.rows as Array<Record<string, unknown>>;
+    const seen = new Set(rows.map((x) => String(x.cartela_id)));
+    for (const row of rows) {
+      const sug = await computeTreeColorSuggestions(db, companyId, String(row.cartela_id));
+      if (sug.treeMatched) { row.tree_colors_count = sug.candidates.length; row.tree_colors_in_stock = sug.candidates.filter((c) => c.source === 'STOCK').length; }
+    }
+    const unlinked = await db.query(
+      `SELECT id, title, art_code, design_no, serial_no FROM cartela_labels WHERE company_id = $1 AND fabric_item_id IS NULL AND btrim(art_code) <> '' ORDER BY updated_at DESC LIMIT 200`, [companyId]);
+    for (const c of unlinked.rows) {
+      if (seen.has(String(c.id)) || rows.length >= 100) continue;
+      const sug = await computeTreeColorSuggestions(db, companyId, String(c.id));
+      if (!sug.treeMatched || (sug.candidates.length === 0 && sug.alreadyAdded === 0)) continue;
+      rows.push({ cartela_id: c.id, title: c.title, art_code: c.art_code, design_no: c.design_no, serial_no: c.serial_no, item_id: '', item_name: sug.material, internal_code: sug.dsan, rolls_in_stock: 0,
+        colors_count: sug.candidates.length, colors_in_stock: sug.candidates.filter((x) => x.source === 'STOCK').length,
+        tree_colors_count: sug.candidates.length, tree_colors_in_stock: sug.candidates.filter((x) => x.source === 'STOCK').length });
+    }
+    return reply.send({ ok: true, data: rows });
   });
 
   // ───── مستودعات الكارتيلات (الجاهز): المستودعات المربوطة تُعتمد لفلترة الكارتيلات حسب متاح الصنف المربوط ─────

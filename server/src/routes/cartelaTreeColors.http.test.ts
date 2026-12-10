@@ -73,6 +73,18 @@ test('cartela phase 2: colour suggestions from the tree, stock only for quantiti
     s = await sug(other.id);
     assert.equal(s.treeMatched, false); assert.equal(s.candidates.length, 0, 'دسان مختلف: لا اقتراح');
 
+    // تنبيه الربط: عدد الألوان المطابقة الفعالة (لا عدد الأتواب)، وكارتيلة خامتها/دسانها بالشجرة فقط (بلا صنف مخزون) تُقترح أيضاً
+    const l2b = await cat(l1, '264500', ''); const l3b = await cat(l2b, '', 'احمر'); await cat(l3b, 'V1', '');
+    const treeOnly = (await adm('POST', '/api/cartela', { artCode: 'GABARDEEN POPLIN', designNo: '264500', title: 'z' })).json().data;
+    const ls = (await adm('GET', '/api/cartela/link-suggestions')).json().data as Array<Record<string, any>>;
+    const a1 = ls.find((x) => x.cartela_id === ext.id)!, a2 = ls.find((x) => x.cartela_id === treeOnly.id)!;
+    assert.equal(a1.tree_colors_count, 3); assert.equal(a1.tree_colors_in_stock, 1);
+    assert.equal(a2.item_id, ''); assert.equal(a2.tree_colors_count, 1); assert.equal(a2.tree_colors_in_stock, 0);
+    assert.ok(!ls.some((x) => x.cartela_id === other.id), 'دسان غير موجود بالشجرة: لا اقتراح');
+    const lk2 = await adm('POST', `/api/cartela/${treeOnly.id}/link-tree`, {}); assert.equal(lk2.statusCode, 200, lk2.body);
+    assert.equal((await q('SELECT count(*)::int n FROM fabric_rolls'))[0].n, rollsBefore, 'الربط بالتصنيف لا ينشئ أتواباً');
+    assert.equal((await q('SELECT serial_no FROM cartela_labels WHERE id=$1', [treeOnly.id]))[0].serial_no, treeOnly.serial_no);
+
     // لا إضافة قبل التطابق المؤكد
     const rejected = await adm('POST', `/api/cartela/${other.id}/color-suggestions`, { categoryIds: [cV1] });
     assert.equal(rejected.statusCode, 400);
@@ -99,12 +111,18 @@ test('cartela phase 2: colour suggestions from the tree, stock only for quantiti
     assert.deepEqual((await sug(ext.id)).candidates.map((c: any) => c.colorCode), ['V11']);
     const sum = (await adm('GET', '/api/cartela/color-suggestions-summary')).json().data as Array<{ cartelaId: string; available: number }>;
     assert.equal(sum.find((x) => x.cartelaId === ext.id)!.available, 1); assert.equal(sum.find((x) => x.cartelaId === other.id)!.available, 0);
+    // تنبيه للألوان الجديدة بالتصنيفات غير المضافة (يظهر بالجرس/تنبيهات الكارتيلات) برابط مباشر لنافذة الاقتراح
+    const { computeAlerts, DEFAULT_ALERT_SETTINGS } = await import('../services/alertCenterService.js');
+    const al = (await computeAlerts(db as never, co, DEFAULT_ALERT_SETTINGS)).filter((a) => a.type === 'CARTELA_NEW_COLORS');
+    const mine = al.find((a) => a.key === `CARTELA_NEW_COLORS:${ext.id}`);
+    assert.ok(mine && mine.title.startsWith('1 لون جديد') && mine.href.includes(`cartela=${ext.id}&suggest=1`), JSON.stringify(al));
     await q('UPDATE fabric_categories SET is_active=false WHERE id=$1', [cNew]);
+    assert.ok(!(await computeAlerts(db as never, co, DEFAULT_ALERT_SETTINGS)).some((a) => a.key === `CARTELA_NEW_COLORS:${ext.id}`), 'يختفي التنبيه بعد إلغاء اللون');
     assert.equal((await sug(ext.id)).candidates.length, 0, 'الخامل لا يُقترح');
 
     // لا أتواب ولا مخزون ولا حركات ناتجة، ولا صنف جديد (الصنف موجود)، والرقم التسلسلي ثابت
     assert.equal((await q('SELECT count(*)::int n FROM fabric_rolls'))[0].n, rollsBefore);
-    assert.equal((await q('SELECT count(*)::int n FROM fabric_items'))[0].n, itemsBefore);
+    assert.equal((await q('SELECT count(*)::int n FROM fabric_items'))[0].n, itemsBefore + 1, 'صنف تعريفي واحد فقط للدسان 264500 (بلا مخزون)');
     assert.equal((await q('SELECT serial_no FROM cartela_labels WHERE id=$1', [ext.id]))[0].serial_no, ext.serial_no);
     assert.equal((await q("SELECT count(*)::int n FROM cashbox_movements"))[0].n, 0);
     await app.close(); setPoolOverrideForTests(null as never);

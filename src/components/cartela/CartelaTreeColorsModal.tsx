@@ -1,0 +1,227 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Loader2, Settings2, X } from 'lucide-react';
+import { Categories } from '../../pages/inventory/Categories';
+import { TAXONOMY_CHANGED_EVENT } from '../../lib/api/fabricCategoriesApi';
+import {
+  addTreeColorsToCartela,
+  fetchTreeColorSuggestions,
+  linkCartelaToTree,
+  type TreeColorSuggestions,
+} from '../../lib/api/cartelaApi';
+import { useToast } from '../NonBlockingToast';
+
+/**
+ * نافذة «إدارة التصنيفات والألوان»: نفس مكوّن شجرة /inventory/categories (لا شجرة منفصلة) داخل نافذة،
+ * فلا تُغادر شاشة الكارتيلة ولا تُفقد بياناتها غير المحفوظة.
+ */
+export function TaxonomyManagerModal({ focusCategoryId, onClose, onSaveAndAdd }: {
+  focusCategoryId?: string | null;
+  onClose: () => void;
+  /** يظهر زر «حفظ التصنيف وإضافته للكارتيلة»: يُغلق النافذة ويعرض الألوان الجديدة محدَّدة للتأكيد. */
+  onSaveAndAdd?: () => void;
+}) {
+  return (
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-2 sm:p-4" role="dialog" aria-modal="true" data-testid="taxonomy-modal">
+      <div className="flex h-[92vh] w-full max-w-[1500px] flex-col overflow-hidden rounded-2xl bg-slate-50 shadow-2xl">
+        <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-2">
+          <h3 className="flex items-center gap-2 text-base font-black text-slate-900"><Settings2 className="h-5 w-5 text-indigo-600" /> إدارة التصنيفات والألوان</h3>
+          <div className="flex items-center gap-2">
+            {onSaveAndAdd && (
+              <button type="button" onClick={onSaveAndAdd} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-sm font-bold text-white hover:bg-emerald-700" data-testid="taxonomy-save-and-add">
+                حفظ التصنيف وإضافته للكارتيلة
+              </button>
+            )}
+            <button type="button" onClick={onClose} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-bold text-slate-700 hover:bg-slate-100" data-testid="taxonomy-close">
+              <X className="inline h-4 w-4" /> إغلاق
+            </button>
+          </div>
+        </div>
+        <div className="min-h-0 flex-1 overflow-hidden p-2">
+          <Categories embedded focusCategoryId={focusCategoryId ?? null} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const key = (c: { categoryId: string }) => c.categoryId;
+const stockText = (c: { stockRolls: number; stockMeters: number }) => `${c.stockRolls} توب — ${Math.round(c.stockMeters * 100) / 100} م`;
+
+/**
+ * نافذة «اقتراح الألوان الفرعية» (واحدة لكل الشاشات: بعد التوليد، داخل الكارتيلة، المكتبة، التنبيهات، ربط الخارجية).
+ * المصدر: شجرة التصنيفات (الفعّالة فقط). المخزون يُظهر الكميات فقط. «تخطي» يُغلق ولا يُلغي الاستدعاء لاحقاً.
+ */
+export function CartelaTreeColorsModal({ cartelaId, onClose, onChanged, initialOpenTaxonomy = false }: {
+  cartelaId: string;
+  onClose: () => void;
+  /** بعد أي إضافة/ربط ناجح — لتحديث الأعداد والقوائم فوراً */
+  onChanged: () => void;
+  initialOpenTaxonomy?: boolean;
+}) {
+  const { showToast } = useToast();
+  const [data, setData] = useState<TreeColorSuggestions | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [taxOpen, setTaxOpen] = useState(initialOpenTaxonomy);
+  const known = useRef<Set<string> | null>(null);
+  const autoPickNew = useRef(false);
+
+  const load = useCallback(async () => {
+    setErr('');
+    try {
+      const d = await fetchTreeColorSuggestions(cartelaId);
+      setData(d);
+      const keys = d.candidates.map(key);
+      setPicked((cur) => {
+        const next = new Set([...cur].filter((k) => keys.includes(k)));
+        // أول فتح: الكل محدد. بعد تعريف ألوان جديدة بالشجرة: الجديدة تُحدَّد تلقائياً للتأكيد.
+        if (known.current === null) keys.forEach((k) => next.add(k));
+        else if (autoPickNew.current) keys.filter((k) => !known.current!.has(k)).forEach((k) => next.add(k));
+        return next;
+      });
+      known.current = new Set(keys);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'تعذّر جلب الألوان المقترحة');
+    } finally {
+      setLoading(false);
+    }
+  }, [cartelaId]);
+
+  useEffect(() => { setLoading(true); known.current = null; void load(); }, [load]);
+  // تحديث مباشر: أي تعديل بالشجرة يعيد الاستعلام فوراً دون إعادة تحميل الصفحة
+  useEffect(() => {
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const h = () => { if (t) clearTimeout(t); t = setTimeout(() => void load(), 250); };
+    window.addEventListener(TAXONOMY_CHANGED_EVENT, h);
+    return () => { window.removeEventListener(TAXONOMY_CHANGED_EVENT, h); if (t) clearTimeout(t); };
+  }, [load]);
+
+  const candidates = data?.candidates ?? [];
+  const inStock = candidates.filter((c) => c.source === 'STOCK').length;
+  const toggle = (k: string) => setPicked((p) => { const n = new Set(p); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+  const allPicked = candidates.length > 0 && candidates.every((c) => picked.has(key(c)));
+
+  const confirm = async () => {
+    if (!picked.size || busy) return;
+    setBusy(true);
+    try {
+      const res = await addTreeColorsToCartela(cartelaId, [...picked]);
+      showToast({ type: res.skipped.length ? 'warning' : 'success', message: res.skipped.length ? `أُضيف ${res.created.length} وتخطّى ${res.skipped.length}: ${res.skipped[0].message}` : `أُضيف ${res.created.length} لون فرعي إلى الكارتيلة` });
+      onChanged();
+      autoPickNew.current = false;
+      await load();
+      if (!res.skipped.length) onClose();
+    } catch (e) {
+      showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّرت إضافة الألوان' });
+    } finally { setBusy(false); }
+  };
+
+  const link = async () => {
+    setBusy(true);
+    try {
+      await linkCartelaToTree(cartelaId);
+      showToast({ type: 'success', message: 'رُبطت الكارتيلة بالخامة والدسان المطابقين بشجرة التصنيفات' });
+      onChanged();
+      await load();
+    } catch (e) {
+      showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّر الربط' });
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <>
+      <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-3" role="dialog" aria-modal="true" data-testid="tree-colors-modal">
+        <div className="flex max-h-[90vh] w-full max-w-2xl flex-col gap-3 overflow-hidden rounded-2xl bg-white p-5 shadow-2xl">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h3 className="text-base font-black text-slate-900">اقتراح الألوان الفرعية</h3>
+              {data && <p className="text-xs text-slate-500" dir="auto">{data.material} {data.dsan ? `— ${data.dsan}` : ''}</p>}
+            </div>
+            <button type="button" onClick={onClose} className="rounded-lg p-1 text-slate-500 hover:bg-slate-100" aria-label="إغلاق"><X className="h-5 w-5" /></button>
+          </div>
+
+          {loading && <div className="flex items-center gap-2 text-sm text-slate-600"><Loader2 className="h-4 w-4 animate-spin" /> جارٍ الاستعلام من شجرة التصنيفات…</div>}
+          {err && <p className="rounded-lg bg-rose-50 p-2 text-sm text-rose-700">{err}</p>}
+
+          {data && !data.treeMatched && !loading && (
+            <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900" data-testid="tree-no-match">
+              لا يوجد تطابق مؤكد بين هذه الكارتيلة (الخامة + كود الدسان) وشجرة التصنيفات، فلا يُقترح ربط تلقائي. عرّفي الخامة وكود الدسان من «إدارة التصنيفات والألوان» ثم أعيدي الاستعلام.
+            </p>
+          )}
+          {data && data.treeMatched && !data.linked && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-indigo-50 p-3 text-sm text-indigo-900">
+              <span>كارتيلة خارجية غير مرتبطة — وُجد تطابق مؤكد (الخامة + الدسان) بالشجرة، حتى بلا مخزون.</span>
+              <button type="button" disabled={busy} onClick={() => void link()} className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50" data-testid="tree-link">ربط بالتصنيف</button>
+            </div>
+          )}
+
+          {data && data.treeMatched && !loading && (
+            candidates.length === 0 ? (
+              <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-700" data-testid="tree-none">
+                لا توجد ألوان فعالة جديدة غير مضافة لهذه الكارتيلة{data.alreadyAdded ? ` (${data.alreadyAdded} لوناً مضافاً مسبقاً)` : ''}. عرّفي ألواناً من «إدارة التصنيفات والألوان» وستظهر هنا فوراً.
+              </p>
+            ) : (
+              <>
+                <p className="text-sm font-bold text-slate-800">
+                  تم العثور على {candidates.length} لون فعال غير مضاف — {inStock} بالمخزون و{candidates.length - inStock} من شجرة التصنيفات فقط
+                </p>
+                <div className="flex items-center justify-between text-xs">
+                  <button type="button" className="font-bold text-indigo-700" onClick={() => setPicked(allPicked ? new Set() : new Set(candidates.map(key)))}>تحديد/إلغاء الكل</button>
+                  <span className="text-slate-500">المحدد: {picked.size}</span>
+                </div>
+                <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto rounded-lg border border-slate-200 p-1" data-testid="tree-candidates">
+                  {candidates.map((c) => (
+                    <li key={c.categoryId}>
+                      <label className="flex cursor-pointer items-center gap-3 rounded-lg px-2 py-1.5 text-sm hover:bg-slate-50">
+                        <input type="checkbox" checked={picked.has(key(c))} onChange={() => toggle(key(c))} />
+                        <span className="font-mono font-bold text-slate-900" dir="ltr">{c.colorCode}</span>
+                        <span className="text-slate-500">—</span>
+                        <span className="flex-1 truncate text-slate-800">{c.colorName}</span>
+                        {c.source === 'STOCK'
+                          ? <span className="rounded bg-emerald-100 px-2 py-0.5 text-xs font-bold text-emerald-800">بالمخزون · {stockText(c)}</span>
+                          : <span className="rounded bg-sky-100 px-2 py-0.5 text-xs font-bold text-sky-800">من الشجرة</span>}
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )
+          )}
+
+          {data && data.blocked.length > 0 && (
+            <details className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">
+              <summary className="cursor-pointer font-bold">{data.blocked.length} لون يحتاج مراجعة بالشجرة (لا يُقترح)</summary>
+              <ul className="mt-1 space-y-0.5">
+                {data.blocked.map((b) => (
+                  <li key={b.categoryId}>{b.colorName}: {b.reason === 'NO_CODE' ? 'بلا كود لون' : b.reason === 'MULTIPLE_CODES' ? `أكثر من كود (${b.codes.join('، ')})` : `كود غير صالح (${b.codes.join('، ')})`}</li>
+                ))}
+              </ul>
+            </details>
+          )}
+
+          <p className="text-xs text-slate-500">تُضاف الألوان كألوان فرعية داخل الكارتيلة نفسها: الاسم والكود من الشجرة، ومواصفات الستيكر من الكارتيلة الرئيسية، وباركود مستقل لكل لون. لا يُنشأ مخزون.</p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button type="button" onClick={() => { autoPickNew.current = true; setTaxOpen(true); }} className="flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50" data-testid="open-taxonomy">
+              <Settings2 className="h-4 w-4" /> إدارة التصنيفات والألوان
+            </button>
+            <div className="flex gap-2">
+              <button type="button" onClick={onClose} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-bold text-slate-700" data-testid="tree-skip">تخطّي</button>
+              <button type="button" disabled={busy || picked.size === 0} onClick={() => void confirm()} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50" data-testid="tree-confirm">
+                {busy ? 'جارٍ الإضافة…' : `إضافة ${picked.size} لون فرعي`}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+      {taxOpen && (
+        <TaxonomyManagerModal
+          focusCategoryId={data?.level2Id ?? null}
+          onClose={() => { setTaxOpen(false); void load(); }}
+          onSaveAndAdd={() => { setTaxOpen(false); void load(); }}
+        />
+      )}
+    </>
+  );
+}
