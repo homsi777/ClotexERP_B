@@ -1,3 +1,4 @@
+import { commercialItemCodeSql } from '../utils/commercialItemCode.js';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { createSalesInvoice } from './salesInvoiceService.js';
@@ -432,7 +433,7 @@ export type CutDispatchDetail = {
 const DISPATCH_LINES_SQL = `
   SELECT rc.id AS cut_id, rc.original_roll_id, rc.cut_piece_roll_id, rc.original_barcode, rc.cut_barcode,
          rc.cut_length_m::float AS cut_length_m, rc.original_length_after_m::float AS remaining_m, rc.pricing_status,
-         fr.item_id, fi.name AS item_name, fi.internal_code AS material_code,
+         fr.item_id, fi.name AS item_name, ${commercialItemCodeSql('fi')} AS material_code,
          fr.color_id, fc.name_ar AS color_name, fc.color_code,
          COALESCE(fr.lot_no, CASE WHEN fr.import_batch_id IS NULL THEN fr.batch_no END) AS lot_no,
          w.name AS warehouse_name

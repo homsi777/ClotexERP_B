@@ -1,6 +1,8 @@
 import type { ApiIntakeDispatchSlip, ApiIntakeDispatchSlipLine } from '../api/intakeDispatchSlipsApi';
 import { BRAND } from '../../branding';
 import i18n from '../../i18n/config';
+import { renderRollTableBlockHtml } from './rollTableBlock';
+import { rollRowsFromIntakeSlip } from '../rolls/rollRowAdapters';
 
 function escapeHtml(s: unknown): string {
   return String(s ?? '')
@@ -41,6 +43,8 @@ export function renderIntakeDispatchSlipA4Html(opts: {
   const totalValue = lines.reduce((sum, l) => sum + (Number(l.line_total) || 0), 0);
   const anyPriced = lines.some((l) => l.unit_price != null);
 
+  const rollRows = rollRowsFromIntakeSlip(lines);
+  const lineByRoll = new Map(lines.map((l) => [l.fabric_roll_id, l]));
   const servicesAll = [...new Set(lines.flatMap((l) => (l.services ? l.services.split('، ') : [])))].join('، ');
 
   const rowsHtml = lines
@@ -119,33 +123,14 @@ export function renderIntakeDispatchSlipA4Html(opts: {
       ${servicesAll ? `<div class="row"><span class="lbl">الخدمات المنفَّذة:</span><span class="val">${escapeHtml(servicesAll)}</span></div>` : ''}
     </div>
 
-    <table>
-      <thead>
-        <tr>
-          <th>#</th>
-          <th>${t('colItem')}</th>
-          <th>كود الخامة</th>
-          <th>${t('colColor')}</th>
-          <th>كود اللون</th>
-          <th>اللوط</th>
-          <th>${t('colBarcode')}</th>
-          <th>${anyWeight && !anyLength ? 'الوزن (كغ)' : anyWeight ? `${t('print.colLength')} / الوزن` : t('print.colLength')}</th>
-          <th>الوزن (كغ)</th>
-          <th>الكمية المسعّرة</th>
-          <th>${t('colUnitPrice')}</th>
-          <th>${t('print.colLineTotal')}</th>
-        </tr>
-      </thead>
-      <tbody>${rowsHtml}</tbody>
-      <tfoot>
-        <tr>
-          <td colspan="7">${t('print.totalsLabel', { count: totalRolls })}</td>
-          <td class="num">${[anyLength ? formatNum(totalM) : '', anyWeight ? `${formatNum(totalKg)} كغ` : ''].filter(Boolean).join(' + ')}</td>
-          <td class="num">${formatNum(lines.reduce((a, l) => a + kgOf(l), 0))}</td>
-          <td colspan="3" class="num">${anyPriced ? formatNum(totalValue) : '—'}</td>
-        </tr>
-      </tfoot>
-    </table>
+    ${renderRollTableBlockHtml(rollRows, {
+      lang,
+      extraColumns: [
+        { label: 'الكمية المسعّرة', cell: (r) => { const l = lineByRoll.get(r.rollId); return l?.billable_qty != null ? formatNum(l.billable_qty) : '—'; } },
+        { label: t('colUnitPrice'), cell: (r) => { const l = lineByRoll.get(r.rollId); return l?.unit_price != null ? `${formatNum(l.unit_price, 4)}${l.price_basis === 'KG' ? ' /كغ' : ''}` : '—'; } },
+        { label: t('print.colLineTotal'), cell: (r) => { const l = lineByRoll.get(r.rollId); return l?.line_total != null ? formatNum(l.line_total) : '—'; }, total: () => (anyPriced ? formatNum(totalValue) : '—') },
+      ],
+    })}
 
     <div class="signature">
       <div class="signature-box">

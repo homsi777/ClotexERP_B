@@ -1,6 +1,8 @@
 import { BRAND } from '../../branding';
 import type { CutDispatchDetail } from '../api/rollCutApi';
 import { documentFooterStyles, renderDocumentFooterHtml } from './renderDocumentFooter';
+import { renderRollTableBlockHtml } from './rollTableBlock';
+import { rollRowsFromCutDispatch } from '../rolls/rollRowAdapters';
 
 const esc = (s: unknown): string => String(s ?? '')
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -45,6 +47,8 @@ export function renderCutDispatchA4Html(d: CutDispatchDetail): string {
   const totAmount = groups.reduce((a, g) => a + g.meters * (g.unitPrice ?? 0), 0);
   const rows = d.lines.map((l, i) => `<tr><td>${i + 1}</td><td class="mono">${esc(l.cutBarcode)}</td><td class="mono">${esc(l.originalBarcode)}</td><td>${esc(l.itemName)}</td><td class="mono">${esc(l.materialCode)}</td><td>${esc(l.colorName)}</td><td class="mono">${esc(l.colorCode)}</td><td class="mono">${esc(l.lotNo)}</td><td class="mono">${nf(l.cutLengthM)}</td></tr>`).join('');
   const groupRows = groups.map((g) => `<tr><td>${esc(g.material)}</td><td class="mono">${esc(g.materialCode)}</td><td>${esc(g.colour)}</td><td class="mono">${esc(g.colourCode)}</td><td class="mono">${g.rolls}</td><td class="mono">${nf(g.meters)}</td>${priced ? `<td class="mono">${g.unitPrice != null ? nf(g.unitPrice) : ''}</td><td class="mono">${g.unitPrice != null ? nf(g.meters * g.unitPrice) : ''}</td>` : ''}</tr>`).join('');
+  const rollRows = rollRowsFromCutDispatch(d.lines);
+  const originalByPiece = new Map(d.lines.map((l) => [l.cutPieceRollId || l.cutId, l.originalBarcode]));
   const when = new Date(d.createdAt).toLocaleString('en-GB');
   return `<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="UTF-8"><title>إرسالية قص ${esc(d.dispatchNo)}</title>
 <style>
@@ -74,7 +78,7 @@ ${documentFooterStyles(color, BRAND.accentColor ?? '#B89854')}
 <div class="head"><div><div class="title">إرسالية قص</div><div class="sub mono" style="text-align:right">${esc(d.dispatchNo)}</div></div><img class="logo" src="${BRAND.logoInline}" alt="${esc(BRAND.name)}"/></div>
 <div class="meta"><div><b>الزبون:</b> ${esc(d.customerName) || '—'}</div><div><b>التاريخ:</b> ${esc(when)}</div><div><b>المستودع:</b> ${esc(d.warehouseName) || '—'}</div><div><b>المُدخِل:</b> ${esc(d.createdBy) || '—'}</div><div><b>عدد القصات:</b> ${d.lines.length}</div><div><b>فاتورة البيع:</b> ${esc(d.salesInvoiceNo) || (priced ? '—' : 'بانتظار التسعير')}</div></div>
 <h3>تفاصيل القصات</h3>
-<table><thead><tr><th>#</th><th>باركود القطعة</th><th>باركود الأصل</th><th>الخامة</th><th>كودها</th><th>اللون</th><th>كود اللون</th><th>اللوط</th><th>الطول (م)</th></tr></thead><tbody>${rows}</tbody></table>
+${renderRollTableBlockHtml(rollRows, { lang: 'ar', extraColumns: [{ label: 'باركود الأصل', cell: (r) => originalByPiece.get(r.rollId) ?? '' }] })}
 <h3>المجموعات${priced ? ` والتسعير (${esc(d.currencyCode)})` : ''}</h3>
 <table><thead><tr><th>الخامة</th><th>كودها</th><th>اللون</th><th>كود اللون</th><th>القصات</th><th>الأمتار</th>${priced ? '<th>سعر المتر</th><th>الإجمالي</th>' : ''}</tr></thead><tbody>${groupRows}</tbody></table>
 <div class="tot"><span>الإجمالي — ${d.lines.length} قصة</span><span class="mono">${nf(totM)} m${priced ? ` &nbsp;|&nbsp; ${nf(totAmount)} ${esc(d.currencyCode)}` : ''}</span></div>

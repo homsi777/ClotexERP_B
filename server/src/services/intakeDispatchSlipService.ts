@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import { createPurchaseInvoice, confirmPurchaseInvoice } from './purchaseInvoiceService.js';
 import { todayYmd } from '../utils/businessDate.js';
+import { commercialItemCodeSql } from '../utils/commercialItemCode.js';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 
 export type IntakeDispatchSlipRow = {
@@ -174,7 +175,7 @@ export async function getDispatchSlipWithLines(
 
   const linesRes = await pool.query<IntakeDispatchSlipLineRow>(
     `SELECT l.id, l.slip_id, l.fabric_roll_id, l.unit_price, l.line_total, l.price_basis, l.billable_qty,
-            COALESCE(NULLIF(fi.supplier_code,''), CASE WHEN fi.internal_code ~* '^(IMP|AUTO)-' THEN '' ELSE fi.internal_code END) AS item_code,
+            ${commercialItemCodeSql('fi')} AS item_code,
             COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg) AS weight_kg, fr.entry_basis,
             fr.barcode, fr.length_m, fi.name AS item_name, fc.name_ar AS color_name_ar, fc.color_code AS color_code,
             NULLIF(COALESCE(fr.lot_no, CASE WHEN fr.import_batch_id IS NULL THEN fr.batch_no END), '') AS lot_no,

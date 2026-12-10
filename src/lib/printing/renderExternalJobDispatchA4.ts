@@ -1,6 +1,8 @@
 import type { ExternalJobDetail } from '../api/externalJobsApi';
 import { BRAND } from '../../branding';
 import i18n from '../../i18n/config';
+import { renderRollTableBlockHtml } from './rollTableBlock';
+import { rollRowsFromExternalJob } from '../rolls/rollRowAdapters';
 
 function escapeHtml(s: unknown): string {
   return String(s ?? '')
@@ -54,6 +56,8 @@ export function renderExternalJobDispatchA4Html(opts: {
     .join('');
 
   const isProcessing = job.job_kind === 'PROCESSING';
+  const rollRows = rollRowsFromExternalJob(job);
+  const lineByRoll = new Map(lines.map((l) => [l.roll_id, l]));
 
   return `<!DOCTYPE html>
 <html lang="${lang}" dir="${dir}">
@@ -125,30 +129,13 @@ export function renderExternalJobDispatchA4Html(opts: {
     <div class="desc"><span class="lbl">${t('processingNew.processDescriptionLabel')}:</span> ${escapeHtml(job.process_description)}</div>
     ` : ''}
 
-    <table>
-      <thead>
-        <tr>
-          <th>#</th>
-          <th>${t('processingNew.colItem')}</th>
-          <th>${t('processingNew.colColor')}</th>
-          <th>${t('print.colColorCode')}</th>
-          <th>${t('print.colWidth')}</th>
-          <th>${t('print.colGsm')}</th>
-          <th>${t('processingNew.colBarcode')}</th>
-          <th>اللوط</th>
-          <th>${t('processingNew.colLength')}</th>
-          <th>${t('processingNew.colWeight')}</th>
-        </tr>
-      </thead>
-      <tbody>${rowsHtml}</tbody>
-      <tfoot>
-        <tr>
-          <td colspan="8">${t('print.totalsLabel', { count: totalRolls })}</td>
-          <td class="num">${formatNum(totalM)}</td>
-          <td class="num">${formatNum(totalKg)}</td>
-        </tr>
-      </tfoot>
-    </table>
+    ${renderRollTableBlockHtml(rollRows, {
+      lang,
+      extraColumns: [
+        { label: t('print.colWidth'), cell: (r) => { const l = lineByRoll.get(r.rollId); return l?.roll_width_cm != null ? formatNum(l.roll_width_cm) : '—'; } },
+        { label: t('print.colGsm'), cell: (r) => { const l = lineByRoll.get(r.rollId); return l?.roll_gsm != null ? formatNum(l.roll_gsm) : '—'; } },
+      ],
+    })}
 
     <div class="signature">
       <div class="signature-box">

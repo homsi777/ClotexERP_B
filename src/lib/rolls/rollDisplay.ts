@@ -22,6 +22,8 @@ export interface RollDisplayRow {
   lot: string;
   rollNo: string;
   sold: boolean;
+  /** وحدة التعامل: توب الوزن يُباع/يُسلَّم بالكيلو؛ توب المتر بالمتر (وزنه الفعلي معلومة إضافية). */
+  basis: 'LENGTH' | 'WEIGHT';
 }
 
 /** الأعمدة بترتيبها من اليمين لليسار (أول عمود = أقصى اليمين في العرض العربي). */
@@ -45,6 +47,21 @@ export function commercialDsan(raw: string | null | undefined): string {
   return commercialItemCode({ internal_code: v, supplier_code: null });
 }
 
+/** كود الدسان التجاري من الحقلين (supplier أولاً ثم المستخرج من الداخلي) — نفس قاعدة الخادم. */
+export function commercialDsanFrom(internal: string | null | undefined, supplier: string | null | undefined): string {
+  const clean = (v: string | null | undefined) => String(v ?? '').trim().replace(/-(RAW|FIN)\d*$/i, '');
+  return commercialItemCode({ internal_code: clean(internal), supplier_code: String(supplier ?? '').trim() || null });
+}
+
+/** ترتيب موحّد (خامة ← دسان ← لون ← باركود) وترقيم تسلسلي 1..N داخل المستند. */
+export function numberRollRows(rows: Array<Omit<RollDisplayRow, 'seq'> & { seq?: number }>): RollDisplayRow[] {
+  const cmp = (a: string, b: string) => a.localeCompare(b, 'ar', { numeric: true, sensitivity: 'base' });
+  const out = rows.map((r) => ({ ...r, seq: 0 })) as RollDisplayRow[];
+  out.sort((a, b) => cmp(a.materialName, b.materialName) || cmp(a.dsan, b.dsan) || cmp(a.colorName, b.colorName) || cmp(a.colorCode, b.colorCode) || cmp(a.barcode, b.barcode));
+  out.forEach((r, i) => { r.seq = i + 1; });
+  return out;
+}
+
 type ReservationRollLike = ReservationDetail['rolls'][number];
 
 /** صفوف عرض موحّدة من أتواب حجز، مرتبة (خامة ← دسان ← لون ← باركود) ومرقّمة تسلسلياً 1..N. */
@@ -65,17 +82,23 @@ export function rollDisplayRowsFromReservation(rolls: ReservationRollLike[]): Ro
       lot: r.lot ?? '',
       rollNo: r.rollNo ?? '',
       sold: r.sold,
+      basis: (weight ? 'WEIGHT' : 'LENGTH') as 'LENGTH' | 'WEIGHT',
     };
   });
-  const cmp = (a: string, b: string) => a.localeCompare(b, 'ar', { numeric: true, sensitivity: 'base' });
-  rows.sort((a, b) => cmp(a.materialName, b.materialName) || cmp(a.dsan, b.dsan) || cmp(a.colorName, b.colorName) || cmp(a.colorCode, b.colorCode) || cmp(a.barcode, b.barcode));
-  rows.forEach((r, i) => { r.seq = i + 1; });
-  return rows;
+  return numberRollRows(rows);
 }
 
-export interface RollTotals { rolls: number; meters: number; kg: number }
-const add = (t: RollTotals, r: RollDisplayRow): RollTotals => ({ rolls: t.rolls + 1, meters: t.meters + r.meters, kg: t.kg + r.kg });
-const zero = (): RollTotals => ({ rolls: 0, meters: 0, kg: 0 });
+/**
+ * الإجماليات بأسمائها الصحيحة ولا تُخلط:
+ *  meters  = إجمالي الأمتار (أتواب المتر فقط)
+ *  kg      = إجمالي الوزن الفعلي لكل الأتواب (متر وكيلو)
+ *  kgUnit  = الكمية المعتمدة بوحدة الكيلو (أتواب الوزن فقط) — هي جزء من kg لا تُجمع معه ثانية
+ */
+export interface RollTotals { rolls: number; meters: number; kg: number; kgUnit: number }
+const add = (t: RollTotals, r: RollDisplayRow): RollTotals => ({ rolls: t.rolls + 1, meters: t.meters + r.meters, kg: t.kg + r.kg, kgUnit: t.kgUnit + (r.basis === 'WEIGHT' ? r.kg : 0) });
+const zero = (): RollTotals => ({ rolls: 0, meters: 0, kg: 0, kgUnit: 0 });
+export const emptyRollTotals = zero;
+export const addRollToTotals = add;
 
 export interface RollColorGroup { key: string; row: RollDisplayRow; rows: RollDisplayRow[]; totals: RollTotals }
 export interface RollMaterialGroup { key: string; materialName: string; dsan: string; colors: RollColorGroup[]; totals: RollTotals }
