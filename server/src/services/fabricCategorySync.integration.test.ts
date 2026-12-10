@@ -64,6 +64,12 @@ test('category sync builds from live data only; guard blocks duplicate codes but
     assert.equal((await checkCategoryNode(client, co, { parentId: red, name: 'V3' }))?.kind, 'CODE_USED_BY_OTHER_COLOR');
     assert.equal((await checkCategoryNode(client, co, { parentId: dsan, name: 'كافيه' }))?.kind, 'DUPLICATE_COLOR_NAME');
     assert.equal(await checkCategoryNode(client, co, { parentId: red, name: 'V8' }), null);
+    // الأقمشة الخام: «خام» بلا كود أو بالكود 0 متكافئان ولا يمنعهما حارس أكواد الجاهز
+    const rawDsan = (await q("INSERT INTO fabric_categories(company_id,parent_id,code,name) VALUES ($1,$2,'888','888') RETURNING id", [co, (await q("SELECT id FROM fabric_categories WHERE company_id=$1 AND parent_id IS NULL LIMIT 1", [co]))[0].id]))[0].id;
+    const rawColor = (await q("INSERT INTO fabric_categories(company_id,parent_id,code,name) VALUES ($1,$2,'خام','خام') RETURNING id", [co, rawDsan]))[0].id;
+    await q("INSERT INTO fabric_categories(company_id,parent_id,code,name) VALUES ($1,$2,'0','0')", [co, rawColor]);
+    assert.equal(await checkCategoryNode(client, co, { parentId: rawColor, name: '0' }), null, 'خام + 0 مسموح');
+    assert.equal(await checkCategoryNode(client, co, { parentId: rawColor, name: '', code: '' }), null, 'خام بلا كود مسموح');
     await db.query('ROLLBACK');
   } finally { await db.end(); }
 });

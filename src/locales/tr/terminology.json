@@ -256,6 +256,7 @@
   "inventoryAudit.displayScope": "Görüntüleme Kapsamı",
   "inventoryAudit.warehouse": "Depo",
   "inventoryAudit.rollsCount": "Top Sayısı",
+  "inventoryAudit.colRollSeq": "Top no",
   "inventoryAudit.colBarcode": "Barkod",
   "inventoryAudit.colMaterialName": "Malzeme Adı",
   "inventoryAudit.colMaterialCode": "Malzeme Kodu",

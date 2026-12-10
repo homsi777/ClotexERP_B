@@ -45,7 +45,7 @@ export function exportReservationExcel(d: ReservationDetail) {
   const head = [
     ['رقم الحجز', d.header.reservationNo], ['العميل', d.header.customerName], ['الأوردر', d.header.orderNo ?? ''], ['الحالة', STATUS_LABEL[d.header.status]],
     ['التاريخ', dt(d.header.createdAt)], ['الموظف', d.header.userName ?? ''], ['ملاحظات', d.header.notes ?? ''], [],
-    ['إجمالي الأتواب', grand.rolls], ['إجمالي الأمتار', Number(grand.meters.toFixed(2))], ['إجمالي الكيلو', Number(grand.kg.toFixed(2))],
+    ['إجمالي الأتواب', grand.rolls], ['إجمالي الأمتار', Number(grand.meters.toFixed(2))], ['إجمالي الوزن الفعلي (كجم)', Number(grand.kg.toFixed(2))], ['منها كمية معتمدة بالكيلو (أتواب الوزن)', Number(grand.kgUnit.toFixed(2))],
   ];
   const wb = XLSX.utils.book_new();
   wb.Workbook = { Views: [{ RTL: true }] };

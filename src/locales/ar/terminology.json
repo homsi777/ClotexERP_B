@@ -256,6 +256,7 @@
   "inventoryAudit.displayScope": "نطاق العرض",
   "inventoryAudit.warehouse": "المستودع",
   "inventoryAudit.rollsCount": "عدد الأتواب",
+  "inventoryAudit.colRollSeq": "رقم التوب",
   "inventoryAudit.colBarcode": "الباركود",
   "inventoryAudit.colMaterialName": "اسم الخامة",
   "inventoryAudit.colMaterialCode": "كود الخامة",

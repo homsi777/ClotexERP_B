@@ -65,6 +65,8 @@ export async function checkCategoryNode(
   }
   if (depth === 3) {
     const [mat, dsan, color] = chain;
+    // الأقمشة الخام: اللون «خام» يُسمح بلا كود، والكود الفارغ يعادل 0 — لا تُطبَّق عليه قواعد أكواد الجاهز
+    if (norm(color.name) === 'خام' && (label === '0' || !label)) return null;
     // التعديل (excludeId) تصحيح مسموح؛ يُفحص الإنشاء فقط حتى لا يُمنع إصلاح كودين موروثين
     const other = p.excludeId ? undefined : sibs.find((s) => s.is_active && norm(s.name) !== label);
     if (other) {

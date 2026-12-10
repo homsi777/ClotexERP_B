@@ -144,7 +144,7 @@ export async function runTaxonomyCleanup(client: Db, o: CleanupOptions, dryRun: 
     const groups = new Map<string, VarRow[]>();
     for (const v of vs) { const k = normText(v.cname); if (k) (groups.get(k) ?? groups.set(k, []).get(k)!).push(v); }
     for (const g of groups.values()) {
-      const codes = new Set(g.map((x) => normCode(x.ccode)));
+      const codes = new Set(g.map((x) => (normText(g[0].cname) === 'خام' && ['0', ''].includes(normCode(x.ccode)) ? '0' : normCode(x.ccode))));
       if (codes.size < 2) continue;
       const used = g.filter((x) => total(refsOfVariant(x)) > 0), empty = g.filter((x) => total(refsOfVariant(x)) === 0);
       const label = `${it.name} / ${commercialItemCode(it.internal_code, it.supplier_code)} / ${g[0].cname}: ${g.map((x) => x.ccode).join(' ، ')}`;
@@ -293,7 +293,9 @@ export async function runTaxonomyCleanup(client: Db, o: CleanupOptions, dryRun: 
           if (!rest.length && wrongHere.length && !(kids.get(l3.id) ?? []).some((x) => !removedCats.has(x.id))) await delSubtree(l3.id, 'EMPTY_COLOR_AFTER_WRONG_CODE', 'لون بقي بلا كود بعد إزالة كود خاطئ');
           continue;
         }
-        const used = rest.filter((x) => usage(k2, l3.name, x.name) > 0), empty = rest.filter((x) => usage(k2, l3.name, x.name) === 0);
+        // اللون «خام»: الكود الفارغ والكود 0 متكافئان ولا يُعدّان تكراراً (خصوصية الأقمشة الخام)
+        const rawNeutral = (x: { name: string }) => normText(l3.name) === 'خام' && ['0', ''].includes(normCode(x.name));
+        const used = rest.filter((x) => usage(k2, l3.name, x.name) > 0), empty = rest.filter((x) => usage(k2, l3.name, x.name) === 0 && !rawNeutral(x));
         if (used.length === 1 && empty.length) {
           for (const e of empty) if (await delSubtree(e.id, 'MULTI_CODE_EMPTY', `لون «${l3.name}» بأكثر من كود؛ ${used[0].name} مرتبط و${e.name} فارغ`)) { affectedL1.add(l1.id); inc('treeColorCodesRemoved'); }
         } else if (used.length > 1) report.review.push({ kind: 'TREE_MULTI_CODE_MULTI_USED', label: `${nodePath(l3.id)}: ${rest.map((x) => x.name).join(' ، ')}` });

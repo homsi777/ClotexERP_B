@@ -97,14 +97,14 @@ export function renderInventoryRollsReportHtml(opts: {
           + (partial ? ` <span class="rs">(محجوز ${fmt(p.reserved)} ${UNIT_LABEL[p.unit]})</span>` : '');
         const reserved = p.reserved > 1e-6;
         return `<tr class="line${reserved ? ' reserved' : ''}${idx === color.rolls.length - 1 ? ' last' : ''}">
-          <td class="c num">${serial}</td>
-          <td class="c mono">${esc(p.barcode || '—')}</td>
           <td class="t">${esc(item.name)}</td>
           <td class="c mono">${esc(item.code || '—')}</td>
-          <td class="c">${esc(color.name)}</td>
           <td class="c mono">${esc(color.code)}</td>
-          ${lots ? `<td class="c mono">${esc(p.lot || '—')}</td>` : ''}
+          <td class="c">${esc(color.name)}</td>
           <td class="q">${qtyCell}</td>
+          <td class="c num">${serial}</td>
+          <td class="c mono">${esc(p.barcode || '—')}</td>
+          ${lots ? `<td class="c mono">${esc(p.lot || '—')}</td>` : ''}
         </tr>`;
       }).join('');
       const colorLabel = color.code && color.code !== '—' ? `${color.name} (${color.code})` : color.name;
@@ -117,9 +117,9 @@ export function renderInventoryRollsReportHtml(opts: {
   }).join('');
   const grandRes = anyReserved ? ` <span class="sep">—</span> منها محجوز: ${unitText(model.grand, (u) => u.reserved)}` : '';
   const detailGrand = `<tr class="sub grand-total"><td colspan="${detailCols}">الإجمالي العام: <b>${model.rollsCount.toLocaleString('en')} ثوب</b> <span class="sep">—</span> <b>${unitText(model.grand, (u) => u.qty)}</b>${grandRes}</td></tr>`;
-  const detailW = lots ? [4, 12, 22, 11, 15, 9, 9, 18] : [4, 13, 24, 12, 16, 10, 21];
+  const detailW = lots ? [22, 11, 9, 15, 18, 4, 12, 9] : [24, 12, 10, 16, 21, 4, 13];
   const detailHead = `<colgroup>${detailW.map((w) => `<col style="width:${w}%">`).join('')}</colgroup>
-    <thead><tr><th>#</th><th>الباركود</th><th>اسم الخامة</th><th>كود الخامة</th><th>اسم اللون</th><th>كود اللون</th>${lots ? '<th>اللوت</th>' : ''}<th>الكمية المتبقية</th></tr></thead>`;
+    <thead><tr><th>اسم الخامة</th><th>كود الدسان</th><th>كود اللون</th><th>اسم اللون</th><th>الكمية المتبقية</th><th>رقم التوب</th><th>الباركود</th>${lots ? '<th>رقم اللوط</th>' : ''}</tr></thead>`;
 
   /* ───────── الكشف الإجمالي ───────── */
   const sumCols = lots ? 9 : 8;

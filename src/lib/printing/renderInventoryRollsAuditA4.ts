@@ -155,15 +155,15 @@ export function renderInventoryRollsAuditA4Html(opts: {
           const isLastLine = index === group.length - 1;
           return `
         <tr class="line-row${isLastLine ? ' color-last-line' : ''}">
-          <td class="cell num center">${printedRowIndex}</td>
-          <td class="cell mono center">${escapeHtml(row.roll.barcode || '—')}</td>
           <td class="cell text">${escapeHtml(row.materialName)}</td>
           <td class="cell mono center">${escapeHtml(row.materialCode)}</td>
-          <td class="cell text center">${escapeHtml(row.colorName)}</td>
           <td class="cell mono center">${escapeHtml(row.colorCode)}</td>
-          <td class="cell mono center">${escapeHtml(row.roll.lot_no || '—')}</td>
+          <td class="cell text center">${escapeHtml(row.colorName)}</td>
           <td class="cell num">${row.byWeight ? '—' : formatAr(row.lengthM)}</td>
           <td class="cell num">${formatAr(row.weightKg)}</td>
+          <td class="cell num center">${printedRowIndex}</td>
+          <td class="cell mono center">${escapeHtml(row.roll.barcode || '—')}</td>
+          <td class="cell mono center">${escapeHtml(row.roll.lot_no || '—')}</td>
           <td class="cell text center">${escapeHtml(row.roll.warehouse_name || '—')}</td>
           <td class="cell center">${escapeHtml(rollStatusLabel(row.roll))}</td>
         </tr>`;
@@ -400,15 +400,15 @@ export function renderInventoryRollsAuditA4Html(opts: {
       <table class="data-table">
         <thead>
           <tr>
-            <th style="width:4%">#</th>
-            <th style="width:9%">${t('inventoryAudit.colBarcode')}</th>
             <th style="width:14%">${t('inventoryAudit.colMaterialName')}</th>
-            <th style="width:10%">${t('inventoryAudit.colMaterialCode')}</th>
-            <th style="width:10%">${t('inventoryAudit.colColor')}</th>
-            <th style="width:8%">${t('inventoryAudit.colColorCode')}</th>
-            <th style="width:9%">${t('inventoryAudit.colLotNo')}</th>
+            <th style="width:9%">${t('inventoryAudit.colMaterialCode')}</th>
+            <th style="width:7%">${t('inventoryAudit.colColorCode')}</th>
+            <th style="width:9%">${t('inventoryAudit.colColor')}</th>
             <th style="width:8%">${t('inventoryAudit.colMeter')}</th>
             <th style="width:8%">${t('inventoryAudit.colKg')}</th>
+            <th style="width:5%">${t('inventoryAudit.colRollSeq')}</th>
+            <th style="width:9%">${t('inventoryAudit.colBarcode')}</th>
+            <th style="width:8%">${t('inventoryAudit.colLotNo')}</th>
             <th style="width:10%">${t('inventoryAudit.colWarehouse')}</th>
             <th style="width:10%">${t('inventoryAudit.colStatus')}</th>
           </tr>
@@ -416,22 +416,22 @@ export function renderInventoryRollsAuditA4Html(opts: {
         <tbody>
           ${bodyRows}
           <tr class="summary-row">
-            <td class="cell center" colspan="7">${t('inventoryAudit.totalWithCount', { count: rolls.length.toLocaleString('en-US') })}</td>
+            <td class="cell center" colspan="4">${t('inventoryAudit.totalWithCount', { count: rolls.length.toLocaleString('en-US') })}</td>
             <td class="cell num">${formatAr(totalMeters)}</td>
             <td class="cell num">${formatAr(totalKg)}</td>
-            <td class="cell" colspan="2"></td>
+            <td class="cell" colspan="5"></td>
           </tr>
           <tr class="summary-row">
-            <td class="cell center" colspan="7">منها محجوز (${avail.rolls.reserved.toLocaleString('en-US')} توب) — لا يُباع</td>
+            <td class="cell center" colspan="4">منها محجوز (${avail.rolls.reserved.toLocaleString('en-US')} توب) — لا يُباع</td>
             <td class="cell num">${formatAr(avail.meters.reserved)}</td>
             <td class="cell num">${formatAr(avail.kg.reserved)}</td>
-            <td class="cell" colspan="2"></td>
+            <td class="cell" colspan="5"></td>
           </tr>
           <tr class="summary-row">
-            <td class="cell center" colspan="7">المتاح للبيع (${avail.rolls.available.toLocaleString('en-US')} توب)</td>
+            <td class="cell center" colspan="4">المتاح للبيع (${avail.rolls.available.toLocaleString('en-US')} توب)</td>
             <td class="cell num">${formatAr(avail.meters.available)}</td>
             <td class="cell num">${formatAr(avail.kg.available)}</td>
-            <td class="cell" colspan="2"></td>
+            <td class="cell" colspan="5"></td>
           </tr>
         </tbody>
       </table>

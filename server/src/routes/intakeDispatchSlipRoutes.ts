@@ -60,6 +60,13 @@ export const intakeDispatchSlipRoutes: FastifyPluginAsync = async (app) => {
     const result = (await getDispatchSlipWithLines(getPool(), companyId, id))
       ?? (await getReturnSlipWithLines(getPool(), companyId, id, { showPrices: canPrice(req.user, 'sales.returns') }));
     if (!result) return sendError(reply, 404, 'الإرسالية غير موجودة', 'NOT_FOUND');
+    // الأسعار والمبالغ لا تُرسَل لمستخدم بلا صلاحية مالية (الواجهة والمعاينة والطباعة وPDF وExcel كلها تقرأ من هذه الاستجابة)
+    const mayPrice = canPrice(req.user, 'purchases.invoices') || canPrice(req.user, 'external.prices') || canPrice(req.user, 'sales.returns');
+    if (!mayPrice) {
+      const data = result as unknown as { lines?: Array<Record<string, unknown>>; suggestedPrices?: unknown };
+      if (Array.isArray(data.lines)) data.lines = data.lines.map((l) => ({ ...l, unit_price: null, line_total: null, billable_qty: null, price_basis: undefined }));
+      delete data.suggestedPrices;
+    }
     return reply.send({ ok: true, data: result });
   });
 

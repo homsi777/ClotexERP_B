@@ -1,4 +1,5 @@
 import { displayItemCode } from '../lib/importDisplay';
+import { commercialDsanFrom } from '../lib/rolls/rollDisplay';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { FabricRollDto } from '../lib/api/fabricRollsApi';
@@ -71,9 +72,11 @@ export function TransferFabricSelection({ warehouseId, locationId, selected, onC
     {groups.map((group) => <div key={`${group[0].item_id}:${group[0].color_id}`} className="overflow-x-auto rounded border p-2">
       <h4 className="font-bold">{group[0].item_name} — {displayItemCode(group[0].internal_code)} — {color(group[0])}</h4>
       <p className="text-xs">{t('bulk.totals', { count: group.length, materials: 1, meters: number(transferTotals(group).meters), kg: number(transferTotals(group).kilograms) })}</p>
-      <table className="w-full text-right text-xs"><thead><tr>{['colBarcode', 'colMaterial', 'colColor', 'colMeter', 'colWeight', 'colWarehouse', 'colLocation'].map((key) => <th className="p-2" key={key}>{t(`form.${key}`)}</th>)}<th>{t('form.remove')}</th></tr></thead><tbody>
-        {group.map((r) => <tr className="border-t" key={r.id}><td className="p-2">{r.barcode}</td><td>{r.item_name}{displayItemCode(r.internal_code) ? ` / ${displayItemCode(r.internal_code)}` : ''}</td><td>{color(r)} / {r.color_code}</td><td>{number(Number(r.length_m))}</td>
+      <table className="w-full text-right text-xs"><thead><tr>{['colMaterial', 'colDsan', 'colColorCode', 'colColor', 'colMeter', 'colWeight', 'colSeq', 'colBarcode', 'colLot', 'colWarehouse', 'colLocation'].map((key) => <th className="p-2" key={key}>{t(`form.${key}`)}</th>)}<th>{t('form.remove')}</th></tr></thead><tbody>
+        {group.map((r, i) => <tr className="border-t" key={r.id}><td className="p-2">{r.item_name}</td><td>{commercialDsanFrom(r.internal_code, r.supplier_code_item)}</td><td>{r.color_code || '—'}</td><td>{color(r)}</td>
+          <td>{r.entry_basis === 'WEIGHT' ? '—' : number(Number(r.length_m))}</td>
           <td>{r.actual_weight_kg != null ? number(Number(r.actual_weight_kg)) : r.calculated_weight_kg != null ? `${number(Number(r.calculated_weight_kg))} (${t('bulk.estimated')})` : t('bulk.unknown')}</td>
+          <td>{i + 1}</td><td className="font-mono">{r.barcode}</td><td>{r.lot_no || r.batch_no || '—'}</td>
           <td>{r.warehouse_name}</td><td>{r.location_name || '—'}</td><td><button type="button" data-testid={`transfer-remove-${r.id}`} disabled={disabled} onClick={() => remove([r])}>{t('form.remove')}</button></td></tr>)}
       </tbody></table>
     </div>)}

@@ -16,6 +16,7 @@ import { SUPPORTED_CURRENCIES, getCurrencyName } from '../../lib/currency';
 import { useToast } from '../../components/NonBlockingToast';
 import { PrintRollsBar } from '../../components/inventory/PrintRollsBar';
 import { ApiRequestError } from '../../lib/api/client';
+import { commercialDsanFrom } from '../../lib/rolls/rollDisplay';
 import { renderExternalJobDispatchA4Html } from '../../lib/printing/renderExternalJobDispatchA4';
 import { openDocumentPrintWindow } from '../../lib/printing/documentPrint';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
@@ -409,25 +410,29 @@ export const ExternalJobReceipt = () => {
             <table className="w-full text-right text-sm">
               <thead className="bg-slate-50 text-slate-500">
                 <tr>
-                  <th className="px-4 py-2">{t('lines.colBarcode')}</th>
                   <th className="px-4 py-2">{t('lines.colItem')}</th>
-                  <th className="px-4 py-2">كود الخامة</th>
-                  <th className="px-4 py-2">{t('lines.colSentColor')}</th>
+                  <th className="px-4 py-2">كود الدسان</th>
                   <th className="px-4 py-2">كود اللون</th>
+                  <th className="px-4 py-2">{t('lines.colSentColor')}</th>
                   <th className="px-4 py-2">{t('processingNew.colLength')}</th>
                   <th className="px-4 py-2">{t('processingNew.colWeight')}</th>
+                  <th className="px-4 py-2">رقم التوب</th>
+                  <th className="px-4 py-2">{t('lines.colBarcode')}</th>
+                  <th className="px-4 py-2">رقم اللوط</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {sentLines.map((line) => (
+                {sentLines.map((line, idx) => (
                   <tr key={line.id}>
-                    <td className="px-4 py-2 font-mono text-xs text-slate-600">{line.sent_barcode || line.current_barcode}</td>
                     <td className="px-4 py-2 font-medium text-slate-800">{line.item_name}</td>
-                    <td className="px-4 py-2 font-mono text-xs text-slate-600">{displayItemCode(line.item_internal_code, line.item_supplier_code) || '—'}</td>
-                    <td className="px-4 py-2 text-slate-500">{line.sent_color_name_ar || '—'}</td>
+                    <td className="px-4 py-2 font-mono text-xs text-slate-600">{commercialDsanFrom(line.item_internal_code, line.item_supplier_code) || '—'}</td>
                     <td className="px-4 py-2 font-mono text-xs text-slate-600">{line.sent_color_code || '—'}</td>
+                    <td className="px-4 py-2 text-slate-500">{line.sent_color_name_ar || '—'}</td>
                     <td className="px-4 py-2 text-slate-600 font-mono">{Number(line.sent_length_m).toFixed(2)}</td>
                     <td className="px-4 py-2 text-slate-600 font-mono">{line.roll_weight_kg != null ? Number(line.roll_weight_kg).toFixed(2) : '—'}</td>
+                    <td className="px-4 py-2 text-center text-slate-500">{idx + 1}</td>
+                    <td className="px-4 py-2 font-mono text-xs text-slate-600">{line.sent_barcode || line.current_barcode}</td>
+                    <td className="px-4 py-2 font-mono text-xs text-slate-600">{line.roll_lot_no || '—'}</td>
                   </tr>
                 ))}
               </tbody>
@@ -597,26 +602,28 @@ export const ExternalJobReceipt = () => {
                 <table className="w-full text-right text-sm">
                   <thead className="bg-slate-50 text-slate-500">
                     <tr>
-                      <th className="px-4 py-2">{t('lines.colBarcode')}</th>
                       <th className="px-4 py-2">{t('lines.colItem')}</th>
-                      <th className="px-4 py-2">كود الخامة</th>
+                      <th className="px-4 py-2">كود الدسان</th>
+                      <th className="px-4 py-2">كود اللون</th>
                       <th className="px-4 py-2">{t('lines.colSentColor')}</th>
                       <th className="px-4 py-2">{t('lines.colNewColor')}</th>
-                      <th className="px-4 py-2">كود اللون</th>
                       <th className="px-4 py-2">{t('lines.colLength')}</th>
+                      <th className="px-4 py-2">رقم التوب</th>
+                      <th className="px-4 py-2">{t('lines.colBarcode')}</th>
                       <th className="px-4 py-2">{t('lines.colReceivedAt')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {receivedLines.map((line) => (
+                    {receivedLines.map((line, idx) => (
                       <tr key={line.id}>
-                        <td className="px-4 py-2 font-mono text-xs text-slate-600">{line.new_barcode || line.current_barcode}</td>
                         <td className="px-4 py-2 font-medium text-slate-800">{line.item_name}</td>
-                        <td className="px-4 py-2 font-mono text-xs text-slate-600">{displayItemCode(line.item_internal_code, line.item_supplier_code) || '—'}</td>
+                        <td className="px-4 py-2 font-mono text-xs text-slate-600">{commercialDsanFrom(line.item_internal_code, line.item_supplier_code) || '—'}</td>
+                        <td className="px-4 py-2 font-mono text-xs text-slate-600">{line.new_color_code || line.sent_color_code || '—'}</td>
                         <td className="px-4 py-2 text-slate-500">{line.sent_color_name_ar || '—'}</td>
                         <td className="px-4 py-2 text-emerald-700 font-medium">{line.new_color_name_ar || '—'}</td>
-                        <td className="px-4 py-2 font-mono text-xs text-slate-600">{line.new_color_code || line.sent_color_code || '—'}</td>
                         <td className="px-4 py-2 text-slate-600">{line.new_length_m ?? line.sent_length_m}</td>
+                        <td className="px-4 py-2 text-center text-slate-500">{idx + 1}</td>
+                        <td className="px-4 py-2 font-mono text-xs text-slate-600">{line.new_barcode || line.current_barcode}</td>
                         <td className="px-4 py-2 text-slate-500 text-xs">{line.received_at ? new Date(line.received_at).toLocaleString() : '—'}</td>
                       </tr>
                     ))}

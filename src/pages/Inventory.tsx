@@ -1546,17 +1546,6 @@ return (
                     />
                   </th>
                 )}
-                <th className="text-right py-3 px-4 font-bold text-slate-600 whitespace-nowrap">
-                  <button
-                    onClick={() => handleSort('barcode')}
-                    className="flex items-center gap-1 hover:text-indigo-600 transition-colors cursor-pointer"
-                  >
-                    {t('main.colBarcode')}
-                    {sortBy === 'barcode' && (
-                      sortDir === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />
-                    )}
-                  </button>
-                </th>
                 <th className="text-right py-3 px-4 font-bold text-slate-600 whitespace-nowrap min-w-[220px]">
                   <button
                     onClick={() => handleSort('item_name')}
@@ -1579,6 +1568,7 @@ return (
                     )}
                   </button>
                 </th>
+                <th className="text-right py-3 px-4 font-bold text-slate-600">{t('main.colColorCode')}</th>
                 <th className="text-right py-3 px-4 font-bold text-slate-600">
                   <button
                     onClick={() => handleSort('color_name_ar')}
@@ -1590,10 +1580,21 @@ return (
                     )}
                   </button>
                 </th>
-                <th className="text-right py-3 px-4 font-bold text-slate-600">{t('main.colColorCode')}</th>
-                <th className="text-right py-3 px-4 font-bold text-slate-600 whitespace-nowrap">{t('main.colLot', { defaultValue: 'اللوط' })}</th>
                 <th className="text-right py-3 px-4 font-bold text-slate-600 whitespace-nowrap">{t('main.colLength')}</th>
                 <th className="text-right py-3 px-4 font-bold text-slate-600 whitespace-nowrap">{t('main.colWeightKg')}</th>
+                <th className="text-right py-3 px-4 font-bold text-slate-600 whitespace-nowrap">{t('main.colRollSeq', { defaultValue: 'رقم التوب' })}</th>
+                <th className="text-right py-3 px-4 font-bold text-slate-600 whitespace-nowrap">
+                  <button
+                    onClick={() => handleSort('barcode')}
+                    className="flex items-center gap-1 hover:text-indigo-600 transition-colors cursor-pointer"
+                  >
+                    {t('main.colBarcode')}
+                    {sortBy === 'barcode' && (
+                      sortDir === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />
+                    )}
+                  </button>
+                </th>
+                <th className="text-right py-3 px-4 font-bold text-slate-600 whitespace-nowrap">{t('main.colLot', { defaultValue: 'اللوط' })}</th>
                 <th className="text-right py-3 px-4 font-bold text-slate-600">{t('main.colWarehouse')}</th>
                 <th className="text-right py-3 px-4 font-bold text-slate-600">{t('main.colActions')}</th>
               </tr>
@@ -1601,7 +1602,7 @@ return (
             <tbody>
               {loading && (
                 <tr>
-                  <td colSpan={bulkDeleteMode ? 10 : 9} className="py-12 text-center text-slate-400">
+                  <td colSpan={bulkDeleteMode ? 11 : 10} className="py-12 text-center text-slate-400">
                     <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2" />
                     {t('main.loading')}
                   </td>
@@ -1609,7 +1610,7 @@ return (
               )}
                {!loading && rolls.length === 0 && (
                  <tr>
-                   <td colSpan={bulkDeleteMode ? 10 : 9} className="py-16 text-center">
+                   <td colSpan={bulkDeleteMode ? 11 : 10} className="py-16 text-center">
                      <Package className="w-10 h-10 text-slate-300 mx-auto mb-3" />
                      <p className="text-slate-400 font-bold">{t('main.emptyTitle')}</p>
                      <p className="text-slate-400 text-xs mt-1">
@@ -1630,7 +1631,7 @@ return (
                   </td>
                 </tr>
               )}
-              {!loading && rolls.length > 0 && rolls.map(roll => {
+              {!loading && rolls.length > 0 && rolls.map((roll, rollIdx) => {
                 const weight = roll.actual_weight_kg ?? roll.calculated_weight_kg ?? '0';
                 const isSelected = selectedRollIds.has(roll.id);
                 const canSelect = roll.status !== 'INACTIVE';
@@ -1664,6 +1665,32 @@ return (
                         />
                       </td>
                     )}
+                    <td className="py-2.5 px-4 text-slate-900 font-medium">{roll.item_name ?? '—'}</td>
+                    <td className="py-2.5 px-4 font-mono text-xs text-slate-600 whitespace-nowrap">
+                      {itemCodeDisplay || '—'}
+                    </td>
+                    <td className="py-2.5 px-4 font-mono text-xs text-slate-600">
+                      {colorCodeDisplay}
+                    </td>
+                    <td className="py-2.5 px-4 text-slate-700">
+                      <div className="flex items-center gap-2">
+                        {colorSwatch && (
+                          <span
+                            className="inline-block w-3 h-3 rounded-full border border-slate-200 shrink-0"
+                            style={{ backgroundColor: colorSwatch }}
+                          />
+                        )}
+                        <span>{colorName}</span>
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-4 text-slate-700 whitespace-nowrap">
+                      {roll.entry_basis === 'WEIGHT' ? '—' : <>{parseFloat(roll.length_m || '0').toFixed(2)}{t('main.metersUnitSuffix')}</>}
+                    </td>
+                    <td className="py-2.5 px-4 text-slate-700 whitespace-nowrap">
+                      {parseFloat(weight).toFixed(2)}{t('main.kgUnitSuffix')}
+                      {roll.entry_basis === 'WEIGHT' && roll.original_weight_kg && Math.abs(parseFloat(roll.original_weight_kg) - parseFloat(weight)) > 0.0005 && <div className="text-[10px] text-slate-400">الأصلي {parseFloat(roll.original_weight_kg).toFixed(2)}{t('main.kgUnitSuffix')}</div>}
+                    </td>
+                    <td className="py-2.5 px-4 text-center font-mono text-xs text-slate-500">{rollIdx + 1}</td>
                     <td className="py-2.5 px-4 whitespace-nowrap">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono text-xs text-slate-800">{roll.barcode}</span>
@@ -1709,32 +1736,7 @@ return (
                         )}
                       </div>
                     </td>
-                    <td className="py-2.5 px-4 text-slate-900 font-medium">{roll.item_name ?? '—'}</td>
-                    <td className="py-2.5 px-4 font-mono text-xs text-slate-600 whitespace-nowrap">
-                      {itemCodeDisplay || '—'}
-                    </td>
-                    <td className="py-2.5 px-4 text-slate-700">
-                      <div className="flex items-center gap-2">
-                        {colorSwatch && (
-                          <span
-                            className="inline-block w-3 h-3 rounded-full border border-slate-200 shrink-0"
-                            style={{ backgroundColor: colorSwatch }}
-                          />
-                        )}
-                        <span>{colorName}</span>
-                      </div>
-                    </td>
-                    <td className="py-2.5 px-4 font-mono text-xs text-slate-600">
-                      {colorCodeDisplay}
-                    </td>
                     <td className="py-2.5 px-4 font-mono text-xs text-slate-600 whitespace-nowrap">{roll.lot_no || '—'}</td>
-                    <td className="py-2.5 px-4 text-slate-700 whitespace-nowrap">
-                      {roll.entry_basis === 'WEIGHT' ? '—' : <>{parseFloat(roll.length_m || '0').toFixed(2)}{t('main.metersUnitSuffix')}</>}
-                    </td>
-                    <td className="py-2.5 px-4 text-slate-700 whitespace-nowrap">
-                      {parseFloat(weight).toFixed(2)}{t('main.kgUnitSuffix')}
-                      {roll.entry_basis === 'WEIGHT' && roll.original_weight_kg && Math.abs(parseFloat(roll.original_weight_kg) - parseFloat(weight)) > 0.0005 && <div className="text-[10px] text-slate-400">الأصلي {parseFloat(roll.original_weight_kg).toFixed(2)}{t('main.kgUnitSuffix')}</div>}
-                    </td>
                     <td className="py-2.5 px-4 text-slate-700">{roll.warehouse_name ?? '—'}</td>
                     <td className="py-2.5 px-4">
                       <div className="flex items-center gap-1">

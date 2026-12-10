@@ -17,6 +17,7 @@ import { exportPrintHtmlToPdf, openDocumentPrintWindow } from '../../lib/printin
 import { renderReservationDocsHtml, renderReservationsListHtml, ALL_LIST_COLS, LIST_COLUMNS, type ListColKey, type Orientation } from '../../lib/printing/renderReservationDocs';
 import { exportReservationExcel, exportReservationsListExcel } from '../../lib/reservationExport';
 import { groupRollRows, rollDisplayRowsFromReservation, ROLL_COLUMNS } from '../../lib/rolls/rollDisplay';
+import { rollTotalsSummaryText } from '../../lib/printing/rollTableBlock';
 import { displayInventoryMaterialCode } from '../../lib/importDisplay';
 
 const errMsg = (e: unknown) => (e instanceof ApiRequestError || e instanceof Error ? e.message : 'تعذّر تنفيذ العملية');
@@ -369,6 +370,7 @@ function Preview({ id, legacyKind, onClose, onChanged, onEdit, prefs, branch }: 
                 <tr className="bg-violet-100 font-bold"><td colSpan={4} className="p-1.5">الإجمالي العام — {viewGroups.grand.rolls} توب</td><td className="font-mono text-left" dir="ltr">{n2(viewGroups.grand.meters)}</td><td className="font-mono text-left" dir="ltr">{n2(viewGroups.grand.kg)}</td><td colSpan={4} /></tr>
               </tbody>
             </table>
+            <p className="mt-1 text-xs font-bold text-slate-700" data-testid="reservation-roll-totals">{rollTotalsSummaryText(viewGroups.grand)}</p>
           </div>
           {lines.length > 0 && (
             <div className="overflow-auto">
