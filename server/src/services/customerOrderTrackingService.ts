@@ -1,0 +1,206 @@
+import type { PoolClient } from 'pg';
+import type { JwtPayload } from '../middleware/auth.js';
+
+// كل الكميات بوحدة قانونية واحدة للسطر: متر (الياردة تُحوَّل ×0.9144) أو كيلو. لا جمع بين وحدتين.
+const EPS = 0.0005;
+const fail = (message: string, code = 'VALIDATION'): never => { throw Object.assign(new Error(message), { code }); };
+
+export const STAGES = ['NONE', 'AWAIT_WEAVING', 'WEAVING', 'AWAIT_FINISHING', 'FINISHING', 'INSPECTION', 'READY_IN_STOCK'] as const;
+export const PRIORITIES = ['LOW', 'NORMAL', 'HIGH', 'URGENT'] as const;
+export type TrackingStage = (typeof STAGES)[number];
+
+export interface TrackingFilters {
+  q?: string; customerId?: string; stage?: string; priority?: string; followUpUserId?: string;
+  overdue?: boolean; needsManufacture?: boolean; awaitingReservation?: boolean; partlyReady?: boolean;
+  includeClosed?: boolean; dueFrom?: string; dueTo?: string; limit?: number; offset?: number;
+}
+
+const ORDERED_SQL = `(CASE WHEN l.unit_type='yard' THEN l.length*0.9144 ELSE l.length END)`;
+
+/** جدول متابعة المرش: صف لكل بند (خامة+لون). الأسعار لا تُرسل إلا لمن يملك صلاحية التسعير. */
+export async function listOrderLineTracking(db: PoolClient, user: JwtPayload, f: TrackingFilters) {
+  const canPrice = user.role === 'admin' || user.permissions.includes('orders.price');
+  const p: unknown[] = [user.companyId];
+  const where: string[] = ['o.company_id=$1'];
+  const add = (sql: string, v: unknown) => { p.push(v); where.push(sql.replaceAll('?', `$${p.length}`)); };
+  if (!f.includeClosed) where.push(`o.status NOT IN ('draft','completed','cancelled')`);
+  if (f.customerId) add('o.customer_id=?', f.customerId);
+  if (f.stage) add(`COALESCE(t.stage,'NONE')=?`, f.stage);
+  if (f.priority) add(`COALESCE(t.priority,'NORMAL')=?`, f.priority);
+  if (f.followUpUserId) add('t.follow_up_user_id=?', f.followUpUserId);
+  if (f.dueFrom) add(`COALESCE(t.agreed_delivery_date,o.expected_date)>=?::date`, f.dueFrom);
+  if (f.dueTo) add(`COALESCE(t.agreed_delivery_date,o.expected_date)<=?::date`, f.dueTo);
+  if (f.q?.trim()) {
+    p.push(`%${f.q.trim()}%`);
+    const n = `$${p.length}`;
+    where.push(`(o.order_no ILIKE ${n} OR c.name ILIKE ${n} OR l.material_name ILIKE ${n} OR l.dsam_number ILIKE ${n} OR l.roll_no ILIKE ${n} OR l.color_name ILIKE ${n} OR l.color_code ILIKE ${n} OR l.reference_barcode ILIKE ${n})`);
+  }
+  const limit = Math.min(Math.max(f.limit ?? 200, 1), 1000), offset = Math.max(f.offset ?? 0, 0);
+  const rows = (await db.query(
+    `WITH base AS (
+      SELECT o.id AS order_id, o.order_no, o.order_date::text, o.status AS order_status, o.currency_code,
+             c.id AS customer_id, c.name AS customer_name,
+             COALESCE(o.taken_by_employee_name, tu.full_name, tu.username) AS sales_name,
+             l.id AS line_id, l.line_no, l.material_name, l.dsam_number, l.roll_no, l.color_code, l.color_name, l.unit_type,
+             l.reference_barcode, l.price,
+             CASE WHEN l.unit_type='kg' THEN 'kg' ELSE 'meter' END AS unit,
+             ${ORDERED_SQL}::float AS ordered,
+             COALESCE(t.stock_qty,0)::float AS stock_qty, COALESCE(t.manufacture_qty,0)::float AS manufacture_qty,
+             COALESCE(t.cancelled_qty,0)::float AS cancelled_qty,
+             COALESCE(t.stage,'NONE') AS stage, COALESCE(t.stage_confirmed,false) AS stage_confirmed,
+             COALESCE(t.priority,'NORMAL') AS priority,
+             COALESCE(t.agreed_delivery_date,o.expected_date)::text AS agreed_delivery_date,
+             t.expected_ready_date::text, t.actual_ready_date::text, t.note,
+             t.follow_up_user_id, COALESCE(fu.full_name, fu.username, o.follow_up_user_name, o.follow_up_employee_name) AS follow_up_name,
+             t.updated_at, COALESCE(uu.full_name, uu.username) AS updated_by,
+             res.q AS reserved,
+             del.q AS delivered
+        FROM customer_order_lines l
+        JOIN customer_orders o ON o.id=l.order_id AND o.company_id=l.company_id
+        JOIN customers c ON c.id=o.customer_id
+        LEFT JOIN users tu ON tu.id=o.created_by_user_id
+        LEFT JOIN customer_order_line_tracking t ON t.line_id=l.id
+        LEFT JOIN users fu ON fu.id=COALESCE(t.follow_up_user_id,o.follow_up_user_id)
+        LEFT JOIN users uu ON uu.id=t.updated_by_user_id
+        LEFT JOIN LATERAL (
+          SELECT COALESCE(SUM(q),0)::float AS q FROM (
+            SELECT CASE WHEN l.unit_type='kg' THEN (CASE WHEN fr.entry_basis='WEIGHT' THEN COALESCE(fr.actual_weight_kg,fr.calculated_weight_kg,fr.length_m) ELSE 0 END)
+                        ELSE (CASE WHEN fr.entry_basis='WEIGHT' THEN 0 ELSE fr.length_m END) END AS q
+              FROM stock_reservation_rolls rr JOIN stock_reservations sr ON sr.id=rr.reservation_id JOIN fabric_rolls fr ON fr.id=rr.roll_id
+             WHERE rr.order_line_id=l.id AND rr.removed_at IS NULL AND rr.sold_at IS NULL AND sr.status<>'CANCELLED'
+            UNION ALL
+            SELECT CASE WHEN l.unit_type='kg' THEN (CASE WHEN fr.entry_basis='WEIGHT' THEN COALESCE(fr.actual_weight_kg,fr.calculated_weight_kg,fr.length_m) ELSE 0 END)
+                        ELSE (CASE WHEN fr.entry_basis='WEIGHT' THEN 0 ELSE fr.length_m END) END
+              FROM inventory_roll_reservations ir JOIN fabric_rolls fr ON fr.id=ir.roll_id
+             WHERE ir.company_id=l.company_id AND ir.reference_type='CUSTOMER_ORDER_LINE' AND ir.reference_id=l.id AND ir.released_at IS NULL
+          ) x
+        ) res ON true
+        LEFT JOIN LATERAL (
+          SELECT COALESCE(SUM(CASE WHEN l.unit_type='kg' THEN CASE WHEN sil.unit='kg' THEN sil.quantity ELSE 0 END
+                                   WHEN sil.unit='yard' THEN sil.quantity*0.9144 WHEN sil.unit='kg' THEN 0 ELSE sil.quantity END),0)::float AS q
+            FROM sales_invoice_lines sil JOIN sales_invoices si ON si.id=sil.invoice_id AND si.company_id=sil.company_id
+           WHERE sil.company_id=l.company_id AND sil.customer_order_line_id=l.id AND si.document_status='CONFIRMED'
+        ) del ON true
+       WHERE ${where.join(' AND ')}
+    ), calc AS (
+      SELECT b.*, GREATEST(0, b.ordered-b.cancelled_qty-b.delivered) AS remaining_delivery,
+             GREATEST(0, b.ordered-b.cancelled_qty-b.reserved-b.delivered) AS remaining_supply,
+             GREATEST(0, b.ordered-b.cancelled_qty-b.stock_qty-b.manufacture_qty) AS unassigned
+        FROM base b
+    )
+    SELECT *, COUNT(*) OVER()::int AS total_rows FROM calc
+     WHERE (NOT $${p.length + 1}::boolean OR (agreed_delivery_date IS NOT NULL AND agreed_delivery_date::date < current_date AND remaining_delivery>${EPS}))
+       AND (NOT $${p.length + 2}::boolean OR manufacture_qty>${EPS})
+       AND (NOT $${p.length + 3}::boolean OR (remaining_supply>${EPS} AND stock_qty>reserved+${EPS}))
+       AND (NOT $${p.length + 4}::boolean OR (reserved>${EPS} AND reserved<GREATEST(0,ordered-cancelled_qty)-${EPS}))
+     ORDER BY CASE priority WHEN 'URGENT' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'NORMAL' THEN 2 ELSE 3 END,
+              agreed_delivery_date NULLS LAST, order_no, line_no
+     LIMIT ${limit} OFFSET ${offset}`,
+    [...p, !!f.overdue, !!f.needsManufacture, !!f.awaitingReservation, !!f.partlyReady])).rows;
+  const today = new Date().toISOString().slice(0, 10);
+  const data = rows.map((r) => {
+    const out: Record<string, unknown> = {
+      orderId: r.order_id, orderNo: r.order_no, orderDate: r.order_date, orderStatus: r.order_status,
+      customerId: r.customer_id, customerName: r.customer_name, salesName: r.sales_name,
+      lineId: r.line_id, lineNo: r.line_no, materialName: r.material_name, designCode: r.roll_no || r.dsam_number,
+      colorCode: r.color_code, colorName: r.color_name, referenceBarcode: r.reference_barcode, unit: r.unit,
+      ordered: r.ordered, stockQty: r.stock_qty, manufactureQty: r.manufacture_qty, cancelledQty: r.cancelled_qty,
+      unassigned: r.unassigned, reserved: r.reserved,
+      // الفاتورة المعتمدة هي المصدر الوحيد الحالي للتسليم؛ لا يوجد إثبات تسليم مستقل بعد (يُذكر صراحة في الواجهة)
+      invoiced: r.delivered, delivered: r.delivered, deliveredBasis: 'CONFIRMED_INVOICE',
+      remainingDelivery: r.remaining_delivery, remainingSupply: r.remaining_supply,
+      stage: r.stage, stageConfirmed: r.stage_confirmed, priority: r.priority,
+      agreedDeliveryDate: r.agreed_delivery_date, expectedReadyDate: r.expected_ready_date, actualReadyDate: r.actual_ready_date,
+      overdue: !!r.agreed_delivery_date && r.agreed_delivery_date < today && r.remaining_delivery > EPS,
+      atRisk: !!r.agreed_delivery_date && !!r.expected_ready_date && r.expected_ready_date > r.agreed_delivery_date && r.remaining_delivery > EPS,
+      followUpUserId: r.follow_up_user_id, followUpName: r.follow_up_name, note: r.note, updatedAt: r.updated_at, updatedBy: r.updated_by,
+    };
+    if (canPrice) { out.price = Number(r.price); out.currency = r.currency_code; }
+    return out;
+  });
+  return { rows: data, total: rows[0]?.total_rows ?? 0 };
+}
+
+export interface TrackingUpdate {
+  stockQty?: number; manufactureQty?: number; stage?: TrackingStage; priority?: (typeof PRIORITIES)[number];
+  agreedDeliveryDate?: string | null; expectedReadyDate?: string | null; followUpUserId?: string | null;
+  note?: string | null; reason?: string;
+}
+
+/** تعديل متابعة بند: توزيع مخزون/تصنيع + مرحلة يدوية + مواعيد + أولوية. لا حجز ولا حركة مخزون ولا قيد. */
+export async function updateOrderLineTracking(db: PoolClient, user: JwtPayload, lineId: string, input: TrackingUpdate) {
+  const company = user.companyId;
+  const line = (await db.query(`SELECT l.id,l.order_id,l.unit_type,l.length,o.status AS order_status
+      FROM customer_order_lines l JOIN customer_orders o ON o.id=l.order_id AND o.company_id=l.company_id
+     WHERE l.company_id=$1 AND l.id=$2`, [company, lineId])).rows[0];
+  if (!line) return fail('البند غير موجود', 'NOT_FOUND');
+  await db.query('SELECT id FROM customer_orders WHERE company_id=$1 AND id=$2 FOR UPDATE', [company, line.order_id]);
+  if (['cancelled', 'completed'].includes(line.order_status)) fail('الطلبية مغلقة؛ أعد فتحها قبل تعديل المتابعة', 'CONFLICT');
+  if (input.stage && !STAGES.includes(input.stage)) fail('مرحلة غير صالحة');
+  if (input.priority && !PRIORITIES.includes(input.priority)) fail('أولوية غير صالحة');
+  for (const k of ['stockQty', 'manufactureQty'] as const) {
+    const v = input[k];
+    if (v !== undefined && (!Number.isFinite(v) || v < 0)) fail('الكمية يجب أن تكون رقماً غير سالب');
+  }
+  if (input.followUpUserId) {
+    const u = (await db.query('SELECT 1 FROM users WHERE company_id=$1 AND id=$2 AND is_active', [company, input.followUpUserId])).rows[0];
+    if (!u) fail('مسؤول المتابعة غير موجود في الشركة');
+  }
+  const ordered = Number(line.length) * (line.unit_type === 'yard' ? 0.9144 : 1);
+  const prev = (await db.query('SELECT * FROM customer_order_line_tracking WHERE line_id=$1 FOR UPDATE', [lineId])).rows[0];
+  const next = {
+    stock: input.stockQty ?? Number(prev?.stock_qty ?? 0),
+    manufacture: input.manufactureQty ?? Number(prev?.manufacture_qty ?? 0),
+    cancelled: Number(prev?.cancelled_qty ?? 0),
+  };
+  if (next.stock + next.manufacture > ordered - next.cancelled + EPS) fail('مجموع (المخزون + التصنيع) يتجاوز الكمية المطلوبة للبند');
+  const dateFields = [
+    ['agreed_delivery_date', input.agreedDeliveryDate, 'agreedDeliveryDate'],
+    ['expected_ready_date', input.expectedReadyDate, 'expectedReadyDate'],
+  ] as const;
+  const log: Array<{ field: string; oldV: string | null; newV: string | null; reason: string | null }> = [];
+  const dateVals: Record<string, string | null> = {};
+  for (const [col, val] of dateFields) {
+    if (val === undefined) { dateVals[col] = prev?.[col] ? String(prev[col]).slice(0, 10) : null; continue; }
+    if (val !== null && !/^\d{4}-\d{2}-\d{2}$/.test(val)) fail('تاريخ غير صالح');
+    const old = prev?.[col] ? new Date(prev[col]).toISOString().slice(0, 10) : null;
+    dateVals[col] = val;
+    if (old !== val) {
+      if (old && !input.reason?.trim()) fail('تعديل موعد مسجّل يتطلب سبباً');
+      log.push({ field: col, oldV: old, newV: val, reason: input.reason?.trim() || null });
+    }
+  }
+  if (input.stage && input.stage !== (prev?.stage ?? 'NONE')) log.push({ field: 'stage', oldV: prev?.stage ?? 'NONE', newV: input.stage, reason: input.reason?.trim() || null });
+  if (input.priority && input.priority !== (prev?.priority ?? 'NORMAL')) log.push({ field: 'priority', oldV: prev?.priority ?? 'NORMAL', newV: input.priority, reason: input.reason?.trim() || null });
+  if (input.stockQty !== undefined && input.stockQty !== Number(prev?.stock_qty ?? 0)) log.push({ field: 'stock_qty', oldV: String(prev?.stock_qty ?? 0), newV: String(input.stockQty), reason: input.reason?.trim() || null });
+  if (input.manufactureQty !== undefined && input.manufactureQty !== Number(prev?.manufacture_qty ?? 0)) log.push({ field: 'manufacture_qty', oldV: String(prev?.manufacture_qty ?? 0), newV: String(input.manufactureQty), reason: input.reason?.trim() || null });
+  const stageChanged = !!input.stage && input.stage !== (prev?.stage ?? 'NONE');
+  await db.query(
+    `INSERT INTO customer_order_line_tracking(line_id,company_id,order_id,stock_qty,manufacture_qty,stage,stage_confirmed,stage_updated_at,priority,
+        agreed_delivery_date,expected_ready_date,follow_up_user_id,note,updated_by_user_id,updated_at)
+     VALUES($1,$2,$3,$4,$5,$6,false,CASE WHEN $7 THEN clock_timestamp() END,$8,$9::date,$10::date,$11,$12,$13,clock_timestamp())
+     ON CONFLICT (line_id) DO UPDATE SET stock_qty=$4,manufacture_qty=$5,stage=$6,
+        stage_confirmed=CASE WHEN $7 THEN false ELSE customer_order_line_tracking.stage_confirmed END,
+        stage_updated_at=CASE WHEN $7 THEN clock_timestamp() ELSE customer_order_line_tracking.stage_updated_at END,
+        priority=$8,agreed_delivery_date=$9::date,expected_ready_date=$10::date,follow_up_user_id=$11,note=$12,
+        updated_by_user_id=$13,updated_at=clock_timestamp()`,
+    [lineId, company, line.order_id, next.stock, next.manufacture, input.stage ?? prev?.stage ?? 'NONE', stageChanged,
+      input.priority ?? prev?.priority ?? 'NORMAL', dateVals.agreed_delivery_date, dateVals.expected_ready_date,
+      input.followUpUserId !== undefined ? input.followUpUserId : prev?.follow_up_user_id ?? null,
+      input.note !== undefined ? input.note : prev?.note ?? null, user.sub]);
+  for (const e of log) {
+    await db.query(`INSERT INTO customer_order_line_tracking_log(company_id,order_id,line_id,field,old_value,new_value,reason,user_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [company, line.order_id, lineId, e.field, e.oldV, e.newV, e.reason, user.sub]);
+  }
+  if (log.length) {
+    await db.query(`INSERT INTO audit_logs(company_id,user_id,action,entity_type,entity_id,details) VALUES($1,$2,'ORDER_LINE_TRACKING','customer_order',$3,$4::jsonb)`,
+      [company, user.sub, line.order_id, JSON.stringify({ lineId, changes: log })]);
+  }
+  return { lineId, changes: log.length };
+}
+
+export async function orderLineTrackingLog(db: PoolClient, companyId: string, lineId: string) {
+  return (await db.query(`SELECT g.field,g.old_value,g.new_value,g.reason,g.created_at,COALESCE(u.full_name,u.username) AS user_name
+      FROM customer_order_line_tracking_log g LEFT JOIN users u ON u.id=g.user_id
+     WHERE g.company_id=$1 AND g.line_id=$2 ORDER BY g.created_at DESC`, [companyId, lineId])).rows;
+}

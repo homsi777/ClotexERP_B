@@ -1,5 +1,6 @@
 import { customerOrderWorkflowRoutes } from './customerOrderWorkflowRoutes.js';
 import {customerOrderNotificationRoutes} from './customerOrderNotificationRoutes.js';
+import {customerOrderTrackingRoutes} from './customerOrderTrackingRoutes.js';
 import {changeCustomerOrderStatus,deleteUnusedOrderDraft} from '../services/customerOrderLifecycleService.js';
 import { customerOrderMetadataSchema, metadataSelect, saveOrderMetadata } from '../services/customerOrderMetadata.js';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
@@ -382,6 +383,7 @@ export const customerOrderRoutes: FastifyPluginAsync = async (app) => {
   });
   await app.register(customerOrderWorkflowRoutes);
   await app.register(customerOrderNotificationRoutes);
+  await app.register(customerOrderTrackingRoutes);
   app.get('/', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId } = req.user!;
     const q = req.query as Record<string, string>;

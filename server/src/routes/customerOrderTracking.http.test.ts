@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readFile, readdir } from 'node:fs/promises';
+import { test } from 'node:test';
+import pg from 'pg';
+
+test('order line tracking: split, stage, dates log, reserved qty, prices hidden, permissions, company isolation', {
+  skip: process.env.CLOTEX_MANUFACTURING_LOCAL_TESTS !== '1',
+}, async () => {
+  const url = new URL(process.env.CLOTEX_MANUFACTURING_TEST_DATABASE_URL ?? '');
+  assert.equal(url.port, '55483');
+  const db = new pg.Client({ connectionString: url.href });
+  await db.connect();
+  const { setPoolOverrideForTests } = await import('../db/pool.js');
+  try {
+    await db.query('BEGIN');
+    const schema = 'rr_' + randomUUID().replaceAll('-', '');
+    await db.query(`CREATE SCHEMA ${schema}`);
+    await db.query(`SET LOCAL search_path TO ${schema},public`);
+    const dir = new URL('../db/migrations/', import.meta.url);
+    for (const file of (await readdir(dir)).filter((f) => f.endsWith('.sql')).sort()) await db.query(await readFile(new URL(file, dir), 'utf8'));
+    let sp = 0;
+    const fakeClient = {
+      query: (sql: string, params?: unknown[]) => {
+        const t = String(sql).trim().toUpperCase();
+        if (t === 'BEGIN' || t.startsWith('BEGIN ')) return db.query(`SAVEPOINT sp${++sp}`);
+        if (t === 'COMMIT') return db.query(`RELEASE SAVEPOINT sp${sp--}`);
+        if (t === 'ROLLBACK') return db.query(`ROLLBACK TO SAVEPOINT sp${sp--}`);
+        return db.query(sql, params);
+      },
+      release: () => undefined, on: () => undefined,
+    };
+    setPoolOverrideForTests({ connect: async () => fakeClient, query: (sql: string, params?: unknown[]) => db.query(sql, params), on: () => undefined });
+    const q = async (sql: string, p: unknown[] = []) => (await db.query(sql, p)).rows;
+    const co = randomUUID(), user = randomUUID(), box = randomUUID();
+    await q("INSERT INTO companies(id,code,name,is_active,default_currency_code) VALUES ($1,'TR','تركيا تجريبي',true,'TRY')", [co]);
+    await q("INSERT INTO users(id,company_id,username,password_hash,role,is_active) VALUES ($1,$2,'adm','x','admin',true)", [user, co]);
+    const wk = randomUUID(), ac = randomUUID(), nobody = randomUUID();
+    await q("INSERT INTO users(id,company_id,username,password_hash,role,is_active,full_name) VALUES ($1,$4,'wk','x','warehouse',true,'موظف مخزن'),($2,$4,'ac','x','accountant',true,'محاسب'),($3,$4,'nb','x','viewer',true,'بلا صلاحيات')", [wk, ac, nobody, co]);
+    const { setCompanyActivationStatus } = await import('../services/activationService.js');
+    await setCompanyActivationStatus(fakeClient as never, co, { planCode: 'T', activatedAt: new Date().toISOString(), keySuffix: 'T' } as never);
+    const { signAuthToken } = await import('../middleware/auth.js');
+    const token = signAuthToken({ sub: user, companyId: co, username: 'adm', role: 'admin', permissions: [], isPlatformAdmin: false });
+    const { buildApp } = await import('../app.js');
+    const app = await buildApp();
+    const tok = (id: string, role: string, permissions: string[]) => signAuthToken({ sub: id, companyId: co, username: role, role, permissions, isPlatformAdmin: false });
+    const T = { admin: token, wk: tok(wk, 'sales', ['customers.view', 'customers.manage']), ac: tok(ac, 'accountant', ['customers.view']), nb: tok(nobody, 'viewer', []) };
+    const as = (who: keyof typeof T) => (method: 'GET' | 'PUT' | 'POST' | 'PATCH', path: string, payload?: unknown) => app.inject({ method, url: path, headers: { authorization: `Bearer ${T[who]}` }, payload: payload as never });
+    const cust = randomUUID(), wh = randomUUID(), item = randomUUID();
+    await q("INSERT INTO customers(id,company_id,code,name) VALUES ($1,$2,'C1','عميل أ')", [cust, co]);
+    await q("INSERT INTO warehouses(id,company_id,code,name) VALUES ($1,$2,'W','مستودع')", [wh, co]);
+    await q("INSERT INTO fabric_items(id,company_id,internal_code,name) VALUES ($1,$2,'D1','COMO')", [item, co]);
+    const order = (await q("INSERT INTO customer_orders(company_id,order_no,customer_id,status,expected_date) VALUES ($1,'9',$2,'pending_supply','2020-01-01') RETURNING id", [co, cust]))[0].id as string;
+    const l1 = (await q("INSERT INTO customer_order_lines(company_id,order_id,line_no,material_name,roll_no,color_name,color_code,length,unit_type,price) VALUES ($1,$2,1,'COMO','1003','أسود','V5',1000,'meter',7) RETURNING id", [co, order]))[0].id as string;
+    const l2 = (await q("INSERT INTO customer_order_lines(company_id,order_id,line_no,material_name,roll_no,color_name,length,unit_type) VALUES ($1,$2,2,'COMO','1003','بني',500,'yard') RETURNING id", [co, order]))[0].id as string;
+    const roll = (await q("INSERT INTO fabric_rolls(company_id,barcode,item_id,warehouse_id,length_m,status) VALUES ($1,'T1',$2,$3,300,'RESERVED') RETURNING id", [co, item, wh]))[0].id as string;
+    await q("INSERT INTO inventory_roll_reservations(company_id,roll_id,reference_type,reference_id,reference_no) VALUES ($1,$2,'CUSTOMER_ORDER_LINE',$3,'9')", [co, roll, l1]);
+    const wkc = as('wk'), acc = as('ac'), nb = as('nb'), adm = as('admin');
+
+    assert.equal((await nb('GET', '/api/customer-orders/tracking')).statusCode, 403);
+    const list = await wkc('GET', '/api/customer-orders/tracking');
+    assert.equal(list.statusCode, 200, list.body);
+    const rows = list.json().data.rows as any[];
+    assert.equal(rows.length, 2);
+    const r1 = rows.find((r) => r.lineId === l1), r2 = rows.find((r) => r.lineId === l2);
+    assert.equal(r1.ordered, 1000); assert.equal(r1.reserved, 300); assert.equal(r1.remainingSupply, 700); assert.equal(r1.remainingDelivery, 1000);
+    assert.ok(Math.abs(r2.ordered - 457.2) < 0.001, 'الياردة تُحوَّل إلى متر');
+    assert.equal(r1.overdue, true, 'الموعد 2020 متأخر');
+    assert.equal(r1.price, undefined, 'لا سعر لمن لا يملك orders.price');
+    assert.equal(((await adm('GET', '/api/customer-orders/tracking')).json().data.rows as any[]).find((r) => r.lineId === l1).price, 7);
+
+    // توزيع: 400 مخزون + 600 تصنيع مقبول، وتجاوز المطلوب مرفوض، والمحاسب (قراءة فقط) لا يعدّل
+    assert.equal((await acc('PUT', `/api/customer-orders/tracking/lines/${l1}`, { stockQty: 400 })).statusCode, 403);
+    assert.equal((await wkc('PUT', `/api/customer-orders/tracking/lines/${l1}`, { stockQty: 400, manufactureQty: 600, stage: 'AWAIT_WEAVING', priority: 'URGENT' })).statusCode, 200);
+    assert.equal((await wkc('PUT', `/api/customer-orders/tracking/lines/${l1}`, { stockQty: 400, manufactureQty: 700 })).statusCode, 400);
+    const after = ((await wkc('GET', '/api/customer-orders/tracking')).json().data.rows as any[]).find((r) => r.lineId === l1);
+    assert.equal(after.manufactureQty, 600); assert.equal(after.stage, 'AWAIT_WEAVING'); assert.equal(after.stageConfirmed, false); assert.equal(after.priority, 'URGENT'); assert.equal(after.unassigned, 0);
+    // أول موعد بلا سبب مقبول؛ تعديله لاحقاً يتطلب سبباً ويُسجَّل
+    assert.equal((await wkc('PUT', `/api/customer-orders/tracking/lines/${l1}`, { expectedReadyDate: '2030-01-10' })).statusCode, 200);
+    assert.equal((await wkc('PUT', `/api/customer-orders/tracking/lines/${l1}`, { expectedReadyDate: '2030-02-10' })).statusCode, 400);
+    assert.equal((await wkc('PUT', `/api/customer-orders/tracking/lines/${l1}`, { expectedReadyDate: '2030-02-10', reason: 'تأخر نسيج' })).statusCode, 200);
+    const log = (await wkc('GET', `/api/customer-orders/tracking/lines/${l1}/log`)).json().data as any[];
+    const d = log.find((e) => e.field === 'expected_ready_date' && e.reason === 'تأخر نسيج');
+    assert.equal(d.old_value, '2030-01-10'); assert.equal(d.new_value, '2030-02-10');
+    // مرشحات
+    assert.equal(((await wkc('GET', '/api/customer-orders/tracking?needsManufacture=true')).json().data.rows as any[]).length, 1);
+    assert.equal(((await wkc('GET', '/api/customer-orders/tracking?stage=AWAIT_WEAVING')).json().data.rows as any[]).length, 1);
+    assert.equal(((await wkc('GET', '/api/customer-orders/tracking?q=%D8%A8%D9%86%D9%8A')).json().data.rows as any[]).length, 1);
+    // التتبع لا ينشئ حجزاً ولا حركة مخزون
+    assert.equal((await q("SELECT COUNT(*)::int n FROM inventory_roll_reservations WHERE company_id=$1", [co]))[0].n, 1);
+    // عزل الشركات: بند شركة أخرى غير موجود
+    const co2 = randomUUID();
+    await q("INSERT INTO companies(id,code,name,is_active,default_currency_code) VALUES ($1,'X2','أخرى',true,'USD')", [co2]);
+    assert.equal((await wkc('PUT', `/api/customer-orders/tracking/lines/${randomUUID()}`, { stockQty: 1 })).statusCode, 404);
+    // إغلاق الطلبية يمنع التعديل
+    await q("UPDATE customer_orders SET status='cancelled' WHERE id=$1", [order]);
+    assert.equal((await wkc('PUT', `/api/customer-orders/tracking/lines/${l1}`, { priority: 'LOW' })).statusCode, 409);
+  } finally {
+    setPoolOverrideForTests(null as never);
+    await db.query('ROLLBACK').catch(() => undefined);
+    await db.end();
+  }
+});
