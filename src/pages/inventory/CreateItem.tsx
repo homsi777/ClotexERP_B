@@ -276,6 +276,8 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   // بالمسودة الحالية، فلا تُترك فجوات عند حذف توب أو تعديل باركود يدوياً، ويُعاد استعمال الرقم المحذوف.
   const serverNextBarcodeRef = useRef<number | null>(null);
   const draftRollsRef = useRef<DraftRoll[]>([]);
+  /** باركودات ولّدها النظام (لا أدخلها المستخدم يدوياً): وحدها تُعاد ترقيمها تلقائياً عند التعارض. */
+  const autoBarcodesRef = useRef<Set<string>>(new Set());
   const generateBarcode = async () => {
     try {
       if (serverNextBarcodeRef.current == null) {
@@ -284,7 +286,9 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       const used = new Set(draftRollsRef.current.map((d) => Number(d.barcode)).filter((n) => Number.isFinite(n)));
       let next = serverNextBarcodeRef.current;
       while (used.has(next)) next += 1;
-      setBarcode(String(next).padStart(7, '0'));
+      const generated = String(next).padStart(7, '0');
+      autoBarcodesRef.current.add(generated);
+      setBarcode(generated);
     } catch {
       // احتياطي صامت — الخانة تبقى كما هي؛ التوليد التسلسلي الحقيقي بالخادم
       // يعمل بأي حال عند الحفظ لو تُركت فارغة.
@@ -1197,7 +1201,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
     }
 
     setSaving(true);
-    const rollsToSave = draftRolls;
+    const rollsToSave = [...draftRolls];
     let savedCount = 0;
     const savedRollIds: string[] = [];
     let lastPrintInput: AdHocLabelInput | null = null;
@@ -1207,12 +1211,32 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
       const draft = rollsToSave[i];
       let result: { printInput: AdHocLabelInput; rollId: string };
       try {
-        result = await saveRollToServer(draft);
+        let current = draft;
+        for (let attempt = 0; ; attempt += 1) {
+          try {
+            result = await saveRollToServer(current);
+            break;
+          } catch (inner) {
+            const conflict = inner instanceof ApiRequestError && inner.statusCode === 409;
+            // باركود ولّده النظام وتعارض (حُجز/استُعمل من جهاز آخر): رقم حرّ جديد من الخادم ثم إعادة المحاولة. اليدوي لا يُغيَّر.
+            if (!conflict || attempt >= 3 || !autoBarcodesRef.current.has(current.barcode)) throw inner;
+            const taken = new Set(rollsToSave.map((d) => d.barcode));
+            let fresh = '';
+            for (let k = 0; k < 20; k += 1) {
+              const candidate = await getNextRollBarcode();
+              if (!taken.has(candidate)) { fresh = candidate; break; }
+            }
+            if (!fresh) throw inner;
+            autoBarcodesRef.current.add(fresh);
+            const renamed: DraftRoll = { ...current, barcode: fresh };
+            rollsToSave[i] = renamed;
+            draftRollsRef.current = draftRollsRef.current.map((d) => (d.localId === current.localId ? renamed : d));
+            setDraftRolls((prev) => prev.map((d) => (d.localId === current.localId ? renamed : d)));
+            current = renamed;
+          }
+        }
       } catch (error) {
-        const message =
-          error instanceof ApiRequestError && error.statusCode === 409
-            ? `${t('errors.barcodeExists')} (${draft.barcode})`
-            : (error as { message?: string }).message ?? t('errors.saveFailedGeneric');
+        const message = (error as { message?: string }).message || t('errors.saveFailedGeneric');
         serverNextBarcodeRef.current = null; // إعادة مزامنة الرقم الحرّ من الخادم عند التوليد التالي
         setSaveError(t('errors.draftRollFailed', { index: i + 1, message }));
         setSaving(false);
@@ -1344,6 +1368,8 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   };
 
   const handleDeleteDraft = (localId: string) => {
+    draftRollsRef.current = draftRollsRef.current.filter((d) => d.localId !== localId);
+    serverNextBarcodeRef.current = null;
     setDraftRolls((prev) => prev.filter((d) => d.localId !== localId));
     if (editingDraftId === localId) setEditingDraftId(null);
   };

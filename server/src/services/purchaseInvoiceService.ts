@@ -8,7 +8,7 @@ import { postPurchaseInvoiceToGl, reversePurchaseInvoiceGl } from './glPostingSe
 import { applyVoucherConfirmation, cancelConfirmedVoucher, insertDraftVoucher } from './voucherCashboxService.js';
 import { invoiceLineSchema, paymentStatuses, quantityToMeters, resolveInvoiceRate } from './salesInvoiceService.js';
 import { getExchangeRateToUsdTx } from './exchangeRateService.js';
-import { calcWeight, generateBarcode, archiveFabricRollBarcode, claimBarcodeIfFree } from '../utils/rollHelpers.js';
+import { calcWeight, generateBarcode, archiveFabricRollBarcode, barcodeSaveBlocker } from '../utils/rollHelpers.js';
 import { generateYarnLotBarcode } from '../routes/yarnLotRoutes.js';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import { matchPurchaseLineAgainstProcessingDispatches } from './externalJobPurchaseMatchingService.js';
@@ -2291,8 +2291,9 @@ export async function receiveFabricRoll(client: PoolClient, companyId: string, u
   const colorId = await findOrCreateColor(client, companyId, colorName, colorCode);
   await ensureFabricCategoryChain(client, companyId, materialName, designCode, colorName, colorCode);
   let barcode = cleanText(p.barcode);
-  if (barcode && !(await claimBarcodeIfFree(client, companyId, barcode, userId))) {
-    throw Object.assign(new Error(`الباركود ${barcode} مستخدم مسبقاً`), { code: 'VALIDATION' });
+  if (barcode) {
+    const blocked = await barcodeSaveBlocker(client, companyId, barcode);
+    if (blocked) throw Object.assign(new Error(blocked.reason === 'EXISTS' ? `الباركود ${barcode} مستعمل فعلاً لتوب موجود` : `الباركود ${barcode} قيد الحفظ من عملية أخرى؛ أعد المحاولة`), { code: 'VALIDATION' });
   }
   if (!barcode) barcode = await generateBarcode(client, companyId);
   const lengthM = p.byWeight ? Math.max(0, Number(p.weightKg) || 0) : Math.max(0, Number(p.lengthM) || 0);

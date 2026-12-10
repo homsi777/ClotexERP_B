@@ -24,6 +24,7 @@ import {
   generateBarcode,
   reserveNextBarcode,
   claimBarcodeIfFree,
+  barcodeSaveBlocker,
   validateStatusTransition,
   type RollStatus,
 } from '../utils/rollHelpers.js';
@@ -1449,8 +1450,13 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
     if (!barcode) {
       barcode = await generateBarcode(pool, companyId);
     } else {
-      if (!(await claimBarcodeIfFree(pool, companyId, barcode, userId))) {
-        return sendError(reply, 409, `باركود الثوب ${barcode} موجود مسبقاً على توب فعّال`, 'DUPLICATE');
+      const blocked = await barcodeSaveBlocker(pool, companyId, barcode);
+      if (blocked?.reason === 'EXISTS') {
+        return sendError(reply, 409,
+          `الباركود ${barcode} مستعمل فعلاً لتوب موجود${blocked.itemName ? ` (${blocked.itemName})` : ''} بطول ${blocked.lengthM} وحالته ${blocked.status}`, 'DUPLICATE');
+      }
+      if (blocked?.reason === 'BUSY') {
+        return sendError(reply, 409, `الباركود ${barcode} قيد الحفظ من عملية أخرى الآن؛ أعد المحاولة`, 'BARCODE_BUSY');
       }
     }
 

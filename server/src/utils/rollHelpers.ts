@@ -58,6 +58,24 @@ export async function claimBarcodeIfFree(db: DbQuery, companyId: string, barcode
 }
 
 /**
+ * فحص باركود صريح عند الحفظ: يمنع فقط وجود توب فعلي بالباركود نفسه (أو حفظ متزامن لنفس الرقم).
+ * حجز «الباركود التالي» لمستخدم آخر لا يمنع الحفظ (هو اقتراح للشاشات لا ملكية)؛ التفرد النهائي يضمنه فهرس قاعدة البيانات.
+ */
+export type BarcodeBlocker =
+  | { reason: 'EXISTS'; rollId: string; status: string; lengthM: number; itemName: string | null; createdAt: string }
+  | { reason: 'BUSY' };
+export async function barcodeSaveBlocker(db: DbQuery, companyId: string, barcode: string): Promise<BarcodeBlocker | null> {
+  const lock = await db.query<{ ok: boolean }>(`SELECT pg_try_advisory_xact_lock(hashtextextended($1::text, 0)) AS ok`, [`roll-barcode:${companyId}:${barcode}`]);
+  if (lock.rows[0] && lock.rows[0].ok === false) return { reason: 'BUSY' };
+  const { rows } = await db.query<{ id: string; status: string; length_m: string | null; name: string | null; created_at: string }>(
+    `SELECT r.id, r.status, r.length_m, i.name, r.created_at::text AS created_at
+       FROM fabric_rolls r LEFT JOIN fabric_items i ON i.id=r.item_id AND i.company_id=r.company_id
+      WHERE r.company_id=$1 AND upper(btrim(r.barcode))=upper(btrim($2)) LIMIT 1`, [companyId, barcode]);
+  if (!rows.length) return null;
+  return { reason: 'EXISTS', rollId: rows[0].id, status: rows[0].status, lengthM: Number(rows[0].length_m ?? 0), itemName: rows[0].name, createdAt: rows[0].created_at };
+}
+
+/**
  * الباركود المقترح للشاشات (قبل الحفظ): يُحجز للمستخدم 30 دقيقة فلا يُعرض على جهاز آخر.
  * طلبان من الجهاز نفسه يعطيان رقمين مختلفين. الحجز لا يغيّر أي باركود موجود.
  */
