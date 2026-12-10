@@ -1,3 +1,4 @@
+import { commercialDsanFrom } from '../rolls/rollDisplay';
 import type { FabricRollDto } from '../api/fabricRollsApi';
 import { displayImportedColorCode, displayImportedColorName } from '../importDisplay';
 import { getRollLengthMeters, summarizeRollAvailability } from '../inventory/rollAvailability';
@@ -10,17 +11,20 @@ const STATUS: Record<string, string> = { AVAILABLE: '', RESERVED: 'محجوز', 
 
 /** الأتواب مجمَّعة بحسب اللون وكوده، ومرتبة بالباركود (منطق مشترك للكشف الحراري). */
 export function groupRollsByColor(rolls: FabricRollDto[]) {
-  const groups = new Map<string, { colorName: string; colorCode: string; rows: Array<{ barcode: string; meters: number; kg: number; status: string; warehouse: string; byW: boolean; lot: string }> }>();
+  const groups = new Map<string, { materialName: string; dsan: string; colorName: string; colorCode: string; rows: Array<{ barcode: string; meters: number; kg: number; status: string; warehouse: string; byW: boolean; lot: string }> }>();
   for (const r of rolls) {
     const colorName = displayImportedColorName(r.color_name_ar || r.color_name_tr);
     const colorCode = displayImportedColorCode(r.color_code);
-    const k = `${colorName}\u0000${colorCode}`;
-    const g = groups.get(k) ?? { colorName, colorCode, rows: [] };
+    // لا دمج لخامتين مختلفتين بسبب تشابه اللون: المفتاح = خامة + دسان تجاري + لون + كود
+    const materialName = String(r.item_name ?? '').trim();
+    const dsan = commercialDsanFrom(r.internal_code, r.supplier_code_item);
+    const k = `${materialName}\u0000${dsan}\u0000${colorName}\u0000${colorCode}`;
+    const g = groups.get(k) ?? { materialName, dsan, colorName, colorCode, rows: [] };
     g.rows.push({ barcode: String(r.barcode || '—'), meters: getRollLengthMeters(r), kg: kgOf(r), status: STATUS[r.status] ?? r.status ?? '', warehouse: String(r.warehouse_name ?? ''), byW: r.entry_basis === 'WEIGHT', lot: String(r.lot_no ?? '').trim() });
     groups.set(k, g);
   }
   const cmp = (a: string, b: string) => a.localeCompare(b, 'ar', { numeric: true, sensitivity: 'base' });
-  return [...groups.values()].sort((a, b) => cmp(a.colorName, b.colorName) || cmp(a.colorCode, b.colorCode)).map((g) => ({ ...g, rows: g.rows.sort((x, y) => cmp(x.barcode, y.barcode)) }));
+  return [...groups.values()].sort((a, b) => cmp(a.materialName, b.materialName) || cmp(a.dsan, b.dsan) || cmp(a.colorName, b.colorName) || cmp(a.colorCode, b.colorCode)).map((g) => ({ ...g, rows: g.rows.sort((x, y) => cmp(x.barcode, y.barcode)) }));
 }
 
 export interface ThermalStatementOptions {
@@ -54,7 +58,7 @@ export function renderInventoryRollsThermal78(o: ThermalStatementOptions): { htm
   const summary = o.summary === true;
   const summaryHtml = `<div class="sh"><span>اللون</span><span>الأتواب</span><span>الأمتار</span></div>` + groups.map((g) => {
     const gm = g.rows.filter((r) => !r.byW).reduce((a, r) => a + r.meters, 0), gk = g.rows.reduce((a, r) => a + r.kg, 0), allW = g.rows.every((r) => r.byW);
-    return `<div class="srow"><div class="sn">${esc(g.colorName)}${g.colorCode && g.colorCode !== '—' ? ` <span class="gc">${esc(g.colorCode)}</span>` : ''}</div><div class="sc">${g.rows.length.toLocaleString('en')}</div><div class="sm">${allW ? `${fmt(gk, 1)}<small>kg</small>` : fmt(gm)}${!allW && gk > 0 ? `<small>${fmt(gk, 1)} كغ</small>` : ''}</div></div>`;
+    return `<div class="srow"><div class="sn">${g.materialName ? `<small style="display:block;font-size:7pt">${esc(g.materialName)}${g.dsan ? ` · ${esc(g.dsan)}` : ''}</small>` : ''}${esc(g.colorName)}${g.colorCode && g.colorCode !== '—' ? ` <span class="gc">${esc(g.colorCode)}</span>` : ''}</div><div class="sc">${g.rows.length.toLocaleString('en')}</div><div class="sm">${allW ? `${fmt(gk, 1)}<small>kg</small>` : fmt(gm)}${!allW && gk > 0 ? `<small>${fmt(gk, 1)} كغ</small>` : ''}</div></div>`;
   }).join('');
   const rollsHtml = summary ? summaryHtml : groups.map((g) => {
     const gm = g.rows.filter((r) => !r.byW).reduce((a, r) => a + r.meters, 0), gk = g.rows.reduce((a, r) => a + r.kg, 0), allW = g.rows.every((r) => r.byW);
@@ -64,7 +68,7 @@ export function renderInventoryRollsThermal78(o: ThermalStatementOptions): { htm
     });
     const rows: string[] = [];
     for (let i = 0; i < cells.length; i += 2) rows.push(`<div class="row">${cells[i]}<div class="sep"></div>${cells[i + 1] ?? '<div class="cell empty"></div>'}</div>`);
-    return `<section class="grp"><div class="gh">${esc(g.colorName)}${g.colorCode && g.colorCode !== '—' ? ` <span class="gc">${esc(g.colorCode)}</span>` : ''}</div>${rows.join('')}
+    return `<section class="grp"><div class="gh">${g.materialName ? `<div style="font-size:7pt;font-weight:700">${esc(g.materialName)}${g.dsan ? ` · ${esc(g.dsan)}` : ''}</div>` : ''}${esc(g.colorName)}${g.colorCode && g.colorCode !== '—' ? ` <span class="gc">${esc(g.colorCode)}</span>` : ''}</div>${rows.join('')}
       <div class="tot"><span>${g.rows.length.toLocaleString('en')} توب</span><b>${allW ? `${fmt(gk, 1)} kg` : `${fmt(gm)} m`}</b>${!allW && gk > 0 ? `<span>${fmt(gk, 1)} كغ</span>` : ''}</div></section>`;
   }).join('');
 
