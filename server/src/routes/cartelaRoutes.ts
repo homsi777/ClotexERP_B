@@ -361,7 +361,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
            ) cc ON true
           WHERE ${conditions.join(' AND ')}
           ORDER BY cl.updated_at DESC
-          LIMIT 200`,
+          LIMIT 5000`,
         params,
       );
       return reply.send({ ok: true, data: rows.rows });
@@ -705,7 +705,7 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
          LEFT JOIN fabric_items fi ON fi.id = cl.fabric_item_id AND fi.company_id = cl.company_id
         WHERE ${where}
         ORDER BY COALESCE(fi.name, cl.title), cl.art_code, cl.serial_no, c.color_no
-        LIMIT 3000`,
+        LIMIT 50000`,
       params,
     );
     return reply.send({

@@ -1,3 +1,4 @@
+import { mergePages, SERVER_MAX_PAGE } from './pagedAll';
 import { apiFetch } from './client';
 import type { SalesInvoiceLinePayload, SalesInvoiceCreatePayload } from './salesInvoicesApi';
 
@@ -29,6 +30,9 @@ export interface PurchaseInvoiceListResponse {
 }
 
 export async function listPurchaseInvoices(params: PurchaseInvoiceListParams = {}): Promise<PurchaseInvoiceListResponse> {
+  if ((params.pageSize ?? 0) > SERVER_MAX_PAGE && (params.page ?? 1) === 1) {
+    return mergePages((page, pageSize) => listPurchaseInvoices({ ...params, page, pageSize }) as never, params.pageSize!) as never;
+  }
   const q = new URLSearchParams();
   if (params.search) q.set('search', params.search);
   if (params.dateFrom) q.set('dateFrom', params.dateFrom);

@@ -1,3 +1,4 @@
+import { mergePages, SERVER_MAX_PAGE } from './pagedAll';
 import { apiFetch } from './client';
 
 export type ReturnType = 'SALES_RETURN' | 'PURCHASE_RETURN';
@@ -252,7 +253,10 @@ export async function listEligibleSalesInvoices(params: {
   dateTo?: string;
   page?: number;
   pageSize?: number;
-} = {}) {
+} = {}): Promise<{ ok: boolean; data: EligibleSalesInvoice[]; total: number; page: number; pageSize: number }> {
+  if ((params.pageSize ?? 0) > SERVER_MAX_PAGE && (params.page ?? 1) === 1) {
+    return mergePages((page, pageSize) => listEligibleSalesInvoices({ ...params, page, pageSize }) as never, params.pageSize!) as never;
+  }
   const q = new URLSearchParams();
   if (params.search) q.set('search', params.search);
   if (params.customerId) q.set('customerId', params.customerId);
@@ -273,7 +277,10 @@ export async function listEligiblePurchaseInvoices(params: {
   dateTo?: string;
   page?: number;
   pageSize?: number;
-} = {}) {
+} = {}): Promise<{ ok: boolean; data: EligiblePurchaseInvoice[]; total: number; page: number; pageSize: number }> {
+  if ((params.pageSize ?? 0) > SERVER_MAX_PAGE && (params.page ?? 1) === 1) {
+    return mergePages((page, pageSize) => listEligiblePurchaseInvoices({ ...params, page, pageSize }) as never, params.pageSize!) as never;
+  }
   const q = new URLSearchParams();
   if (params.search) q.set('search', params.search);
   if (params.supplierId) q.set('supplierId', params.supplierId);
