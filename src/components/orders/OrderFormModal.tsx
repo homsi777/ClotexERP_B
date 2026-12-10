@@ -31,6 +31,7 @@ import { displayCustomerOrderNumber } from '../../lib/orderDisplay';
 import { compressOrderLineImage, compressOrderLineImageErrorMessage } from '../../lib/compressOrderLineImage';
 import { isValidPriceInput, normalizePriceInput } from '../../lib/orderPriceInput';
 import { lookupCartelaByScan } from '../../lib/api/cartelaApi';
+import { OrderBulkAddDialog, type BulkLine } from './OrderBulkAddDialog';
 import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
 import { resolveOrderWarehouseLabel } from '../../lib/warehouseSelect';
 import { ApiRequestError } from '../../lib/api/client';
@@ -305,6 +306,15 @@ export function OrderFormModal({
   const [status, setStatus] = useState<CustomerOrder['status']>('draft');
   const [templateId, setTemplateId] = useState<string | undefined>(undefined);
   const [items, setItems] = useState<FormLine[]>([emptyLine()]);
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const addBulkLines = (rows: BulkLine[]) => {
+    const made = rows.map((r) => syncLineQuantities({
+      ...emptyLine(), materialName: r.materialName, dsamNumber: r.dsamNumber, fabricCode: r.dsamNumber,
+      colorName: r.colorName, colorCode: r.colorCode, scanBarcode: r.barcode ?? '', metersPerRoll: String(r.qty), rollCount: '1',
+    }));
+    // نحذف الأسطر الفارغة من الشاشة ثم نضيف الجديدة ونُبقي سطراً فارغاً للإدخال اليدوي
+    setItems((prev) => [...prev.filter((l) => l.materialName || l.dsamNumber || l.colorName || l.colorCode || l.scanBarcode || Number(l.length) > 0), ...made, emptyLine()]);
+  };
   const [summaryOpen, setSummaryOpen] = useState(true);
   const [saving, setSaving] = useState(false);
   const [compressingLineId, setCompressingLineId] = useState<string | null>(null);
@@ -977,6 +987,14 @@ export function OrderFormModal({
               >
                 <Plus className="w-4 h-4" /> {t('actions.addLine')}
               </button>
+              <button
+                type="button"
+                data-testid="order-bulk-add-btn"
+                onClick={() => setBulkOpen(true)}
+                className="bg-emerald-50 text-emerald-700 hover:bg-emerald-100 px-3 py-1.5 rounded-lg text-sm font-bold"
+              >
+                إضافة دفعة (كارتيلة / Excel)
+              </button>
             </div>
 
             <div className="overflow-x-auto rounded-xl border border-slate-200">
@@ -1253,6 +1271,7 @@ export function OrderFormModal({
           </div>
         </div>
       </div>
+      {bulkOpen && <OrderBulkAddDialog onClose={() => setBulkOpen(false)} onAdd={addBulkLines} />}
     </div>
   );
 }
