@@ -93,6 +93,13 @@ export const ExternalJobReceipt = () => {
   }, [id, showToast, t]);
 
   useEffect(() => { void load(); }, [load]);
+  // الوصول من إشعار «بحاجة إلى تسعير» (?tab=pricing): ننزل مباشرة إلى بطاقة التسعير/الأجرة في المستند نفسه
+  const wantsPricing = query.get('tab') === 'pricing';
+  useEffect(() => {
+    if (!wantsPricing || !job || job.job_kind === 'PROCESSING') return;
+    const timer = setTimeout(() => document.getElementById('external-fee-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 150);
+    return () => clearTimeout(timer);
+  }, [wantsPricing, job?.id]);
   useEffect(() => { void fetchMe().then(setCurrentUser).catch(() => setCurrentUser(null)); }, []);
   useEffect(() => { listWarehouses({ status: 'active' }).then(setWarehouses).catch(() => {}); }, []);
 
@@ -337,7 +344,7 @@ export const ExternalJobReceipt = () => {
       {/* Fee card — غير معروض لمهام "مصنعية" بهذه المرحلة؛ لا تسعير ولا
           أجرة ولا حساب تكلفة لهذا النوع حالياً بناءً على طلب صريح. */}
       {job.job_kind !== 'PROCESSING' && (
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
+      <div id="external-fee-card" className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4 scroll-mt-20">
         <h3 className="font-bold text-slate-800">{t('fee.title')}</h3>
 
         {!canPrice && job.document_status === 'CONFIRMED' && !job.fee_posted_at && (
