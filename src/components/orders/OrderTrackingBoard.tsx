@@ -4,7 +4,7 @@ import { useToast } from '../NonBlockingToast';
 import { requestTrialSample } from '../../lib/api/samplesApi';
 import {
   PRIORITY_LABELS, STAGE_LABELS, TRACKING_PRIORITIES, TRACKING_STAGES, fetchOrderLineTrackingLog, fetchOrderTracking,
-  updateOrderLineTracking, closeLineRemainder, type TrackingFilters, type TrackingPriority, type TrackingRow, type TrackingStage,
+  updateOrderLineTracking, closeLineRemainder, createReservationRequest, type TrackingFilters, type TrackingPriority, type TrackingRow, type TrackingStage,
 } from '../../lib/api/orderTrackingApi';
 
 const fmt = (n: number) => (Math.round(n * 100) / 100).toLocaleString('en-US');
@@ -128,6 +128,12 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
                 <td className="whitespace-nowrap px-2 py-1.5">
                   <button type="button" title="فتح الطلبية" onClick={() => onOpenOrder?.(r.orderId)} className="p-1 text-slate-500 hover:text-indigo-700"><Eye className="h-4 w-4" /></button>
                   <button type="button" title="سجل التعديلات" onClick={() => setLogFor(r)} className="p-1 text-slate-500 hover:text-indigo-700"><History className="h-4 w-4" /></button>
+                  {canEdit && r.remainingSupply > 0.0005 && !r.awaitingSample && <button type="button" title="طلب حجز للمخزن" data-testid={`reserve-req-${r.lineId}`} className="p-1 text-xs text-slate-500 hover:text-indigo-700" onClick={async () => {
+                    const v = window.prompt(`الكمية المطلوب حجزها (المتبقي للتأمين ${fmt(r.remainingSupply)})`, String(Math.round(r.remainingSupply * 100) / 100));
+                    const qn = Number(v); if (!v || !(qn > 0)) return;
+                    try { await createReservationRequest(r.lineId, qn); showToast({ type: 'success', message: 'أُرسل طلب الحجز لمسؤول المخزون' }); }
+                    catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذر الإرسال' }); }
+                  }}>📦</button>}
                   {canEdit && !r.awaitingSample && <button type="button" title="طلب عينة تجريبية قبل التصنيع" data-testid={`trial-${r.lineId}`} className="p-1 text-xs text-slate-500 hover:text-indigo-700" onClick={async () => {
                     if (!window.confirm('إنشاء ملف عينة تجريبية لهذا البند؟ ستنتظر الكمية اعتماد العينة قبل متابعة التصنيع.')) return;
                     try { const m = await requestTrialSample(r.lineId); showToast({ type: 'success', message: `أُنشئت العينة ${m.sampleNo}` }); void load(); }

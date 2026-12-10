@@ -89,6 +89,20 @@ test('arrivals: code-based match, priority allocation, no auto reservation, aler
     // احتمال التأخر
     await adm('PUT', `/api/customer-orders/tracking/lines/${lB}`, { expectedReadyDate: '2030-06-01' });
     assert.equal((await computeAlerts(fakeClient as never, co, { ...DEFAULT_ALERT_SETTINGS })).filter((a) => a.type === 'ORDER_AT_RISK').length, 1);
+    // طلبات الحجز من المرش
+    const rr = await adm('POST', '/api/customer-orders/reservation-requests', { lineId: lA, qty: 100 });
+    assert.equal(rr.statusCode, 200, rr.body);
+    assert.equal((await adm('POST', '/api/customer-orders/reservation-requests', { lineId: lA, qty: 50 })).statusCode, 409, 'طلب معلّق واحد لكل بند');
+    assert.equal((await adm('POST', '/api/customer-orders/reservation-requests', { lineId: lB, qty: 9999 })).statusCode, 409, 'تجاوز المتبقي');
+    const pend = (await adm('GET', '/api/customer-orders/reservation-requests')).json().data as any[];
+    assert.equal(pend.length, 1); assert.equal(pend[0].order_no, '1');
+    assert.equal((await computeAlerts(fakeClient as never, co, { ...DEFAULT_ALERT_SETTINGS })).filter((a) => a.type === 'RESERVATION_REQUEST').length, 1);
+    const id = rr.json().data.id as string;
+    assert.equal((await adm('POST', `/api/customer-orders/reservation-requests/${id}/close`, { action: 'REJECT' })).statusCode, 400, 'سبب الرفض إلزامي');
+    assert.equal((await adm('POST', `/api/customer-orders/reservation-requests/${id}/close`, { action: 'REJECT', reason: 'البضاعة محجوزة لعميل آخر' })).statusCode, 200);
+    assert.equal((await adm('POST', `/api/customer-orders/reservation-requests/${id}/close`, { action: 'REJECT', reason: 'x' })).statusCode, 409);
+    assert.equal(((await adm('GET', '/api/customer-orders/reservation-requests')).json().data as any[]).length, 0);
+    assert.equal((await q("SELECT COUNT(*)::int n FROM inventory_roll_reservations"))[0].n, 0, 'الطلب لا يحجز');
   } finally {
     setPoolOverrideForTests(null as never);
     await db.query('ROLLBACK').catch(() => undefined);

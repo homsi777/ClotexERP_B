@@ -63,3 +63,8 @@ export interface ArrivalGroup { key: string; materialName: string; designCode: s
 export function fetchOrderArrivals(sinceDays = 7) {
   return apiFetch<{ ok: boolean; data: ArrivalGroup[] }>(`/api/customer-orders/arrivals?sinceDays=${sinceDays}`).then((r) => r.data);
 }
+
+export interface ReservationRequestRow { id: string; qty: number; note: string | null; status: string; reject_reason: string | null; requested_at: string; order_id: string; order_no: string; customer_name: string; material_name: string; roll_no: string; dsam_number: string; color_name: string; color_code: string; unit_type: string; requested_by_name: string | null }
+export const fetchReservationRequests = (status: 'PENDING' | 'ALL' = 'PENDING') => apiFetch<{ ok: boolean; data: ReservationRequestRow[] }>(`/api/customer-orders/reservation-requests?status=${status}`).then((r) => r.data);
+export const createReservationRequest = (lineId: string, qty: number, note?: string) => apiFetch<{ ok: boolean }>('/api/customer-orders/reservation-requests', { method: 'POST', body: JSON.stringify({ lineId, qty, note }) });
+export const closeReservationRequest = (id: string, action: 'REJECT' | 'CANCEL' | 'DONE', reason?: string) => apiFetch<{ ok: boolean }>(`/api/customer-orders/reservation-requests/${id}/close`, { method: 'POST', body: JSON.stringify({ action, reason }) });

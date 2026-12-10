@@ -22,7 +22,7 @@ export const ALERT_TYPES: Array<{ type: string; label: string; dept: string; opt
   { type: 'WORKORDER_LATE', label: 'أمر إنتاج متأخر', dept: 'التصنيع' }, { type: 'CARTELA_NEW_COLORS', label: 'ألوان جديدة بالتصنيفات غير مضافة للكارتيلة', dept: 'الكارتيلات' }, { type: 'TRANSFER_STALE', label: 'مناقلة معلّقة قديمة', dept: 'المخزون' },
   { type: 'ORDER_STOCK_ARRIVAL', label: 'وصول بضاعة مطابقة لطلبية مفتوحة', dept: 'المرش' }, { type: 'ORDER_AT_RISK', label: 'احتمال تأخر تسليم بند', dept: 'المرش' },
   { type: 'ORDER_STAGE_STALE', label: 'مرحلة بند لم تُحدَّث منذ مدة', dept: 'المرش' }, { type: 'ORDER_OUT_OF_TOLERANCE', label: 'كمية بند خارج السماحية', dept: 'المرش' },
-  { type: 'SAMPLE_PENDING', label: 'عينة تنتظر إجراءً', dept: 'العينات والتطوير' },
+  { type: 'RESERVATION_REQUEST', label: 'طلب حجز من المرش بانتظار المخزن', dept: 'المخزون' }, { type: 'SAMPLE_PENDING', label: 'عينة تنتظر إجراءً', dept: 'العينات والتطوير' },
   // اختياري: تحديد المواقع غير إلزامي بالنظام، فعدم تحديد الموقع ليس خطأً ولا يمنع بيعاً أو حجزاً أو مناقلة.
   { type: 'NO_LOCATION', label: 'أتواب بلا موقع تخزين (معلوماتي، اختياري)', dept: 'المخزون', optional: true },
 ];
@@ -149,6 +149,13 @@ export async function computeAlerts(db: Db, companyId: string, s: AlertSettings)
     for (const g of (await orderArrivals(db as unknown as PoolClient, companyId, 7)).filter((x) => x.newRolls > 0).slice(0, 100)) {
       out.push({ key: `ORDER_STOCK_ARRIVAL:${g.key}`, type: 'ORDER_STOCK_ARRIVAL', severity: 'MEDIUM', title: `وصلت بضاعة مطابقة: ${g.materialName} ${g.colorName}`,
         detail: `${g.newRolls} توب جديد (${Math.round(g.newQty)} ${g.unit === 'kg' ? 'كغ' : 'م'}) و${g.lines.length} بند مفتوح يحتاج ${Math.round(g.needQty)} — لا حجز تلقائي`, href: '/orders?tab=arrivals' });
+    }
+  }
+  if (enabled('RESERVATION_REQUEST')) {
+    for (const r of await q<{ id: string; order_no: string; material_name: string; color_name: string; qty: string; order_id: string }>(
+      `SELECT r.id,o.order_no,l.material_name,l.color_name,r.qty::text,o.id AS order_id FROM order_reservation_requests r JOIN customer_orders o ON o.id=r.order_id JOIN customer_order_lines l ON l.id=r.line_id
+        WHERE r.company_id=$1 AND r.status='PENDING' ORDER BY r.requested_at LIMIT 200`)) {
+      out.push({ key: `RESERVATION_REQUEST:${r.id}`, type: 'RESERVATION_REQUEST', severity: 'MEDIUM', title: `طلب حجز: ${r.material_name} ${r.color_name} — طلبية ${r.order_no}`, detail: `الكمية ${Number(r.qty)}`, href: `/inventory/reservations?order=${r.order_id}` });
     }
   }
   if (enabled('SAMPLE_PENDING')) {

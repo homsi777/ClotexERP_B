@@ -2,6 +2,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
 import { sendError } from '../middleware/errorHandler.js';
+import { createReservationRequest, listReservationRequests, resolveReservationRequest } from '../services/orderReservationRequestService.js';
 import { orderArrivals } from '../services/orderArrivalService.js';
 import { closeLineRemainder, listOrderLineTracking, orderLineTrackingLog, updateOrderLineTracking, STAGES, PRIORITIES } from '../services/customerOrderTrackingService.js';
 
@@ -81,5 +82,37 @@ export const customerOrderTrackingRoutes: FastifyPluginAsync = async (app) => {
       if (err.code === 'VALIDATION') return sendError(reply, 400, err.message, 'VALIDATION');
       throw e;
     } finally { db.release(); }
+  });
+  const guarded = async (reply: import('fastify').FastifyReply, fn: (db: import('pg').PoolClient) => Promise<unknown>, write: boolean) => {
+    const db = await getPool().connect();
+    try {
+      if (write) await db.query('BEGIN');
+      const data = await fn(db);
+      if (write) await db.query('COMMIT');
+      return { ok: true, data };
+    } catch (e) {
+      if (write) await db.query('ROLLBACK');
+      const err = e as { code?: string; message: string };
+      const map: Record<string, number> = { NOT_FOUND: 404, CONFLICT: 409, VALIDATION: 400, FORBIDDEN: 403 };
+      if (err.code && map[err.code]) return sendError(reply, map[err.code], err.message, err.code);
+      throw e;
+    } finally { db.release(); }
+  };
+  // طلبات الحجز: المرش ينشئ، المخزن يرى ويرفض بسبب أو يغلق بعد الحجز الفعلي
+  app.get('/reservation-requests', async (req, reply) => {
+    const q = z.object({ status: z.enum(['PENDING', 'ALL']).optional() }).safeParse(req.query);
+    if (!q.success) return sendError(reply, 400, 'مرشحات غير صالحة', 'VALIDATION');
+    return guarded(reply, (db) => listReservationRequests(db, req.user!, q.data.status ?? 'PENDING'), false);
+  });
+  app.post('/reservation-requests', async (req, reply) => {
+    const b = z.object({ lineId: z.string().uuid(), qty: z.number().positive(), note: z.string().max(500).optional() }).safeParse(req.body ?? {});
+    if (!b.success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
+    return guarded(reply, (db) => createReservationRequest(db, req.user!, b.data), true);
+  });
+  app.post('/reservation-requests/:id/close', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const b = z.object({ action: z.enum(['REJECT', 'CANCEL', 'DONE']), reason: z.string().max(500).optional() }).safeParse(req.body ?? {});
+    if (!b.success || !z.string().uuid().safeParse(id).success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
+    return guarded(reply, (db) => resolveReservationRequest(db, req.user!, id, b.data.action, b.data.reason), true);
   });
 };

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useToast } from '../NonBlockingToast';
-import { PRIORITY_LABELS, fetchOrderArrivals, type ArrivalGroup, type TrackingPriority } from '../../lib/api/orderTrackingApi';
+import { PRIORITY_LABELS, closeReservationRequest, fetchOrderArrivals, fetchReservationRequests, type ArrivalGroup, type ReservationRequestRow, type TrackingPriority } from '../../lib/api/orderTrackingApi';
 
 const fmt = (n: number) => (Math.round(n * 100) / 100).toLocaleString('en-US');
 
@@ -9,6 +9,9 @@ export const OrderArrivalsPanel: React.FC<{ onOpenOrder: (id: string) => void }>
   const { showToast } = useToast();
   const [groups, setGroups] = useState<ArrivalGroup[] | null>(null);
   const [days, setDays] = useState(7);
+  const [reqs, setReqs] = useState<ReservationRequestRow[]>([]);
+  const loadReqs = React.useCallback(() => { void fetchReservationRequests().then(setReqs).catch(() => undefined); }, []);
+  useEffect(() => { loadReqs(); }, [loadReqs]);
   useEffect(() => {
     let stale = false;
     setGroups(null);
@@ -22,6 +25,19 @@ export const OrderArrivalsPanel: React.FC<{ onOpenOrder: (id: string) => void }>
         <select value={days} onChange={(e) => setDays(Number(e.target.value))} className="rounded-lg border px-2 py-1">{[3, 7, 14, 30].map((d) => <option key={d} value={d}>{d} أيام</option>)}</select>
         <span className="text-xs text-slate-500">المطابقة بكود الدسان وكود اللون، لا بالاسم وحده. لا يتم أي حجز تلقائي.</span>
       </div>
+      {reqs.length > 0 && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-3" data-testid="reservation-requests">
+          <div className="mb-1 font-bold text-amber-900">طلبات حجز بانتظار المخزن ({reqs.length})</div>
+          <table className="w-full text-xs"><tbody>{reqs.map((r) => (
+            <tr key={r.id} className="border-t border-amber-200"><td className="py-1">{r.material_name} {r.color_name} <span className="text-slate-500">{r.roll_no || r.dsam_number}</span></td>
+              <td><button type="button" className="text-indigo-700 underline" onClick={() => onOpenOrder(r.order_id)}>طلبية {r.order_no}</button> · {r.customer_name}</td>
+              <td className="font-bold">{r.qty}</td><td className="text-slate-500">{r.requested_by_name}</td>
+              <td className="space-x-2 space-x-reverse whitespace-nowrap">
+                <a className="text-emerald-700 underline" href={`/inventory/reservations?order=${r.order_id}`}>حجز الأتواب</a>
+                <button type="button" className="text-slate-700 underline" onClick={async () => { try { await closeReservationRequest(r.id, 'DONE'); loadReqs(); } catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذر' }); } }}>تم الحجز</button>
+                <button type="button" className="text-rose-700 underline" onClick={async () => { const why = window.prompt('سبب الرفض'); if (!why?.trim()) return; try { await closeReservationRequest(r.id, 'REJECT', why.trim()); loadReqs(); } catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذر' }); } }}>رفض</button>
+              </td></tr>))}</tbody></table>
+        </div>)}
       {!groups && <div className="text-sm text-slate-500">جارٍ التحميل…</div>}
       {groups?.length === 0 && <div className="rounded-xl border bg-white p-8 text-center text-slate-400">لا توجد بضاعة جاهزة مطابقة لبنود تحتاج تأميناً</div>}
       {groups?.map((g) => (
