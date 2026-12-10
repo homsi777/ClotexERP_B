@@ -51,7 +51,7 @@ function isAccountant(role: string | undefined) {
 async function isPaidOutLocked(companyId: string, checkId: string, role: string | undefined): Promise<boolean> {
   if (isAccountant(role)) return false;
   const r = await getPool().query<{ status: string }>('SELECT status FROM checks WHERE id=$1 AND company_id=$2', [checkId, companyId]);
-  return r.rows[0]?.status === 'PAID_OUT';
+  return r.rows[0]?.status === 'PAID_OUT' || r.rows[0]?.status === 'CLEARED'; // الارتداد بعد التحصيل أيضاً للمحاسب/المدير فقط
 }
 
 export const checksRoutes: FastifyPluginAsync = async (app) => {

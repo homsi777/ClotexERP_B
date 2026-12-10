@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { generateDocumentNo } from '../utils/documentNumbers.js';
-import { ensureCompanyGlCoa, ensureCompanyOpeningBalanceGlAccount, ensureCompanyInvoiceGlAccounts, ensureCompanyOperatingExpenseCoa, ensureCompanyExternalJobCoa, getGlAccountIdByKey, resolveCashboxGlAccountId, GL_KEYS } from './glCoaService.js';
+import { ensureCompanyGlCoa, ensureChecksPendingCustomerAccount, ensureCompanyOpeningBalanceGlAccount, ensureCompanyInvoiceGlAccounts, ensureCompanyOperatingExpenseCoa, ensureCompanyExternalJobCoa, getGlAccountIdByKey, resolveCashboxGlAccountId, GL_KEYS } from './glCoaService.js';
 import { todayYmd } from '../utils/businessDate.js';
 
 function round2(n: number): number {
@@ -112,15 +112,30 @@ export async function postVoucherToGl(
         partyId: pid,
       });
     } else if (pt === 'CUSTOMER') {
-      lines.push({
-        glAccountId: arId,
-        debit: 0,
-        credit: amt,
-        currencyCode: ccy,
-        description: `تسوية ذمم عميل — ${input.voucherNo}`,
-        partyType: 'CUSTOMER',
-        partyId: pid,
-      });
+      // سياسة الشيكات المعتمدة (N-0020): الشيك المستلَم لا يخفّض ذمة العميل عند القبض ولا عند الإيداع، بل عند التحصيل الفعلي فقط.
+      // لذا يُقيَّد جزء الشيكات مقابل حساب وسيط «مقابل شيكات عملاء برسم التحصيل» ويُسوّى بذمة العميل عند التحصيل.
+      const checksPortion = round2(treasuryLines.filter((t) => kindByCashboxId.get(t.cashboxId) === 'CHECKS').reduce((a, t) => a + t.amountUsd, 0));
+      const arPortion = round2(amt - checksPortion);
+      if (arPortion > 0) {
+        lines.push({
+          glAccountId: arId,
+          debit: 0,
+          credit: arPortion,
+          currencyCode: ccy,
+          description: `تسوية ذمم عميل — ${input.voucherNo}`,
+          partyType: 'CUSTOMER',
+          partyId: pid,
+        });
+      }
+      if (checksPortion > 0) {
+        lines.push({
+          glAccountId: await ensureChecksPendingCustomerAccount(client, input.companyId),
+          debit: 0,
+          credit: checksPortion,
+          currencyCode: ccy,
+          description: `شيكات عميل برسم التحصيل — ${input.voucherNo}`,
+        });
+      }
     } else if (pt === 'SUPPLIER') {
       lines.push({
         glAccountId: apId,
@@ -257,6 +272,18 @@ export async function postCheckDepositToGl(
     creditLine = { glAccountId: checksId, debit: 0, credit: amt, currencyCode: ccyL, description: desc };
   }
 
+  const collectionLines = [
+    { glAccountId: bankGlId, debit: amt, credit: 0, currencyCode: ccyL, description: desc, cashboxId: input.bankCashboxId } as Record<string, unknown>,
+    creditLine as Record<string, unknown>,
+  ];
+  if (input.deductedAtReceipt !== false && input.partyType === 'CUSTOMER' && input.partyId) {
+    // شيك استُلم بسند قبض: ذمة العميل لم تنخفض عند القبض (قُيِّدت مقابل الوسيط) — تنخفض الآن عند التحصيل الفعلي
+    collectionLines.push(
+      { glAccountId: await ensureChecksPendingCustomerAccount(client, input.companyId), debit: amt, credit: 0, currencyCode: ccyL, description: `تسوية شيكات برسم التحصيل — ${input.checkNo}` },
+      { glAccountId: await getGlAccountIdByKey(client, input.companyId, GL_KEYS.AR), debit: 0, credit: amt, currencyCode: ccyL, description: `تحصيل شيك ${input.checkNo}`, partyType: 'CUSTOMER', partyId: input.partyId },
+    );
+  }
+
   await insertBalancedJournal(client, {
     companyId: input.companyId,
     entryDate: input.depositDate.slice(0, 10),
@@ -264,10 +291,7 @@ export async function postCheckDepositToGl(
     sourceType: 'CHECK_DEPOSIT',
     sourceId: input.checkId,
     userId: input.userId,
-    lines: [
-      { glAccountId: bankGlId, debit: amt, credit: 0, currencyCode: ccyL, description: desc, cashboxId: input.bankCashboxId },
-      creditLine,
-    ],
+    lines: collectionLines as never,
   });
 }
 
@@ -315,7 +339,10 @@ export async function postCheckReturnToGl(
     partyId?: string | null;
   }> = [];
 
-  if (input.partyType === 'CUSTOMER') {
+  if (input.partyType === 'CUSTOMER' && !input.depositedCashboxId && input.deductedAtReceipt !== false) {
+    // ارتجاع قبل التحصيل لشيك استُلم بسند: ذمة العميل لم تتأثر أصلاً — يُلغى الوسيط فقط مقابل خروج الشيك من 1104
+    lines.push({ glAccountId: await ensureChecksPendingCustomerAccount(client, input.companyId), debit: amt, credit: 0, currencyCode: input.ledgerCurrency || 'USD', description: desc });
+  } else if (input.partyType === 'CUSTOMER') {
     const arId = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.AR);
     lines.push({ glAccountId: arId, debit: amt, credit: 0, currencyCode: input.ledgerCurrency || 'USD', description: desc, partyType: 'CUSTOMER', partyId: input.partyId });
   } else {

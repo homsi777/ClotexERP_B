@@ -224,6 +224,8 @@ async function checkLedgerCurrency(client: PoolClient, companyId: string, checkI
   const r = await client.query<{ usd_converted: boolean }>(
     `SELECT v.usd_converted FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id AND v.company_id = vl.company_id
       WHERE vl.check_id = $1 AND vl.company_id = $2 AND v.voucher_type = 'RECEIPT' LIMIT 1`, [checkId, companyId]);
+  // شيك مسجَّل بلا سند: لا سعر صرف محفوظ ⇒ يُقيَّد بعملته الأصلية (لا يُعامَل مبلغه كدولار)
+  if (!r.rows.length) { const c = String(currency).trim().toUpperCase(); return c && c !== 'USD' ? c : undefined; }
   return r.rows[0]?.usd_converted === false ? String(currency).trim().toUpperCase() : undefined;
 }
 
@@ -420,7 +422,9 @@ export async function returnCheck(
     await insertStatusHistory(client, { checkId: check.id, fromStatus: 'PAID_OUT', toStatus: 'RETURNED', note: input.note ?? 'إقفال: ارتدّ الشيك المُعطى للمستفيد', userId: input.userId });
     return closed.rows[0];
   }
-  if (check.status !== 'RECEIVED' && check.status !== 'DEPOSITED') {
+  // ارتداد بعد التحصيل النهائي: مسموح لشيك حُصِّل فعلاً في البنك (حركة CHECK_DEPOSIT) — يُعاد دين العميل ويُخرَج المبلغ من البنك.
+  const clearedInBank = check.status === 'CLEARED' && (await isCollectionSettled(client, input.companyId, check.id));
+  if (check.status !== 'RECEIVED' && check.status !== 'DEPOSITED' && !clearedInBank) {
     fail('لا يمكن ارتجاع شيك بهذه الحالة', 'INVALID_STATE');
   }
   const amount = Number(check.amount);
@@ -428,7 +432,7 @@ export async function returnCheck(
   const deductedAtReceipt = !!check.voucher_id;
   // مودَع ولم يُحصَّل بعد (الإيداع لا أثر محاسبياً له) ⇒ يُعامَل كالمستلم؛ المودَع بالمنطق القديم (سُوّي عند الإيداع) يُعامَل كالسابق.
   const settled = check.status === 'DEPOSITED' && (await isCollectionSettled(client, input.companyId, check.id));
-  const inBank = check.status === 'DEPOSITED' && settled;
+  const inBank = (check.status === 'DEPOSITED' && settled) || clearedInBank;
 
   // شيك مسجَّل مباشرة (لم تُخصم قيمته ولم يدخل خزينة الشيكات) وارتدّ قبل الإيداع: لا قيد ولا حركة صندوق ولا أثر على العميل.
   if (!deductedAtReceipt && !inBank) {

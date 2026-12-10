@@ -6,6 +6,13 @@ export function __setStatementDbForTests(db: typeof dbOverride) { dbOverride = d
 const getPool = () => (dbOverride ?? realGetPool()) as ReturnType<typeof realGetPool>;
 
 /** ملحق وصف كشف الحساب لسند فيه شيك: «— شيك رقم X / بنك Y» ليظهر استلام الشيك بوضوح. */
+/** الشيك مرّ فعلاً بحالة «محصَّل» (تبقى القيمة معتمدة في الكشف حتى لو ارتدّ لاحقاً، ثم يظهر الارتداد بصف مدين مستقل). */
+export const CHECK_WAS_CLEARED = `EXISTS (SELECT 1 FROM check_status_history h WHERE h.check_id = c.id AND h.to_status = 'CLEARED')`;
+export const CHECK_EVENT_DATE = (to: 'CLEARED' | 'RETURNED') => `COALESCE((SELECT max(h.changed_at)::date FROM check_status_history h WHERE h.check_id = c.id AND h.to_status = '${to}'), c.updated_at::date)`;
+export const CHECK_NO_VOUCHER = `NOT EXISTS (SELECT 1 FROM voucher_lines vl WHERE vl.check_id = c.id AND vl.company_id = c.company_id)`;
+/** مبلغ الشيك بالدولار بآخر سعر صرف للعملة (الشيك المسجَّل بلا سند لا يحمل سعراً محفوظاً). */
+export const CHECK_AMOUNT_USD = `(CASE WHEN c.currency_code='USD' THEN c.amount ELSE c.amount / NULLIF((SELECT er.exchange_rate_to_usd FROM exchange_rates er WHERE er.company_id=c.company_id AND er.currency_code=c.currency_code), 0) END)`;
+
 const VOUCHER_CHECK_SUFFIX = `COALESCE((SELECT ' — شيك رقم ' || string_agg(c.check_no || ' / ' || c.bank_name || ' / استحقاق ' || to_char(c.due_date,'YYYY-MM-DD') || COALESCE(' / ' || NULLIF(c.account_holder_name,''), ''), '، ') FROM voucher_lines vl JOIN checks c ON c.id = vl.check_id WHERE vl.voucher_id = v.id AND vl.company_id = v.company_id), '')`;
 
 
@@ -166,10 +173,42 @@ function customerRowsQuery(period: 'opening' | 'period', filters: PartyStatement
       JOIN vouchers v ON v.id = vl.voucher_id AND v.company_id = vl.company_id
       JOIN checks c ON c.id = vl.check_id AND c.company_id = vl.company_id
       WHERE v.company_id=$1 AND v.party_id=$2 AND v.party_type='CUSTOMER' AND v.voucher_type='RECEIPT'
-        AND v.status='CONFIRMED' AND c.status='CLEARED'
+        AND v.status='CONFIRMED' AND c.status IN ('CLEARED','RETURNED') AND ${CHECK_WAS_CLEARED}
     ) x
     WHERE true
     ${dateCondition('x', 'row_date')}
+
+    UNION ALL
+    -- شيك مسجَّل مباشرة بلا سند: تحصيله الفعلي يُخفِّض الذمة (القيد الدفتري موجود أصلاً — هذا عرض فقط، لا قيد جديد).
+    SELECT y.row_date, y.created_at, 'CHECK_COLLECTION' AS type, 'تحصيل شيك' AS type_label, y.check_no AS document_no,
+           ('تحصيل شيك رقم ' || y.check_no || ' / ' || y.bank_name || ' (شيك مسجَّل بلا سند)') AS description,
+           0::numeric AS debit, y.amount AS credit, y.currency_code, 0::numeric AS debit_usd, COALESCE(y.amount_usd, 0) AS credit_usd,
+           'CHECK' AS source_type, y.check_id AS source_id, 'CONFIRMED' AS status, NULL::text AS notes
+    FROM (
+      SELECT ${CHECK_EVENT_DATE('CLEARED')} AS row_date, c.updated_at AS created_at, c.id AS check_id, c.check_no, c.bank_name, c.amount, c.currency_code, ${CHECK_AMOUNT_USD} AS amount_usd
+      FROM checks c
+      WHERE c.company_id=$1 AND c.party_type='CUSTOMER' AND c.party_id=$2 AND c.check_kind='NORMAL'
+        AND c.status IN ('CLEARED','RETURNED') AND ${CHECK_WAS_CLEARED} AND ${CHECK_NO_VOUCHER}
+    ) y
+    WHERE true
+    ${dateCondition('y', 'row_date')}
+
+    UNION ALL
+    -- ارتداد شيك بعد تحصيله الفعلي: تعود المديونية على العميل (قيد CHECK_RETURN: مدين العملاء / دائن البنك).
+    SELECT z.row_date, z.created_at, 'CHECK_RETURN' AS type, 'ارتداد شيك بعد التحصيل' AS type_label, z.check_no AS document_no,
+           ('ارتداد شيك رقم ' || z.check_no || ' / ' || z.bank_name || ' بعد تحصيله') AS description,
+           z.amount AS debit, 0::numeric AS credit, z.currency_code, COALESCE(z.amount_usd, 0) AS debit_usd, 0::numeric AS credit_usd,
+           'CHECK' AS source_type, z.check_id AS source_id, 'CONFIRMED' AS status, NULL::text AS notes
+    FROM (
+      SELECT ${CHECK_EVENT_DATE('RETURNED')} AS row_date, c.updated_at AS created_at, c.id AS check_id, c.check_no, c.bank_name, c.amount, c.currency_code, ${CHECK_AMOUNT_USD} AS amount_usd
+      FROM checks c
+      WHERE c.company_id=$1 AND c.status='RETURNED' AND c.check_kind='NORMAL' AND ${CHECK_WAS_CLEARED}
+        AND (c.party_type='CUSTOMER' AND c.party_id=$2 AND ${CHECK_NO_VOUCHER}
+             OR EXISTS (SELECT 1 FROM voucher_lines vl JOIN vouchers v ON v.id=vl.voucher_id AND v.company_id=vl.company_id
+                         WHERE vl.check_id=c.id AND vl.company_id=c.company_id AND v.party_type='CUSTOMER' AND v.party_id=$2 AND v.voucher_type='RECEIPT' AND v.status='CONFIRMED'))
+    ) z
+    WHERE true
+    ${dateCondition('z', 'row_date')}
 
     UNION ALL
     SELECT v.voucher_date AS row_date, v.created_at, 'PAYMENT_VOUCHER' AS type,
