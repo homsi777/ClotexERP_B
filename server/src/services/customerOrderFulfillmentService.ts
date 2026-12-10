@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { allowedQty, lineToleranceInfo } from './customerOrderToleranceService.js';
 
 const EPS = 1e-3;
 
@@ -66,7 +67,8 @@ export async function syncCustomerOrderStatusFromFulfillment(
   let allFulfilled = true;
 
   for (const ln of lines.rows) {
-    const ordered = metersFromQuantity(Number(ln.length), ln.unit_type || 'meter');
+    const tol = await lineToleranceInfo(client, companyId, ln.id);
+    const ordered = Math.max(0, metersFromQuantity(Number(ln.length), ln.unit_type || 'meter') - tol.cancelledQty);
     const fulfilled = await getOrderLineFulfilledMeters(client, companyId, ln.id);
     if (fulfilled > EPS) anyFulfilled = true;
     if (ordered - fulfilled > EPS) allFulfilled = false;
@@ -157,6 +159,7 @@ export async function assertInvoiceOrderRemaining(client: PoolClient, companyId:
     const line = byId.get(id)!;
     const orderedM = metersFromQuantity(Number(line.length),line.unit_type);
     const fulfilledM = await getOrderLineFulfilledMeters(client,companyId,id);
-    if (quantity + fulfilledM > orderedM + 0.0005) throw Object.assign(new Error('كمية الفاتورة تتجاوز المتبقي من سطر الأوردر؛ عدّل الأوردر بصلاحية مناسبة أولاً'),{code:'VALIDATION'});
+    const tol = await lineToleranceInfo(client,companyId,id);
+    if (quantity + fulfilledM > allowedQty(orderedM,tol.cancelledQty,tol.tolerancePct) + 0.0005) throw Object.assign(new Error('كمية الفاتورة تتجاوز المتبقي من سطر الأوردر؛ عدّل الأوردر بصلاحية مناسبة أولاً'),{code:'VALIDATION'});
   }
 }

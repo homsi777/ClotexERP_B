@@ -22,6 +22,7 @@ export interface TrackingRow {
   stage: TrackingStage; stageConfirmed: boolean; priority: TrackingPriority;
   agreedDeliveryDate: string | null; expectedReadyDate: string | null; actualReadyDate: string | null;
   overdue: boolean; atRisk: boolean; followUpUserId: string | null; followUpName: string | null;
+  tolerancePct: number; toleranceOwn: boolean; closedRemainderReason: string | null; reservedDiff: number; outOfTolerance: boolean;
   note: string | null; updatedAt: string | null; updatedBy: string | null; price?: number; currency?: string;
 }
 
@@ -33,7 +34,7 @@ export interface TrackingFilters {
 
 export interface TrackingUpdate {
   stockQty?: number; manufactureQty?: number; stage?: TrackingStage; priority?: TrackingPriority;
-  agreedDeliveryDate?: string | null; expectedReadyDate?: string | null; note?: string | null; reason?: string;
+  agreedDeliveryDate?: string | null; expectedReadyDate?: string | null; note?: string | null; reason?: string; tolerancePct?: number | null;
 }
 
 export function fetchOrderTracking(f: TrackingFilters) {
@@ -49,4 +50,9 @@ export function updateOrderLineTracking(lineId: string, body: TrackingUpdate) {
 export function fetchOrderLineTrackingLog(lineId: string) {
   return apiFetch<{ ok: boolean; data: Array<{ field: string; old_value: string | null; new_value: string | null; reason: string | null; created_at: string; user_name: string | null }> }>(
     `/api/customer-orders/tracking/lines/${lineId}/log`).then((r) => r.data);
+}
+export function closeLineRemainder(lineId: string, reason: string) {
+  return apiFetch<{ ok: boolean; data: { closed: number } }>(`/api/customer-orders/tracking/lines/${lineId}/close-remainder`, {
+    method: 'POST', body: JSON.stringify({ reason }),
+  }).then((r) => r.data);
 }

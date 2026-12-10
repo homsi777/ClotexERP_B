@@ -3,14 +3,14 @@ import { Eye, History, Pencil, Search, X } from 'lucide-react';
 import { useToast } from '../NonBlockingToast';
 import {
   PRIORITY_LABELS, STAGE_LABELS, TRACKING_PRIORITIES, TRACKING_STAGES, fetchOrderLineTrackingLog, fetchOrderTracking,
-  updateOrderLineTracking, type TrackingFilters, type TrackingPriority, type TrackingRow, type TrackingStage,
+  updateOrderLineTracking, closeLineRemainder, type TrackingFilters, type TrackingPriority, type TrackingRow, type TrackingStage,
 } from '../../lib/api/orderTrackingApi';
 
 const fmt = (n: number) => (Math.round(n * 100) / 100).toLocaleString('en-US');
 const unitLabel = (u: string) => (u === 'kg' ? 'كغ' : 'م');
 const FIELD_LABELS: Record<string, string> = {
   stage: 'المرحلة', priority: 'الأولوية', stock_qty: 'من المخزون', manufacture_qty: 'للتصنيع',
-  agreed_delivery_date: 'موعد التسليم', expected_ready_date: 'الجاهزية المتوقعة',
+  agreed_delivery_date: 'موعد التسليم', tolerance_pct: 'السماحية %', closed_remainder: 'إغلاق المتبقي (الملغى)', expected_ready_date: 'الجاهزية المتوقعة',
 };
 const prettyValue = (field: string, v: string | null) => {
   if (v == null) return '—';
@@ -115,7 +115,7 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
                 <td className="px-2 py-1.5">{fmt(r.stockQty)}</td>
                 <td className="px-2 py-1.5">{fmt(r.manufactureQty)}</td>
                 <td className={`px-2 py-1.5 ${r.unassigned > 0.0005 ? 'text-amber-700 font-semibold' : 'text-slate-400'}`}>{fmt(r.unassigned)}</td>
-                <td className="px-2 py-1.5">{fmt(r.reserved)}</td>
+                <td className={`px-2 py-1.5 ${r.outOfTolerance ? 'font-bold text-rose-700' : ''}`} title={r.outOfTolerance ? 'خارج السماحية — يحتاج اعتماداً' : r.reservedDiff > 0 ? 'زيادة ضمن السماحية' : ''}>{fmt(r.reserved)}{r.reservedDiff > 0.0005 && <span className="mr-1 text-[10px]">(+{fmt(r.reservedDiff)})</span>}</td>
                 <td className="px-2 py-1.5">{fmt(r.delivered)}</td>
                 <td className="px-2 py-1.5">{fmt(r.remainingDelivery)}</td>
                 <td className="px-2 py-1.5">{fmt(r.remainingSupply)}</td>
@@ -164,6 +164,7 @@ const EditDialog: React.FC<{ row: TrackingRow; onClose: () => void; onSaved: () 
   const [agreed, setAgreed] = useState(row.agreedDeliveryDate ?? '');
   const [expected, setExpected] = useState(row.expectedReadyDate ?? '');
   const [reason, setReason] = useState('');
+  const [tol, setTol] = useState(row.toleranceOwn ? String(row.tolerancePct) : '');
   const [note, setNote] = useState(row.note ?? '');
   const [busy, setBusy] = useState(false);
   const sum = (Number(stock) || 0) + (Number(manu) || 0);
@@ -175,6 +176,7 @@ const EditDialog: React.FC<{ row: TrackingRow; onClose: () => void; onSaved: () 
       await updateOrderLineTracking(row.lineId, {
         stockQty: Number(stock) || 0, manufactureQty: Number(manu) || 0, stage, priority,
         agreedDeliveryDate: agreed || null, expectedReadyDate: expected || null, note: note.trim() || null, reason: reason.trim() || undefined,
+        tolerancePct: tol === '' ? null : Number(tol),
       });
       showToast({ type: 'success', message: 'تم حفظ المتابعة' });
       onSaved();
@@ -201,6 +203,17 @@ const EditDialog: React.FC<{ row: TrackingRow; onClose: () => void; onSaved: () 
           <label>الجاهزية المتوقعة<input className={fieldCls} type="date" value={expected} onChange={(e) => setExpected(e.target.value)} /></label>
         </div>
         {needsReason && <label className="block">سبب تعديل الموعد (إلزامي)<input className={fieldCls} value={reason} onChange={(e) => setReason(e.target.value)} /></label>}
+        <div className="flex items-end gap-2">
+          <label className="w-40">السماحية % (فارغ = حسب العميل/الطلبية: {fmt(row.tolerancePct)})<input className={fieldCls} type="number" min="0" max="50" step="0.5" value={tol} onChange={(e) => setTol(e.target.value)} /></label>
+          {row.remainingDelivery > 0.0005 && row.remainingDelivery <= row.ordered * row.tolerancePct / 100 + 0.0005 && (
+            <button type="button" data-testid="close-remainder-btn" className="rounded-lg border border-amber-400 px-3 py-1.5 text-amber-800" onClick={async () => {
+              const why = window.prompt(`إغلاق المتبقي ${fmt(row.remainingDelivery)} ضمن السماحية — اكتب السبب`);
+              if (!why?.trim()) return;
+              try { await closeLineRemainder(row.lineId, why.trim()); showToast({ type: 'success', message: 'تم إغلاق المتبقي' }); onSaved(); }
+              catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذر الإغلاق' }); }
+            }}>إغلاق المتبقي بسبب</button>
+          )}
+        </div>
         <label className="block">ملاحظة<input className={fieldCls} value={note} onChange={(e) => setNote(e.target.value)} /></label>
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="rounded-lg border px-4 py-2">إلغاء</button>

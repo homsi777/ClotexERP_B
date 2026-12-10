@@ -1,3 +1,4 @@
+import { allowedQty, lineToleranceInfo } from './customerOrderToleranceService.js';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
@@ -127,6 +128,13 @@ export async function getOrderReservationSummary(db: PoolClient, company: string
   const lines = (await db.query(`SELECT id,line_no,material_name,dsam_number,color_code,color_name,length::float AS qty,unit_type FROM customer_order_lines WHERE company_id=$1 AND order_id=$2 ORDER BY line_no`, [company, orderId])).rows;
   const ordered = { meters: 0, kg: 0 };
   for (const l of lines) { if (l.unit_type === 'kg') ordered.kg += l.qty; else ordered.meters += l.unit_type === 'yard' ? l.qty * 0.9144 : l.qty; }
+  // السماحية: الحد المقبول = (المطلوب − الملغى) × (1 + سماحية%) لكل بند؛ التجاوز المعتمد يبقى عبر allowOverOrder
+  const allowed = { meters: 0, kg: 0 };
+  for (const l of lines) {
+    const ti = await lineToleranceInfo(db, company, l.id);
+    const q = l.unit_type === 'kg' ? l.qty : l.unit_type === 'yard' ? l.qty * 0.9144 : l.qty;
+    if (l.unit_type === 'kg') allowed.kg += allowedQty(q, ti.cancelledQty, ti.tolerancePct); else allowed.meters += allowedQty(q, ti.cancelledQty, ti.tolerancePct);
+  }
   const res = (await db.query(
     `SELECT sr.id,sr.reservation_no,sr.status,sr.sales_invoice_id,si.invoice_no,
             COALESCE(SUM(${QTY_SQL.meters}) FILTER (WHERE rr.removed_at IS NULL AND rr.sold_at IS NULL),0)::float AS held_m,
@@ -177,7 +185,8 @@ export async function getOrderReservationSummary(db: PoolClient, company: string
   const remaining = { meters: Math.max(0, ordered.meters - held.meters - sold.meters), kg: Math.max(0, ordered.kg - held.kg - sold.kg) };
   return {
     order, lines, perLine, unassigned: { rolls: unassigned.rolls, meters: unassigned.m, kg: unassigned.k }, ordered, reserved: held, sold, remaining,
-    over: { meters: held.meters + sold.meters > ordered.meters + 0.0005, kg: held.kg + sold.kg > ordered.kg + 0.0005 },
+    over: { meters: held.meters + sold.meters > allowed.meters + 0.0005, kg: held.kg + sold.kg > allowed.kg + 0.0005 },
+    allowed, aboveOrdered: { meters: held.meters + sold.meters > ordered.meters + 0.0005, kg: held.kg + sold.kg > ordered.kg + 0.0005 },
     reservations: res.map((r) => ({ id: r.id, reservationNo: r.reservation_no, status: r.status, salesInvoiceId: r.sales_invoice_id, invoiceNo: r.invoice_no })),
   };
 }

@@ -47,6 +47,8 @@ export async function listOrderLineTracking(db: PoolClient, user: JwtPayload, f:
              ${ORDERED_SQL}::float AS ordered,
              COALESCE(t.stock_qty,0)::float AS stock_qty, COALESCE(t.manufacture_qty,0)::float AS manufacture_qty,
              COALESCE(t.cancelled_qty,0)::float AS cancelled_qty,
+             COALESCE(t.tolerance_pct,o.tolerance_pct,c.order_tolerance_pct,0)::float AS tolerance_pct, t.tolerance_pct IS NOT NULL AS tolerance_own,
+             t.closed_remainder_reason,
              COALESCE(t.stage,'NONE') AS stage, COALESCE(t.stage_confirmed,false) AS stage_confirmed,
              COALESCE(t.priority,'NORMAL') AS priority,
              COALESCE(t.agreed_delivery_date,o.expected_date)::text AS agreed_delivery_date,
@@ -106,6 +108,10 @@ export async function listOrderLineTracking(db: PoolClient, user: JwtPayload, f:
       colorCode: r.color_code, colorName: r.color_name, referenceBarcode: r.reference_barcode, unit: r.unit,
       ordered: r.ordered, stockQty: r.stock_qty, manufactureQty: r.manufacture_qty, cancelledQty: r.cancelled_qty,
       unassigned: r.unassigned, reserved: r.reserved,
+      tolerancePct: r.tolerance_pct, toleranceOwn: r.tolerance_own, closedRemainderReason: r.closed_remainder_reason,
+      // فرق الحجز عن المطلوب: موجب = زيادة. ضمن السماحية أو خارجها (الخارج يحتاج اعتماداً)
+      reservedDiff: Math.round((r.reserved - Math.max(0, r.ordered - r.cancelled_qty)) * 1000) / 1000,
+      outOfTolerance: r.reserved + r.delivered > Math.max(0, r.ordered - r.cancelled_qty) * (1 + r.tolerance_pct / 100) + EPS,
       // الفاتورة المعتمدة هي المصدر الوحيد الحالي للتسليم؛ لا يوجد إثبات تسليم مستقل بعد (يُذكر صراحة في الواجهة)
       invoiced: r.delivered, delivered: r.delivered, deliveredBasis: 'CONFIRMED_INVOICE',
       remainingDelivery: r.remaining_delivery, remainingSupply: r.remaining_supply,
@@ -124,7 +130,7 @@ export async function listOrderLineTracking(db: PoolClient, user: JwtPayload, f:
 export interface TrackingUpdate {
   stockQty?: number; manufactureQty?: number; stage?: TrackingStage; priority?: (typeof PRIORITIES)[number];
   agreedDeliveryDate?: string | null; expectedReadyDate?: string | null; followUpUserId?: string | null;
-  note?: string | null; reason?: string;
+  note?: string | null; reason?: string; tolerancePct?: number | null;
 }
 
 /** تعديل متابعة بند: توزيع مخزون/تصنيع + مرحلة يدوية + مواعيد + أولوية. لا حجز ولا حركة مخزون ولا قيد. */
@@ -142,6 +148,7 @@ export async function updateOrderLineTracking(db: PoolClient, user: JwtPayload, 
     const v = input[k];
     if (v !== undefined && (!Number.isFinite(v) || v < 0)) fail('الكمية يجب أن تكون رقماً غير سالب');
   }
+  if (input.tolerancePct != null && (!Number.isFinite(input.tolerancePct) || input.tolerancePct < 0 || input.tolerancePct > 50)) fail('السماحية بين 0 و 50%');
   if (input.followUpUserId) {
     const u = (await db.query('SELECT 1 FROM users WHERE company_id=$1 AND id=$2 AND is_active', [company, input.followUpUserId])).rows[0];
     if (!u) fail('مسؤول المتابعة غير موجود في الشركة');
@@ -172,22 +179,24 @@ export async function updateOrderLineTracking(db: PoolClient, user: JwtPayload, 
   }
   if (input.stage && input.stage !== (prev?.stage ?? 'NONE')) log.push({ field: 'stage', oldV: prev?.stage ?? 'NONE', newV: input.stage, reason: input.reason?.trim() || null });
   if (input.priority && input.priority !== (prev?.priority ?? 'NORMAL')) log.push({ field: 'priority', oldV: prev?.priority ?? 'NORMAL', newV: input.priority, reason: input.reason?.trim() || null });
+  if (input.tolerancePct !== undefined && (input.tolerancePct ?? null) !== (prev?.tolerance_pct == null ? null : Number(prev.tolerance_pct))) log.push({ field: 'tolerance_pct', oldV: prev?.tolerance_pct == null ? null : String(prev.tolerance_pct), newV: input.tolerancePct == null ? null : String(input.tolerancePct), reason: input.reason?.trim() || null });
   if (input.stockQty !== undefined && input.stockQty !== Number(prev?.stock_qty ?? 0)) log.push({ field: 'stock_qty', oldV: String(prev?.stock_qty ?? 0), newV: String(input.stockQty), reason: input.reason?.trim() || null });
   if (input.manufactureQty !== undefined && input.manufactureQty !== Number(prev?.manufacture_qty ?? 0)) log.push({ field: 'manufacture_qty', oldV: String(prev?.manufacture_qty ?? 0), newV: String(input.manufactureQty), reason: input.reason?.trim() || null });
   const stageChanged = !!input.stage && input.stage !== (prev?.stage ?? 'NONE');
   await db.query(
     `INSERT INTO customer_order_line_tracking(line_id,company_id,order_id,stock_qty,manufacture_qty,stage,stage_confirmed,stage_updated_at,priority,
-        agreed_delivery_date,expected_ready_date,follow_up_user_id,note,updated_by_user_id,updated_at)
-     VALUES($1,$2,$3,$4,$5,$6,false,CASE WHEN $7 THEN clock_timestamp() END,$8,$9::date,$10::date,$11,$12,$13,clock_timestamp())
+        agreed_delivery_date,expected_ready_date,follow_up_user_id,note,updated_by_user_id,updated_at,tolerance_pct)
+     VALUES($1,$2,$3,$4,$5,$6,false,CASE WHEN $7 THEN clock_timestamp() END,$8,$9::date,$10::date,$11,$12,$13,clock_timestamp(),$14)
      ON CONFLICT (line_id) DO UPDATE SET stock_qty=$4,manufacture_qty=$5,stage=$6,
         stage_confirmed=CASE WHEN $7 THEN false ELSE customer_order_line_tracking.stage_confirmed END,
         stage_updated_at=CASE WHEN $7 THEN clock_timestamp() ELSE customer_order_line_tracking.stage_updated_at END,
         priority=$8,agreed_delivery_date=$9::date,expected_ready_date=$10::date,follow_up_user_id=$11,note=$12,
-        updated_by_user_id=$13,updated_at=clock_timestamp()`,
+        updated_by_user_id=$13,updated_at=clock_timestamp(),tolerance_pct=$14`,
     [lineId, company, line.order_id, next.stock, next.manufacture, input.stage ?? prev?.stage ?? 'NONE', stageChanged,
       input.priority ?? prev?.priority ?? 'NORMAL', dateVals.agreed_delivery_date, dateVals.expected_ready_date,
       input.followUpUserId !== undefined ? input.followUpUserId : prev?.follow_up_user_id ?? null,
-      input.note !== undefined ? input.note : prev?.note ?? null, user.sub]);
+      input.note !== undefined ? input.note : prev?.note ?? null, user.sub,
+      input.tolerancePct !== undefined ? input.tolerancePct : prev?.tolerance_pct ?? null]);
   for (const e of log) {
     await db.query(`INSERT INTO customer_order_line_tracking_log(company_id,order_id,line_id,field,old_value,new_value,reason,user_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
       [company, line.order_id, lineId, e.field, e.oldV, e.newV, e.reason, user.sub]);
@@ -203,4 +212,34 @@ export async function orderLineTrackingLog(db: PoolClient, companyId: string, li
   return (await db.query(`SELECT g.field,g.old_value,g.new_value,g.reason,g.created_at,COALESCE(u.full_name,u.username) AS user_name
       FROM customer_order_line_tracking_log g LEFT JOIN users u ON u.id=g.user_id
      WHERE g.company_id=$1 AND g.line_id=$2 ORDER BY g.created_at DESC`, [companyId, lineId])).rows;
+}
+
+/** إغلاق المتبقي البسيط: يُلغي المتبقي غير المسلّم (cancelled_qty) إن كان ضمن السماحية، بسبب إلزامي وصلاحية إدارة. لا يمس المخزون. */
+export async function closeLineRemainder(db: PoolClient, user: JwtPayload, lineId: string, reason: string) {
+  if (!reason?.trim()) fail('سبب إغلاق المتبقي إلزامي');
+  const company = user.companyId;
+  const line = (await db.query(`SELECT l.id,l.order_id,l.unit_type,l.length,o.status FROM customer_order_lines l JOIN customer_orders o ON o.id=l.order_id AND o.company_id=l.company_id WHERE l.company_id=$1 AND l.id=$2`, [company, lineId])).rows[0];
+  if (!line) return fail('البند غير موجود', 'NOT_FOUND');
+  await db.query('SELECT id FROM customer_orders WHERE company_id=$1 AND id=$2 FOR UPDATE', [company, line.order_id]);
+  if (['cancelled', 'completed', 'draft'].includes(line.status)) fail('الطلبية ليست مفتوحة', 'CONFLICT');
+  const t = (await db.query(`SELECT COALESCE(t.tolerance_pct,o.tolerance_pct,c.order_tolerance_pct,0)::float AS tol, COALESCE(t.cancelled_qty,0)::float AS cancelled
+      FROM customer_order_lines l JOIN customer_orders o ON o.id=l.order_id AND o.company_id=l.company_id JOIN customers c ON c.id=o.customer_id
+      LEFT JOIN customer_order_line_tracking t ON t.line_id=l.id WHERE l.id=$1`, [lineId])).rows[0];
+  const ordered = Number(line.length) * (line.unit_type === 'yard' ? 0.9144 : 1);
+  const delivered = Number((await db.query(`SELECT COALESCE(SUM(CASE WHEN l.unit_type='kg' THEN CASE WHEN sil.unit='kg' THEN sil.quantity ELSE 0 END
+        WHEN sil.unit='yard' THEN sil.quantity*0.9144 WHEN sil.unit='kg' THEN 0 ELSE sil.quantity END),0)::float AS q
+      FROM customer_order_lines l JOIN sales_invoice_lines sil ON sil.company_id=l.company_id AND sil.customer_order_line_id=l.id
+      JOIN sales_invoices si ON si.id=sil.invoice_id AND si.company_id=sil.company_id WHERE l.id=$1 AND si.document_status='CONFIRMED'`, [lineId])).rows[0].q);
+  const remaining = Math.max(0, ordered - t.cancelled - delivered);
+  if (remaining <= EPS) fail('لا يوجد متبقٍ لإغلاقه', 'CONFLICT');
+  if (remaining > ordered * (t.tol / 100) + EPS) fail('المتبقي أكبر من السماحية؛ يلزم إلغاء جزئي معتمد أو تسليم إضافي', 'CONFLICT');
+  await db.query(`INSERT INTO customer_order_line_tracking(line_id,company_id,order_id,cancelled_qty,closed_remainder_reason,closed_remainder_by,closed_remainder_at,updated_by_user_id)
+      VALUES($1,$2,$3,$4,$5,$6,clock_timestamp(),$6)
+      ON CONFLICT (line_id) DO UPDATE SET cancelled_qty=customer_order_line_tracking.cancelled_qty+$4,closed_remainder_reason=$5,closed_remainder_by=$6,closed_remainder_at=clock_timestamp(),updated_by_user_id=$6,updated_at=clock_timestamp()`,
+    [lineId, company, line.order_id, remaining, reason.trim(), user.sub]);
+  await db.query(`INSERT INTO customer_order_line_tracking_log(company_id,order_id,line_id,field,old_value,new_value,reason,user_id) VALUES($1,$2,$3,'closed_remainder',$4,$5,$6,$7)`,
+    [company, line.order_id, lineId, String(t.cancelled), String(t.cancelled + remaining), reason.trim(), user.sub]);
+  await db.query(`INSERT INTO audit_logs(company_id,user_id,action,entity_type,entity_id,details) VALUES($1,$2,'CLOSE_LINE_REMAINDER','customer_order',$3,$4::jsonb)`,
+    [company, user.sub, line.order_id, JSON.stringify({ lineId, remaining, tolerancePct: t.tol, reason: reason.trim() })]);
+  return { lineId, closed: remaining };
 }

@@ -92,6 +92,30 @@ test('order line tracking: split, stage, dates log, reserved qty, prices hidden,
     const co2 = randomUUID();
     await q("INSERT INTO companies(id,code,name,is_active,default_currency_code) VALUES ($1,'X2','أخرى',true,'USD')", [co2]);
     assert.equal((await wkc('PUT', `/api/customer-orders/tracking/lines/${randomUUID()}`, { stockQty: 1 })).statusCode, 404);
+    // سماحية: عميل 5%، بند مطلوبه 290 وحجزه 300 → ضمن السماحية؛ بدونها خارجها
+    await q("UPDATE customer_orders SET status='pending_supply' WHERE id=$1", [order]);
+    const l3 = (await q("INSERT INTO customer_order_lines(company_id,order_id,line_no,material_name,roll_no,color_name,length,unit_type) VALUES ($1,$2,3,'COMO','1003','زيتي',290,'meter') RETURNING id", [co, order]))[0].id as string;
+    const roll3 = (await q("INSERT INTO fabric_rolls(company_id,barcode,item_id,warehouse_id,length_m,status) VALUES ($1,'T3',$2,$3,300,'RESERVED') RETURNING id", [co, item, wh]))[0].id as string;
+    await q("INSERT INTO inventory_roll_reservations(company_id,roll_id,reference_type,reference_id,reference_no) VALUES ($1,$2,'CUSTOMER_ORDER_LINE',$3,'9')", [co, roll3, l3]);
+    const row3 = async () => ((await wkc('GET', '/api/customer-orders/tracking')).json().data.rows as any[]).find((r) => r.lineId === l3);
+    assert.equal((await row3()).outOfTolerance, true);
+    await q("UPDATE customers SET order_tolerance_pct=5 WHERE id=$1", [cust]);
+    assert.equal((await row3()).outOfTolerance, false); assert.equal((await row3()).tolerancePct, 5);
+    assert.equal((await wkc('PUT', `/api/customer-orders/tracking/lines/${l3}`, { tolerancePct: 0 })).statusCode, 200);
+    assert.equal((await row3()).outOfTolerance, true, 'سماحية البند تتقدّم على العميل');
+    assert.equal((await wkc('PUT', `/api/customer-orders/tracking/lines/${l3}`, { tolerancePct: 60 })).statusCode, 400);
+    // إغلاق المتبقي: بلا سبب مرفوض، والمتبقي خارج السماحية مرفوض
+    assert.equal((await wkc('POST', `/api/customer-orders/tracking/lines/${l3}/close-remainder`, {})).statusCode, 400);
+    assert.equal((await wkc('POST', `/api/customer-orders/tracking/lines/${l3}/close-remainder`, { reason: 'اتفاق مع العميل' })).statusCode, 409);
+    // تسليم 285 من 290 (فاتورة معتمدة) بسماحية 5% → المتبقي 5 ≤ 14.5 فيُغلق بسبب
+    await q("UPDATE customer_order_line_tracking SET tolerance_pct=5 WHERE line_id=$1", [l3]);
+    const inv = (await q("INSERT INTO sales_invoices(company_id,invoice_no,customer_id,document_status,customer_order_id) VALUES ($1,'INV1',$2,'CONFIRMED',$3) RETURNING id", [co, cust, order]))[0].id as string;
+    await q("INSERT INTO sales_invoice_lines(company_id,invoice_id,line_no,quantity,unit,customer_order_line_id) VALUES ($1,$2,1,285,'meter',$3)", [co, inv, l3]);
+    assert.equal((await row3()).remainingDelivery, 5);
+    assert.equal((await wkc('POST', `/api/customer-orders/tracking/lines/${l3}/close-remainder`, { reason: 'اتفاق مع العميل' })).statusCode, 200);
+    const closed = await row3();
+    assert.equal(closed.remainingDelivery, 0); assert.equal(closed.cancelledQty, 5); assert.equal(closed.closedRemainderReason, 'اتفاق مع العميل');
+    assert.equal((await wkc('POST', `/api/customer-orders/tracking/lines/${l3}/close-remainder`, { reason: 'مرة ثانية' })).statusCode, 409);
     // إغلاق الطلبية يمنع التعديل
     await q("UPDATE customer_orders SET status='cancelled' WHERE id=$1", [order]);
     assert.equal((await wkc('PUT', `/api/customer-orders/tracking/lines/${l1}`, { priority: 'LOW' })).statusCode, 409);

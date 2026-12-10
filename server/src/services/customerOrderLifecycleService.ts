@@ -2,6 +2,7 @@ import type {PoolClient} from 'pg';
 import type {JwtPayload} from '../middleware/auth.js';
 import {getOrderLineFulfilledMeters} from './customerOrderFulfillmentService.js';
 import {releaseOrderLine} from './customerOrderWorkflowService.js';
+import {lineToleranceInfo} from './customerOrderToleranceService.js';
 
 const fail=(message:string,code='CONFLICT'):never=>{throw Object.assign(new Error(message),{code});};
 export async function changeCustomerOrderStatus(db:PoolClient,user:JwtPayload,id:string,status:string,reason?:string){
@@ -19,7 +20,7 @@ export async function changeCustomerOrderStatus(db:PoolClient,user:JwtPayload,id
   const lines=(await db.query('SELECT id,length,unit_type FROM customer_order_lines WHERE company_id=$1 AND order_id=$2 ORDER BY id',[user.companyId,id])).rows;
   if(status==='completed'){
     if(production.rows.some(p=>p.status!=='COMPLETED'))fail('توجد أوامر إنتاج غير مغلقة');
-    for(const line of lines)if(await getOrderLineFulfilledMeters(db,user.companyId,line.id)+0.0005<Number(line.length)*(line.unit_type==='yard'?0.9144:1))fail('لم تسلّم الكمية كاملة؛ يبقى الأوردر مفتوحاً');
+    for(const line of lines)if(await getOrderLineFulfilledMeters(db,user.companyId,line.id)+0.0005<Math.max(0,Number(line.length)*(line.unit_type==='yard'?0.9144:1)-(await lineToleranceInfo(db,user.companyId,line.id)).cancelledQty))fail('لم تسلّم الكمية كاملة؛ يبقى الأوردر مفتوحاً');
   }
   if(status==='cancelled'||status==='completed')for(const line of lines)await releaseOrderLine(db,user.companyId,user.sub,id,line.id);
   await db.query('UPDATE customer_orders SET status=$3,updated_at=clock_timestamp(),updated_by_user_id=$4 WHERE company_id=$1 AND id=$2',[user.companyId,id,status,user.sub]);

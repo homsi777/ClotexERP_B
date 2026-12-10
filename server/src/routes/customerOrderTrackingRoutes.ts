@@ -2,7 +2,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
 import { sendError } from '../middleware/errorHandler.js';
-import { listOrderLineTracking, orderLineTrackingLog, updateOrderLineTracking, STAGES, PRIORITIES } from '../services/customerOrderTrackingService.js';
+import { closeLineRemainder, listOrderLineTracking, orderLineTrackingLog, updateOrderLineTracking, STAGES, PRIORITIES } from '../services/customerOrderTrackingService.js';
 
 const bool = z.preprocess((v) => v === 'true' || v === '1' || v === true, z.boolean());
 const querySchema = z.object({
@@ -18,7 +18,7 @@ const updateSchema = z.object({
   stage: z.enum(STAGES).optional(), priority: z.enum(PRIORITIES).optional(),
   agreedDeliveryDate: date.optional(), expectedReadyDate: date.optional(),
   followUpUserId: z.string().uuid().nullable().optional(), note: z.string().max(1000).nullable().optional(),
-  reason: z.string().max(500).optional(),
+  reason: z.string().max(500).optional(), tolerancePct: z.number().min(0).max(50).nullable().optional(),
 }).strict();
 
 // الصلاحية العامة (customers.view للقراءة / customers.manage للتعديل) تُفرض من خطاف customerOrderRoutes الأب.
@@ -44,6 +44,25 @@ export const customerOrderTrackingRoutes: FastifyPluginAsync = async (app) => {
     try {
       await db.query('BEGIN');
       const data = await updateOrderLineTracking(db, req.user!, lineId, body.data);
+      await db.query('COMMIT');
+      return { ok: true, data };
+    } catch (e) {
+      await db.query('ROLLBACK');
+      const err = e as { code?: string; message: string };
+      if (err.code === 'NOT_FOUND') return sendError(reply, 404, err.message, 'NOT_FOUND');
+      if (err.code === 'CONFLICT') return sendError(reply, 409, err.message, 'CONFLICT');
+      if (err.code === 'VALIDATION') return sendError(reply, 400, err.message, 'VALIDATION');
+      throw e;
+    } finally { db.release(); }
+  });
+  app.post('/tracking/lines/:lineId/close-remainder', async (req, reply) => {
+    const { lineId } = req.params as { lineId: string };
+    const body = z.object({ reason: z.string().trim().min(3).max(500) }).safeParse(req.body ?? {});
+    if (!z.string().uuid().safeParse(lineId).success || !body.success) return sendError(reply, 400, 'السبب إلزامي', 'VALIDATION');
+    const db = await getPool().connect();
+    try {
+      await db.query('BEGIN');
+      const data = await closeLineRemainder(db, req.user!, lineId, body.data.reason);
       await db.query('COMMIT');
       return { ok: true, data };
     } catch (e) {
