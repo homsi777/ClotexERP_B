@@ -156,7 +156,7 @@ export async function getBranchMetrics(db: Db, companyId: string, period: Period
                               AND EXISTS (SELECT 1 FROM external_job_lines l WHERE l.job_id=j.id AND l.company_id=j.company_id AND l.line_status='SENT'))::text AS partial,
             COALESCE(sum((SELECT sum(l.sent_length_m) FROM external_job_lines l WHERE l.job_id=j.id AND l.company_id=j.company_id AND l.line_status<>'CANCELLED')) FILTER (WHERE j.document_status='CONFIRMED' AND j.lifecycle_closed_at IS NULL),0)::text AS sent,
             COALESCE(sum((SELECT sum(l.sent_length_m) FROM external_job_lines l WHERE l.job_id=j.id AND l.company_id=j.company_id AND l.line_status='SENT')) FILTER (WHERE j.document_status='CONFIRMED' AND j.lifecycle_closed_at IS NULL),0)::text AS remaining
-       FROM external_jobs j WHERE j.company_id=$1`, [thresholds.externalLateDays]);
+       FROM external_jobs j WHERE j.company_id=$1 AND j.job_kind<>'LEGACY_RECEIPT'`, [thresholds.externalLateDays]);
   const recv = await one<{ legacy: string; lifecycle: string }>(
     `SELECT COALESCE((SELECT sum(l.new_length_m) FROM external_job_lines l JOIN external_jobs j ON j.id=l.job_id AND j.company_id=l.company_id WHERE l.company_id=$1 AND l.line_status='RECEIVED' AND j.document_status='CONFIRMED' AND j.lifecycle_closed_at IS NULL),0)::text AS legacy,
             COALESCE((SELECT sum(rl.length_m) FROM external_job_return_lines rl JOIN external_jobs j ON j.id=rl.job_id AND j.company_id=rl.company_id WHERE rl.company_id=$1 AND j.document_status='CONFIRMED' AND j.lifecycle_closed_at IS NULL),0)::text AS lifecycle`);

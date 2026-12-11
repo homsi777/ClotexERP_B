@@ -23,6 +23,17 @@ export interface BillingLine {
   supplier_paper_no: string | null; received_at: string | null; service_name: string; item_name: string | null; item_code: string | null; pricing_unit: PricingUnit; billing_basis: BillingBasis; rolls: number;
   sent_qty: number | null; received_qty: number; accepted_qty: number; defective_qty: number; billable_qty: number; override_reason: string | null; suggested_price: number | null; suggested_currency: string | null; fabric_item_id?: string | null; tooth_count?: number | null; tooth_unit_price?: number | null;
   unit_price: number | null; currency_code: string | null; total: number | null; exclude_note: string | null; invoice_id: string | null; invoice_no: string | null; supplier_invoice_no: string | null;
+  sent_date?: string | null; item_design_code?: string | null; receipt_no?: string | null; batch_id?: string | null;
+  /** الخدمة عند الإرسال (null = غير معروفة — برنامج قديم أو أُضيفت عند الاستلام)، عند الاستلام، والمعتمدة محاسبياً عند الفوترة */
+  sent_service_name?: string | null; sent_unknown_legacy?: boolean; received_service_name?: string; approved_service_id?: string | null; approved_service_name?: string | null;
+  billed_service_catalog_id?: string | null; billed_service_name?: string; service_changed_at?: string | null; service_change_reason?: string | null; service_changed_by_name?: string | null;
+}
+export interface ServiceChangeLog { id: string; from_service_name: string; to_service_name: string; reason: string; changed_at: string; by: string | null }
+export interface ServiceInvoiceDetail {
+  invoice: ServiceInvoice & { attachments?: unknown; notes?: string | null; unlinked_reason?: string | null };
+  lines: Array<{ id: string; job_id: string; job_no: string; job_kind: string; batch_id: string | null; supplier_paper_no: string | null; received_at: string | null; receipt_no: string | null; received_service_name: string; billed_service_name: string; service_changed: boolean; service_change_reason: string | null;
+    item_name: string | null; item_design_code: string | null; pricing_unit: PricingUnit; billable_qty: number; unit_price: number; currency_code: string; total: number }>;
+  direct: Array<{ id: string; service_name: string; description: string | null; quantity: number; pricing_unit: PricingUnit; unit_price: number; total: number }>;
 }
 export interface ServiceInvoice { id: string; invoice_no: string; source?: 'BILLING' | 'DIRECT'; unlinked_reason?: string | null; supplier_id: string; supplier_name: string; supplier_invoice_no: string; supplier_invoice_date: string; currency_code: string; total: number; status: 'POSTED' | 'VOIDED'; lines: number; created_at: string }
 
@@ -48,6 +59,9 @@ export const saveCatalogService = (b: { id?: string; name?: string; code?: strin
 export const listBilling = async (q: { supplierId?: string; status?: string; search?: string; jobId?: string }) =>
   (await apiFetch<{ ok: boolean; data: BillingLine[] }>(`${B}/lines?${new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][])}`)).data;
 export const priceBilling = (lines: Array<{ id: string; unitPrice: number; currencyCode: string; billableQty?: number; overrideReason?: string; saveAsSupplierPrice?: boolean }>) => apiFetch<{ ok: boolean }>(`${B}/lines/price`, send('POST', { lines }));
+export const changeBillingService = (b: { lineId: string; serviceId: string; reason: string }) => apiFetch<{ ok: boolean }>(`${B}/lines/service`, send('POST', b));
+export const listBillingServiceChanges = async (lineId: string) => (await apiFetch<{ ok: boolean; data: ServiceChangeLog[] }>(`${B}/lines/${lineId}/service-changes`)).data;
+export const getServiceInvoiceDetail = async (id: string) => (await apiFetch<{ ok: boolean; data: ServiceInvoiceDetail }>(`${B}/invoices/${id}`)).data;
 export const excludeBilling = (ids: string[], exclude: boolean, note: string) => apiFetch<{ ok: boolean }>(`${B}/lines/exclude`, send('POST', { ids, exclude, note }));
 export const createInvoices = async (b: { supplierId: string; supplierInvoiceNo: string; supplierInvoiceDate: string; lineIds: string[]; attachments?: string[]; notes?: string; acknowledgeUnknownBilling?: boolean; acknowledgeOpeningBalance?: boolean }) =>
   (await apiFetch<{ ok: boolean; data: Array<{ id: string; invoiceNo: string; currency: string; total: number; capitalized: number; expensed: number }> }>(`${B}/invoices`, send('POST', b))).data;

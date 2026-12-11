@@ -3,13 +3,13 @@ import { z } from 'zod';
 import { getPool } from '../db/pool.js';
 import { authenticateRequest } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
-import { canManageCatalog, canPrices, canSeeFinancial } from '../services/externalMfgAccess.js';
+import { canEditBilling, canManageCatalog, canPrices, canSeeFinancial } from '../services/externalMfgAccess.js';
 import { canYarn } from '../services/yarnPermissions.js';
 import { approveCompensation, listCompensationRolls, releaseCompensationHold, cancelCompensation, getJobRollsForCompensation, listCompensations, lookupJobByNo, proposeCompensation, rejectCompensation, suggestCompensation } from '../services/externalCompensationService.js';
 import { createYarnJob, getYarnJob, listYarnJobs, receiveYarnJob } from '../services/externalYarnJobService.js';
 import { closeSellBuyOrder, createSellBuyOrder, getSellBuyOrder, linkSellBuyDoc, listSellBuyOrders, unlinkSellBuyDoc } from '../services/externalSellBuyService.js';
 import {
-  addSupplierPrice, bulkLinkSupplierServices, createDirectServiceInvoice, createLegacyReceipt, listSuppliersWithoutServices, listProcessingSuppliersOverview, supplierOpeningBalance, createServiceInvoices, externalMfgIndicators, getLegacyReceiptEnabled, listBillingLines, listServiceInvoices, listSupplierCategories, listSupplierPrices,
+  addSupplierPrice, bulkLinkSupplierServices, changeBillingService, getServiceInvoiceDetail, listBillingServiceChanges, createDirectServiceInvoice, createLegacyReceipt, listSuppliersWithoutServices, listProcessingSuppliersOverview, supplierOpeningBalance, createServiceInvoices, externalMfgIndicators, getLegacyReceiptEnabled, listBillingLines, listServiceInvoices, listSupplierCategories, listSupplierPrices,
   listSupplierServices, listJobToothCounts, setJobToothCount, priceBillingLines, saveSupplierCategory, setBillingExcluded, setLegacyReceiptEnabled, setSupplierCategories, setSupplierServices, supplierExternalSummary, voidServiceInvoice,
 } from '../services/externalMfgService.js';
 
@@ -239,6 +239,19 @@ export const externalBillingRoutes: FastifyPluginAsync = async (app) => {
   app.post('/lines/price', auth, async (req, reply) => {
     if (!isFinancial(req)) return deny(reply);
     try { return reply.send({ ok: true, data: await tx((c) => priceBillingLines(c, req.user!.companyId, req.user!.sub, req.body)) }); } catch (e) { return handle(reply, e); }
+  });
+  // تصحيح نوع الخدمة محاسبياً (بلا أي أثر مخزني؛ يُسجَّل الأصل والجديد والسبب والمستخدم)
+  app.post('/lines/service', auth, async (req, reply) => {
+    if (!isFinancial(req) || !canEditBilling(req.user)) return deny(reply);
+    try { return reply.send({ ok: true, data: await tx((c) => changeBillingService(c, req.user!.companyId, req.user!.sub, req.body)) }); } catch (e) { return handle(reply, e); }
+  });
+  app.get('/lines/:id/service-changes', auth, async (req, reply) => {
+    if (!isFinancial(req)) return deny(reply);
+    return reply.send({ ok: true, data: await listBillingServiceChanges(getPool(), req.user!.companyId, idParam(req)) });
+  });
+  app.get('/invoices/:id', auth, async (req, reply) => {
+    if (!isFinancial(req)) return deny(reply);
+    try { return reply.send({ ok: true, data: await getServiceInvoiceDetail(getPool(), req.user!.companyId, idParam(req)) }); } catch (e) { return handle(reply, e); }
   });
   app.post('/lines/exclude', auth, async (req, reply) => {
     if (!isFinancial(req)) return deny(reply);

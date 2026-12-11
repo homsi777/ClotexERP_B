@@ -6,6 +6,10 @@ export interface PricingQueueItem {
   invoiceNo: string;
   invoiceDate: string;
   partyName: string;
+  /** مصنعية: رابط مستند الاستلام ضمن شاشة التسعير والفوترة + نوع الإشعار وعدد البنود */
+  href?: string;
+  label?: string;
+  count?: number;
 }
 
 interface Queue { total: number; items: PricingQueueItem[] }

@@ -11,3 +11,5 @@ export const canManageCatalog = (u: U) => can(u, 'external.service_catalog', 'ed
 export const canSeeFinancial = (u: U) => can(u, 'external.billing', 'view');
 /** أسعار خدمات المورد: صلاحية مالية مستقلة. */
 export const canPrices = (u: U, action: 'view' | 'create') => can(u, 'external.prices', action);
+/** تعديل نوع الخدمة محاسبياً على بند الفوترة: صلاحية «تعديل» على مصنعيات بانتظار التسعير (يفرضها الخادم). */
+export const canEditBilling = (u: U) => can(u, 'external.billing', 'edit');
