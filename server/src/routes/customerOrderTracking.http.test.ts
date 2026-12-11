@@ -149,6 +149,26 @@ test('order line tracking: split, stage, dates log, reserved qty, prices hidden,
     d1 = ((await wkc('GET', '/api/customer-orders/tracking')).json().data.rows as any[]).find((r) => r.lineId === l1);
     assert.equal(d1.deliveredConfirmed, 0);
     assert.equal((await wkc('GET', `/api/customer-orders/tracking/lines/${l1}/deliveries`)).json().data.length, 1);
+    // روابط المشاركة العامة: قراءة فقط، بلا عميل ولا أسعار، تُلغى وتنتهي
+    const SL = (who: ReturnType<typeof as>, body: unknown) => who('POST', `/api/customer-orders/tracking/orders/${order}/share-links`, body);
+    assert.equal((await SL(acc, {})).statusCode, 403, 'العرض فقط لا ينشئ رابطاً');
+    assert.equal((await SL(wkc, { days: 99 })).statusCode, 400);
+    const sl = await SL(wkc, { days: 7 });
+    assert.equal(sl.statusCode, 200);
+    const shareToken = sl.json().data.token as string;
+    const pub = await app.inject({ method: 'GET', url: `/api/public/order-status/${shareToken}` });
+    assert.equal(pub.statusCode, 200);
+    const pj = JSON.stringify(pub.json());
+    assert.equal(pj.includes('عميل أ'), false, 'لا اسم عميل'); assert.equal(pj.includes('price'), false, 'لا أسعار'); assert.equal(pj.includes('"7"'), false);
+    assert.equal(pub.json().data.lines.length >= 2, true);
+    assert.equal((await app.inject({ method: 'GET', url: '/api/public/order-status/not-a-token' })).statusCode, 404);
+    const linkId = sl.json().data.id as string;
+    assert.equal((await wkc('GET', `/api/customer-orders/tracking/orders/${order}/share-links`)).json().data[0].viewCount, 1);
+    assert.equal((await wkc('POST', `/api/customer-orders/tracking/share-links/${linkId}/revoke`, {})).statusCode, 200);
+    assert.equal((await app.inject({ method: 'GET', url: `/api/public/order-status/${shareToken}` })).statusCode, 404, 'ملغى');
+    const sl2 = await SL(wkc, { days: 1 });
+    await q("UPDATE order_share_links SET expires_at=now()-interval '1 minute' WHERE id=$1", [sl2.json().data.id]);
+    assert.equal((await app.inject({ method: 'GET', url: `/api/public/order-status/${sl2.json().data.token}` })).statusCode, 404, 'منتهٍ');
     // إغلاق الطلبية يمنع التعديل
     await q("UPDATE customer_orders SET status='cancelled' WHERE id=$1", [order]);
     assert.equal((await wkc('PUT', `/api/customer-orders/tracking/lines/${l1}`, { priority: 'LOW' })).statusCode, 409);

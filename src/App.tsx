@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import PublicOrderStatus from './pages/share/PublicOrderStatus';
 import { useEffect, useRef } from 'react';
 import { BrowserRouter, HashRouter, Routes, Route, useLocation, useNavigate, useNavigationType, Navigate } from 'react-router-dom';
 
@@ -278,6 +279,7 @@ export default function App() {
         <EscapeBackNavigation />
         <Routes>
           <Route path="/login" element={<Login />} />
+          <Route path="/share/order/:token" element={<PublicOrderStatus />} />
           <Route
             path="/"
             element={

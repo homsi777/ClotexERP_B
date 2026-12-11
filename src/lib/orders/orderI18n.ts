@@ -443,6 +443,22 @@ const TR: Record<string, string> = {
   'بانتظار اعتماد العميل': 'Müşteri onayı bekliyor',
   'بانتظار إصدار معدّل': 'Düzeltilmiş sürüm bekliyor',
   'حان موعد متابعة العميل': 'Müşteri takip zamanı geldi',
+  // ── روابط المشاركة ──
+  'أُنشئ الرابط ونُسخ': 'Bağlantı oluşturuldu ve kopyalandı',
+  'إنشاء رابط جديد': 'Yeni bağlantı oluştur',
+  'الرابط صالح حتى': 'Bağlantı geçerlilik tarihi',
+  'الرابط غير صالح أو منتهٍ': 'Bağlantı geçersiz veya süresi dolmuş',
+  'المراحل المعروضة متابعة تقديرية وقابلة للتغيّر.': 'Gösterilen aşamalar tahmini takiptir ve değişebilir.',
+  'حالة الطلبية': 'Sipariş durumu',
+  'حتى': 'şu tarihe kadar',
+  'رابط للقراءة فقط بلا تسجيل دخول: يعرض بنود الطلبية والكميات والمراحل والمواعيد دون اسم العميل أو أي أسعار. يمكنك إلغاؤه في أي وقت.': 'Giriş gerektirmeyen salt okunur bağlantı: müşteri adı veya fiyat olmadan sipariş kalemlerini, miktarları, aşamaları ve tarihleri gösterir. İstediğiniz zaman iptal edebilirsiniz.',
+  'رابط مشاركة حالة الطلبية': 'Sipariş durumu paylaşım bağlantısı',
+  'رابط مشاركة — طلبية': 'Paylaşım bağlantısı — sipariş',
+  'فعّال': 'Aktif',
+  'مدة الصلاحية (أيام، حتى 30)': 'Geçerlilik süresi (gün, en fazla 30)',
+  'مشاهدات': 'Görüntüleme',
+  'منتهٍ': 'Süresi dolmuş',
+  'يظهر هذا الرابط مرة واحدة فقط — انسخه الآن.': 'Bu bağlantı yalnızca bir kez gösterilir — şimdi kopyalayın.',
 };
 export const isTr = () => (i18n.language ?? '').startsWith('tr');
 export const tx = (ar: string): string => (isTr() ? (TR[ar] ?? ar) : ar);

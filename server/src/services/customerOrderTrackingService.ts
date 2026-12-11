@@ -12,7 +12,7 @@ export type TrackingStage = (typeof STAGES)[number];
 export interface TrackingFilters {
   q?: string; customerId?: string; stage?: string; priority?: string; followUpUserId?: string;
   overdue?: boolean; needsManufacture?: boolean; awaitingReservation?: boolean; partlyReady?: boolean;
-  includeClosed?: boolean; dueFrom?: string; dueTo?: string; limit?: number; offset?: number;
+  orderId?: string; includeClosed?: boolean; dueFrom?: string; dueTo?: string; limit?: number; offset?: number;
 }
 
 const ORDERED_SQL = `(CASE WHEN l.unit_type='yard' THEN l.length*0.9144 ELSE l.length END)`;
@@ -25,6 +25,7 @@ export async function listOrderLineTracking(db: PoolClient, user: JwtPayload, f:
   const add = (sql: string, v: unknown) => { p.push(v); where.push(sql.replaceAll('?', `$${p.length}`)); };
   if (!f.includeClosed) where.push(`o.status NOT IN ('draft','completed','cancelled')`);
   if (f.customerId) add('o.customer_id=?', f.customerId);
+  if (f.orderId) add('o.id=?', f.orderId);
   if (f.stage) add(`COALESCE(t.stage,'NONE')=?`, f.stage);
   if (f.priority) add(`COALESCE(t.priority,'NORMAL')=?`, f.priority);
   if (f.followUpUserId) add('t.follow_up_user_id=?', f.followUpUserId);

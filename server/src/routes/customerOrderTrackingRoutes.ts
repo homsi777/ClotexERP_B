@@ -7,6 +7,7 @@ import { commitOrderImport, previewOrderImport } from '../services/orderImportSe
 import { linkRaw, rawCandidates, unlinkRaw } from '../services/orderRawLinkService.js';
 import { murashAction, murashOrders } from '../services/orderMurashService.js';
 import { orderReportSummary } from '../services/orderReportService.js';
+import { createShareLink, listShareLinks, revokeShareLink } from '../services/orderShareLinkService.js';
 import { orderArrivals } from '../services/orderArrivalService.js';
 import { confirmLineDelivery, voidLineDelivery, lineDeliveries, lineExternalJobs, adjustLineCancelledQty, setCustomerTolerance, closeLineRemainder, listOrderLineTracking, orderLineTrackingLog, updateOrderLineTracking, STAGES, PRIORITIES } from '../services/customerOrderTrackingService.js';
 
@@ -176,6 +177,22 @@ export const customerOrderTrackingRoutes: FastifyPluginAsync = async (app) => {
     const b = z.object({ reason: z.string().trim().min(3).max(500) }).safeParse(req.body ?? {});
     if (!b.success || !z.string().uuid().safeParse(id).success) return sendError(reply, 400, 'السبب إلزامي', 'VALIDATION');
     return guarded(reply, (db) => voidLineDelivery(db, req.user!, id, b.data.reason), true);
+  });
+  app.get('/tracking/orders/:orderId/share-links', async (req, reply) => {
+    const { orderId } = req.params as { orderId: string };
+    if (!z.string().uuid().safeParse(orderId).success) return sendError(reply, 400, 'معرّف غير صالح', 'VALIDATION');
+    return guarded(reply, (db) => listShareLinks(db, req.user!, orderId), false);
+  });
+  app.post('/tracking/orders/:orderId/share-links', async (req, reply) => {
+    const { orderId } = req.params as { orderId: string };
+    const b = z.object({ days: z.number().int().min(1).max(30).optional() }).safeParse(req.body ?? {});
+    if (!b.success || !z.string().uuid().safeParse(orderId).success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
+    return guarded(reply, (db) => createShareLink(db, req.user!, orderId, b.data.days ?? 14), true);
+  });
+  app.post('/tracking/share-links/:id/revoke', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    if (!z.string().uuid().safeParse(id).success) return sendError(reply, 400, 'معرّف غير صالح', 'VALIDATION');
+    return guarded(reply, (db) => revokeShareLink(db, req.user!, id), true);
   });
   app.get('/customer-tolerance/:customerId', async (req, reply) => {
     const { customerId } = req.params as { customerId: string };

@@ -1,4 +1,5 @@
 import {manufacturingItemSpecificationRoutes} from './routes/manufacturingItemSpecificationRoutes.js';
+import { publicOrderRoutes } from './routes/publicOrderRoutes.js';
 import cors from '@fastify/cors';
 import Fastify from 'fastify';
 import { getCorsOrigins, getEnv } from './config/env.js';
@@ -155,6 +156,7 @@ export async function buildApp() {
   });
 
   await app.register(healthRoutes, { prefix: '/api' });
+  await app.register(publicOrderRoutes, { prefix: '/api/public' });
   await app.register(systemRoutes, { prefix: '/api/system' });
   await app.register(telegramRoutes, { prefix: '/api/telegram' });
   await app.register(activationRoutes, { prefix: '/api/activation' });

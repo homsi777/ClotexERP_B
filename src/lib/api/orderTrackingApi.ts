@@ -107,3 +107,7 @@ export interface LineDelivery { id: string; qty: number; deliveredOn: string; no
 export const fetchLineDeliveries = (lineId: string) => apiFetch<{ ok: boolean; data: LineDelivery[] }>(`/api/customer-orders/tracking/lines/${lineId}/deliveries`).then((r) => r.data);
 export const confirmLineDelivery = (lineId: string, qty: number, date?: string, note?: string) => apiFetch<{ ok: boolean }>(`/api/customer-orders/tracking/lines/${lineId}/deliveries`, { method: 'POST', body: JSON.stringify({ qty, date: date || undefined, note: note || undefined }) });
 export const voidLineDelivery = (id: string, reason: string) => apiFetch<{ ok: boolean }>(`/api/customer-orders/tracking/deliveries/${id}/void`, { method: 'POST', body: JSON.stringify({ reason }) });
+export interface ShareLinkRow { id: string; createdAt: string; expiresAt: string; revoked: boolean; expired: boolean; viewCount: number; lastViewedAt: string | null }
+export const fetchShareLinks = (orderId: string) => apiFetch<{ ok: boolean; data: ShareLinkRow[] }>(`/api/customer-orders/tracking/orders/${orderId}/share-links`).then((r) => r.data);
+export const createShareLink = (orderId: string, days: number) => apiFetch<{ ok: boolean; data: { id: string; token: string; expiresAt: string } }>(`/api/customer-orders/tracking/orders/${orderId}/share-links`, { method: 'POST', body: JSON.stringify({ days }) }).then((r) => r.data);
+export const revokeShareLink = (id: string) => apiFetch<{ ok: boolean }>(`/api/customer-orders/tracking/share-links/${id}/revoke`, { method: 'POST', body: '{}' });

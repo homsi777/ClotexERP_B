@@ -13,7 +13,7 @@ import { findApprovedGrant } from '../services/editRequestService.js';
 
 /** جذور API التي لا تتبع وحدة صلاحيات وتبقى متاحة لكل مستخدم مسجَّل (لها فحوصاتها الداخلية). */
 export const CUSTOM_OPEN_API_ROOTS = [
-  '/api/auth', '/api/health', '/api/chat', '/api/edit-requests', '/api/documents',
+  '/api/auth', '/api/health', '/api/public', '/api/chat', '/api/edit-requests', '/api/documents',
   '/api/telegram', '/api/companies', '/api/activation', '/api/system', '/api/platform',
   // مسارات تحمي نفسها بصلاحيات صريحة (taxonomy.* / inventory.change_roll_unit) لا بمصفوفة الوحدات
   '/api/inventory/taxonomy', '/api/inventory/import-audit', '/api/inventory/roll-unit',

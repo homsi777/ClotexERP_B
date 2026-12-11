@@ -6,7 +6,7 @@ import { Download, Printer, Eye, History, Pencil, Search, X } from 'lucide-react
 import { useToast } from '../NonBlockingToast';
 import { OrderRawLinkDialog } from './OrderRawLinkDialog';
 import { OrderMurashQueue } from './OrderMurashQueue';
-import { cancelLineQty, confirmLineDelivery, fetchLineDeliveries, voidLineDelivery, fetchLineExternalJobs, type LineDelivery, type LineExternalJob } from '../../lib/api/orderTrackingApi';
+import { createShareLink, fetchShareLinks, revokeShareLink, type ShareLinkRow, cancelLineQty, confirmLineDelivery, fetchLineDeliveries, voidLineDelivery, fetchLineExternalJobs, type LineDelivery, type LineExternalJob } from '../../lib/api/orderTrackingApi';
 import { getStoredToken } from '../../lib/api/client';
 import { ORDER_DOC_LABELS, mailtoUrl, orderDocHtml, orderStatusText, whatsappUrl, type OrderDocKind } from '../../lib/orders/orderDocs';
 import { requestTrialSample } from '../../lib/api/samplesApi';
@@ -104,6 +104,7 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
   const [logFor, setLogFor] = useState<TrackingRow | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [rawFor, setRawFor] = useState<TrackingRow | null>(null);
+  const [shareFor, setShareFor] = useState<TrackingRow | null>(null);
   const [cols, setCols] = useState<string[]>(loadCols);
   const [allCols, setAllCols] = useState(loadTableCols);
   const [colsOpen, setColsOpen] = useState(false);
@@ -237,6 +238,7 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
                     catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : tx('تعذر الإنشاء') }); }
                   }}>🧪</button>}
                   {canEdit && <button type="button" title={tx('إنشاء مسودة فاتورة مبيعات لهذه الطلبية')} data-testid={`draft-inv-${r.lineId}`} className="p-1 text-xs text-slate-500 hover:text-indigo-700" onClick={() => { navigate(`/invoices/sales/new?fromOrder=${encodeURIComponent(r.orderNo)}`); }}>🧾</button>}
+                  {canEdit && <button type="button" title={tx('رابط مشاركة حالة الطلبية')} data-testid={`share-link-${r.lineId}`} className="p-1 text-xs text-slate-500 hover:text-indigo-700" onClick={() => setShareFor(r)}>🔗</button>}
                   {canEdit && <button type="button" title={tx('تعديل المتابعة')} data-testid={`edit-${r.lineId}`} onClick={() => setEditing(r)} className="p-1 text-slate-500 hover:text-indigo-700"><Pencil className="h-4 w-4" /></button>}
                 </td>
               </tr>
@@ -289,6 +291,7 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
         </Shell>)}
       {rawFor && <OrderRawLinkDialog row={rawFor} onClose={() => { setRawFor(null); void load(); }} />}
       {editing && <EditDialog row={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void load(); }} onRefresh={() => void load()} />}
+      {shareFor && <ShareLinkDialog row={shareFor} onClose={() => setShareFor(null)} />}
       {logFor && <LogDialog row={logFor} onClose={() => setLogFor(null)} />}
     </div>
   );
@@ -429,6 +432,37 @@ const DeliverySection: React.FC<{ row: TrackingRow; onChanged: () => void }> = (
         </div>))}
       <p className="mt-1 text-[11px] text-slate-500">{tx('لا يحرّك مخزوناً ولا قيوداً؛ «المسلّم» المحاسبي يبقى من الفواتير المؤكدة. أنشئ مسودة فاتورة (🧾) لما سُلّم ولم يُفوتر.')}</p>
     </div>
+  );
+};
+
+const ShareLinkDialog: React.FC<{ row: TrackingRow; onClose: () => void }> = ({ row, onClose }) => {
+  const { showToast } = useToast();
+  const [links, setLinks] = useState<ShareLinkRow[]>([]);
+  const [days, setDays] = useState('14');
+  const [fresh, setFresh] = useState('');
+  const reload = useCallback(() => { fetchShareLinks(row.orderId).then(setLinks).catch(() => undefined); }, [row.orderId]);
+  useEffect(() => { reload(); }, [reload]);
+  const base = /^https?:/.test(window.location.origin) ? window.location.origin : 'https://clotexerp.org';
+  return (
+    <Shell title={`${tx('رابط مشاركة — طلبية')} ${row.orderNo}`} onClose={onClose}>
+      <div className="space-y-3 text-sm">
+        <p className="text-xs text-slate-500">{tx('رابط للقراءة فقط بلا تسجيل دخول: يعرض بنود الطلبية والكميات والمراحل والمواعيد دون اسم العميل أو أي أسعار. يمكنك إلغاؤه في أي وقت.')}</p>
+        <div className="flex items-end gap-2">
+          <label>{tx('مدة الصلاحية (أيام، حتى 30)')}<input className="block w-24 rounded border px-2 py-1" type="number" min="1" max="30" value={days} onChange={(e) => setDays(e.target.value)} /></label>
+          <button type="button" data-testid="create-share-link" className="rounded-lg bg-indigo-600 px-3 py-2 text-white" onClick={async () => {
+            try { const r = await createShareLink(row.orderId, Number(days) || 14); const url = `${base}/share/order/${r.token}`; setFresh(url); try { await navigator.clipboard.writeText(url); } catch { /* noop */ } reload(); showToast({ type: 'success', message: tx('أُنشئ الرابط ونُسخ') }); }
+            catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : tx('تعذر الإنشاء') }); }
+          }}>{tx('إنشاء رابط جديد')}</button>
+        </div>
+        {fresh && <div className="rounded-lg border border-emerald-300 bg-emerald-50 p-2 text-xs break-all" dir="ltr">{fresh}<div className="mt-1 text-[11px] text-slate-600" dir="rtl">{tx('يظهر هذا الرابط مرة واحدة فقط — انسخه الآن.')}</div></div>}
+        {links.map((l) => (
+          <div key={l.id} className={`flex flex-wrap items-center gap-3 text-xs ${l.revoked || l.expired ? 'text-slate-400' : ''}`}>
+            <span>{l.createdAt.slice(0, 10)}</span><span>{tx('حتى')} {l.expiresAt.slice(0, 10)}</span><span>{tx('مشاهدات')} {l.viewCount}</span>
+            <span>{l.revoked ? tx('ملغى') : l.expired ? tx('منتهٍ') : tx('فعّال')}</span>
+            {!l.revoked && !l.expired && <button type="button" className="text-rose-700" onClick={async () => { try { await revokeShareLink(l.id); reload(); } catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : tx('تعذر الإلغاء') }); } }}>{tx('إلغاء')}</button>}
+          </div>))}
+      </div>
+    </Shell>
   );
 };
 
