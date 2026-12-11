@@ -4,6 +4,7 @@ import { Download, Printer, Eye, History, Pencil, Search, X } from 'lucide-react
 import { useToast } from '../NonBlockingToast';
 import { OrderRawLinkDialog } from './OrderRawLinkDialog';
 import { OrderMurashQueue } from './OrderMurashQueue';
+import { cancelLineQty } from '../../lib/api/orderTrackingApi';
 import { requestTrialSample } from '../../lib/api/samplesApi';
 import {
   PRIORITY_LABELS, STAGE_LABELS, TRACKING_PRIORITIES, TRACKING_STAGES, fetchOrderLineTrackingLog, fetchOrderTracking,
@@ -277,6 +278,16 @@ const EditDialog: React.FC<{ row: TrackingRow; onClose: () => void; onSaved: () 
               catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذر الإغلاق' }); }
             }}>إغلاق المتبقي بسبب</button>
           )}
+          {(['cancel', 'restore'] as const).map((k) => (k === 'restore' && row.cancelledQty <= 0 ? null : (
+            <button key={k} type="button" data-testid={`${k}-qty-btn`} className="rounded-lg border border-rose-300 px-3 py-1.5 text-rose-700" onClick={async () => {
+              const n = Number(window.prompt(k === 'cancel' ? 'الكمية المراد إلغاؤها' : `الكمية المراد استعادتها (الملغى ${fmt(row.cancelledQty)})`));
+              if (!(n > 0)) return;
+              const why = window.prompt('السبب (إلزامي)');
+              if (!why?.trim()) return;
+              try { await cancelLineQty(row.lineId, n, why.trim(), k === 'restore'); showToast({ type: 'success', message: k === 'cancel' ? 'تم إلغاء الكمية' : 'تمت الاستعادة' }); onSaved(); }
+              catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذر التنفيذ' }); }
+            }}>{k === 'cancel' ? 'إلغاء جزء من الكمية' : 'استعادة كمية ملغاة'}</button>
+          )))}
         </div>
         <label className="block">ملاحظة<input className={fieldCls} value={note} onChange={(e) => setNote(e.target.value)} /></label>
         <div className="flex justify-end gap-2">

@@ -94,3 +94,6 @@ export interface RawCandidate { id: string; barcode: string; length_m: number; w
 export const fetchRawCandidates = (lineId: string) => apiFetch<{ ok: boolean; data: { rolls: RawCandidate[]; sameCodeLines: Array<{ line_id: string; order_no: string; customer_name: string; color_name: string }> } }>(`/api/customer-orders/tracking/lines/${lineId}/raw-candidates`).then((r) => r.data);
 export const linkRawRolls = (lineId: string, rollIds: string[]) => apiFetch<{ ok: boolean }>(`/api/customer-orders/tracking/lines/${lineId}/raw-links`, { method: 'POST', body: JSON.stringify({ rollIds }) });
 export const unlinkRawRoll = (lineId: string, rollId: string) => apiFetch<{ ok: boolean }>(`/api/customer-orders/tracking/lines/${lineId}/raw-links/remove`, { method: 'POST', body: JSON.stringify({ rollId }) });
+
+export const cancelLineQty = (lineId: string, qty: number, reason: string, restore = false) => apiFetch<{ ok: boolean }>(`/api/customer-orders/tracking/lines/${lineId}/cancel-qty`, { method: 'POST', body: JSON.stringify({ qty, reason, restore }) });
+export const setCustomerOrderTolerance = (customerId: string, pct: number | null) => apiFetch<{ ok: boolean }>(`/api/customer-orders/customer-tolerance/${customerId}`, { method: 'POST', body: JSON.stringify({ pct }) });
