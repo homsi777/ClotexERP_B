@@ -1,9 +1,9 @@
 import { useBranchPricingCurrency } from '../../hooks/useDefaultCurrency';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
-  BASIS_LABEL, createDirectInvoice, createInvoices, excludeBilling, getOpeningBalance, listBilling, listInvoices, listSupplierServicesApi, priceBilling, putToothCounts, UNIT_LABEL, voidInvoice,
-  type BillingLine, type PricingUnit, type ServiceInvoice, type SupplierServiceLink,
+  BASIS_LABEL, changeBillingService, createDirectInvoice, getServiceInvoiceDetail, listCatalogServices, createInvoices, excludeBilling, getOpeningBalance, listBilling, listInvoices, listSupplierServicesApi, priceBilling, putToothCounts, UNIT_LABEL, voidInvoice,
+  type BillingLine, type CatalogService, type PricingUnit, type ServiceInvoice, type ServiceInvoiceDetail, type SupplierServiceLink,
 } from '../../lib/api/externalMfgApi';
 import { SUPPORTED_CURRENCIES } from '../../lib/currency';
 import { DateInput } from '../../components/common/DateInput';
@@ -11,6 +11,8 @@ import { DateInput } from '../../components/common/DateInput';
 const nf = (n: unknown, d = 2) => (n == null ? '—' : Number(n).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }));
 const STATUS: Record<string, { t: string; c: string }> = { PENDING: { t: 'بانتظار التسعير', c: 'bg-amber-100 text-amber-800' }, PRICED: { t: 'مسعّر', c: 'bg-sky-100 text-sky-800' }, INVOICED: { t: 'مفوتر', c: 'bg-emerald-100 text-emerald-800' }, EXCLUDED: { t: 'مستبعد', c: 'bg-slate-200 text-slate-700' } };
 const LEGACY_STATUS: Record<string, string> = { UNBILLED: 'غير مفوترة', PARTIAL: 'مفوترة جزئياً', FULL: 'مفوترة بالكامل', UNKNOWN: 'غير معروفة' };
+/** اختلاف يستدعي مراجعة المحاسب: الخدمة المعتمدة ≠ المسجّلة عند الاستلام، أو المسجّلة عند الإرسال (إن عُرفت) ≠ عند الاستلام. */
+const hasDiff = (l: BillingLine) => !!l.approved_service_id || (!!l.sent_service_name && !!l.received_service_name && l.sent_service_name !== l.received_service_name);
 interface Edit { price: string; cur: string; qty: string; reason: string; save: boolean }
 
 /** مصنعيات بانتظار التسعير: الاستلامات المخزنية المعتمدة غير المفوترة، تسعير كل خدمة بشكل مستقل، ثم الفوترة (جزئية/متعددة) بفاتورة المورد. */
@@ -23,16 +25,51 @@ export const ExternalBilling = () => {
   const [opening, setOpening] = useState<Array<{ currency: string; balance: number }>>([]);
   const [tooth, setTooth] = useState<Record<string, string>>({});
   const [tab, setTab] = useState<'lines' | 'invoices' | 'direct'>('lines'), [err, setErr] = useState(''), [ok, setOk] = useState(''), [busy, setBusy] = useState(false);
+  const [params] = useSearchParams();
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const [catalog, setCatalog] = useState<CatalogService[]>([]);
+  const [svcEdit, setSvcEdit] = useState<{ line: BillingLine; serviceId: string; reason: string } | null>(null);
+  const [openInv, setOpenInv] = useState<string | null>(null), [invDetail, setInvDetail] = useState<ServiceInvoiceDetail | null>(null);
+  useEffect(() => { void listCatalogServices().then((r) => setCatalog(r.filter((c) => c.is_active))).catch(() => setCatalog([])); }, []);
   const load = useCallback(async () => {
     setErr('');
     try { setLines(await listBilling({ status, search, supplierId })); setInvoices(await listInvoices(supplierId || undefined)); } catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر التحميل'); }
   }, [status, search, supplierId]);
   useEffect(() => { const t = setTimeout(() => void load(), 250); return () => clearTimeout(t); }, [load]);
 
+  // تجميع على مستوى مستند الاستلام (دفعة الاستلام)؛ لا تُدمج مستندات استلام مستقلة لمجرد تبعيتها لإرسالية واحدة.
+  const docKey = (l: BillingLine) => l.batch_id ?? `job:${l.job_id}`;
+  const groups = useMemo(() => {
+    const m = new Map<string, BillingLine[]>();
+    for (const l of lines) (m.get(docKey(l)) ?? m.set(docKey(l), []).get(docKey(l))!).push(l);
+    return [...m.entries()].map(([key, ls]) => {
+      const f = ls[0];
+      const st = new Set(ls.map((x) => x.status));
+      const pricing = ls.every((x) => x.status === 'PENDING') ? 'بانتظار التسعير' : ls.some((x) => x.status === 'PENDING') ? 'مسعّرة جزئياً' : 'مسعّرة';
+      const billing = ls.every((x) => x.status === 'INVOICED') ? 'مفوترة' : ls.some((x) => x.status === 'INVOICED') ? 'مفوترة جزئياً' : ls.every((x) => x.status === 'EXCLUDED') ? 'مستبعدة' : 'غير مفوترة';
+      return { key, ls, f, pricing: st.has('PENDING') || st.has('PRICED') || st.has('INVOICED') ? pricing : 'مستبعدة', billing, materials: new Set(ls.map((x) => x.fabric_item_id ?? x.item_name ?? '')).size, diffs: ls.filter((x) => hasDiff(x)).length };
+    });
+  }, [lines]);
+  // الوصول من إشعار: ?job=&batch= يفتح مستند الاستلام مباشرة
+  const jobParam = params.get('job'), batchParam = params.get('batch');
+  useEffect(() => {
+    if (!jobParam || !lines.length) return;
+    // دفعة محددة، أو (بلا دفعة) كل مستندات الاستلام التابعة لهذه المصنعية
+    const keys = new Set(lines.filter((l) => (batchParam ? l.batch_id === batchParam : l.job_id === jobParam)).map(docKey));
+    if (keys.size) setOpen((o) => new Set([...o, ...keys]));
+  }, [jobParam, batchParam, lines]);
+  const toggleDoc = (k: string) => setOpen((o) => { const n = new Set(o); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+  const toggleInvoice = async (id: string) => {
+    if (openInv === id) { setOpenInv(null); setInvDetail(null); return; }
+    setOpenInv(id); setInvDetail(null);
+    try { setInvDetail(await getServiceInvoiceDetail(id)); } catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر تحميل الفاتورة'); }
+  };
+  const priceGroup = (ls: BillingLine[]) => act(() => priceBilling(ls.filter((l) => l.status === 'PENDING' || l.status === 'PRICED').map((l) => { const e = ed(l); const q = Number(e.qty); return { id: l.id, unitPrice: Number(e.price), currencyCode: e.cur, ...(q !== l.billable_qty ? { billableQty: q, overrideReason: e.reason } : {}), saveAsSupplierPrice: e.save }; })), 'تم تسعير بنود المستند');
+  const saveServiceChange = () => svcEdit && act(async () => { await changeBillingService({ lineId: svcEdit.line.id, serviceId: svcEdit.serviceId, reason: svcEdit.reason.trim() }); setSvcEdit(null); }, 'اعتُمدت الخدمة المصححة وحُدِّث السعر المقترح — أعد تسعير البند. لم يتغير المخزون.');
   const suppliers = useMemo(() => [...new Map(lines.map((l) => [l.supplier_id, l.supplier_name])).entries()], [lines]);
   const ed = (l: BillingLine): Edit => edit[l.id] ?? { price: l.unit_price != null ? String(l.unit_price) : l.suggested_price != null ? String(l.suggested_price) : '', cur: branch.locked ? branch.currency : (l.currency_code ?? l.suggested_currency ?? branch.currency), qty: String(l.billable_qty), reason: l.override_reason ?? '', save: false };
   const setE = (l: BillingLine, p: Partial<Edit>) => setEdit((e) => ({ ...e, [l.id]: { ...ed(l), ...p } }));
-  const act = async (fn: () => Promise<unknown>, msg: string) => { setBusy(true); setErr(''); setOk(''); try { await fn(); setOk(msg); setEdit({}); await load(); } catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر التنفيذ'); } finally { setBusy(false); } };
+  const act = async (fn: () => Promise<unknown>, msg: string) => { setBusy(true); setErr(''); setOk(''); try { await fn(); if (msg) setOk(msg); setEdit({}); await load(); window.dispatchEvent(new Event('clotex:pricing-queue-changed')); } catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر التنفيذ'); } finally { setBusy(false); } };
   const priceable = lines.filter((l) => l.status === 'PENDING' || l.status === 'PRICED');
   const priceSel = () => act(() => priceBilling(priceable.filter((l) => sel.has(l.id)).map((l) => { const e = ed(l); const q = Number(e.qty); return { id: l.id, unitPrice: Number(e.price), currencyCode: e.cur, ...(q !== l.billable_qty ? { billableQty: q, overrideReason: e.reason } : {}), saveAsSupplierPrice: e.save }; })), 'تم تسعير البنود المحددة');
   const selected = lines.filter((l) => sel.has(l.id));
@@ -45,6 +82,37 @@ export const ExternalBilling = () => {
   useEffect(() => { setOpening([]); if (hasLegacy && invSupplier) void getOpeningBalance(invSupplier).then(setOpening).catch(() => setOpening([])); }, [hasLegacy, invSupplier]);
   const toggle = (id: string) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const createInv = () => act(async () => { const r = await createInvoices({ supplierId: invoicable[0].supplier_id, supplierInvoiceNo: inv.no, supplierInvoiceDate: inv.date, lineIds: invoicable.map((l) => l.id), notes: inv.notes || undefined, attachments: inv.attachments.split('\n').map((x) => x.trim()).filter(Boolean), acknowledgeUnknownBilling: inv.ack, acknowledgeOpeningBalance: inv.ackOpening }); setSel(new Set()); setOk(`أُنشئت ${r.length} فاتورة: ${r.map((x) => `${x.invoiceNo} (${nf(x.total)} ${x.currency}) — محمَّل على تكلفة الأتواب ${nf(x.capitalized)} والباقي مصروف ${nf(x.expensed)}`).join(' · ')}`); }, '');
+
+  const rowOf = (l: BillingLine) => { const e = ed(l); const editable = l.status === 'PENDING' || l.status === 'PRICED'; const total = Number(e.qty) * Number(e.price); const diff = hasDiff(l);
+    return <tr key={l.id} data-testid="billing-line" className={`border-t align-top ${diff ? 'bg-amber-50' : ''} ${sel.has(l.id) ? 'outline outline-1 outline-indigo-300' : ''}`}>
+      <td className="p-2"><input type="checkbox" aria-label={`تحديد ${l.service_name}`} checked={sel.has(l.id)} onChange={() => toggle(l.id)} /></td>
+      <td className="p-2">{l.item_name ?? '—'}<div className="font-mono text-[10px] text-slate-500">{l.item_design_code || l.item_code}</div></td>
+      <td className="p-2">{l.sent_service_name ?? <span className="text-[10px] text-slate-500">{l.sent_unknown_legacy ? 'غير معروف — برنامج قديم' : 'أُضيفت عند الاستلام'}</span>}</td>
+      <td className="p-2">{l.received_service_name ?? l.service_name}</td>
+      <td className="p-2"><b className={l.approved_service_id ? 'text-amber-800' : ''}>{l.billed_service_name ?? l.service_name}</b>{l.approved_service_id && <div className="text-[10px] text-amber-700" title={`${l.service_changed_by_name ?? ''} ${l.service_changed_at?.slice(0, 10) ?? ''}`}>مُصحَّحة محاسبياً: {l.service_change_reason}</div>}
+        {editable && <button type="button" className="mt-1 block rounded border bg-white px-1.5 py-0.5 text-[10px] font-bold text-indigo-700" onClick={() => setSvcEdit({ line: l, serviceId: '', reason: '' })}>تغيير الخدمة</button>}
+        {diff && <div className="mt-1 rounded bg-amber-200 px-1 text-[10px] font-bold text-amber-900">اختلاف — راجع</div>}</td>
+      <td className="p-2 text-center font-mono">{l.sent_qty != null ? nf(l.sent_qty, 1) : '—'}</td><td className="p-2 text-center font-mono">{nf(l.received_qty, 1)}</td><td className="p-2 text-center font-mono">{nf(l.accepted_qty, 1)}</td><td className="p-2 text-center font-mono text-rose-700">{nf(l.defective_qty, 1)}</td>
+      <td className="p-2 text-center">{UNIT_LABEL[l.pricing_unit]}<div className="text-[10px] text-slate-500">{BASIS_LABEL[l.billing_basis]}</div></td>
+      <td className="p-2">{editable ? <><input type="number" min="0" step="0.001" aria-label="الكمية المستحقة" className="w-24 rounded border p-1 font-mono" value={e.qty} onChange={(ev) => setE(l, { qty: ev.target.value })} />{Number(e.qty) !== l.billable_qty && <input placeholder="سبب الاختلاف (مطلوب)" className="mt-1 w-full rounded border border-amber-400 p-1" value={e.reason} onChange={(ev) => setE(l, { reason: ev.target.value })} />}</> : <span className="font-mono">{nf(l.billable_qty, 1)}</span>}</td>
+      <td className="p-2 text-center font-mono">{l.suggested_price != null ? `${nf(l.suggested_price, 4)} ${l.suggested_currency}` : <span className="text-slate-400">{l.tooth_unit_price != null ? 'أدخل عدد السن' : 'لا سعر بالدليل'}</span>}
+        {l.tooth_unit_price != null && l.fabric_item_id && (
+          <div className="mt-1 rounded bg-indigo-50 p-1 font-sans text-[10px] text-indigo-900">
+            سعر السن {nf(l.tooth_unit_price, 4)} × عدد السن
+            {editable && (
+              <div className="mt-1 flex items-center justify-center gap-1">
+                <input type="number" min="0" step="0.01" aria-label="عدد السن" className="w-16 rounded border p-0.5 font-mono" value={tooth[l.id] ?? (l.tooth_count != null ? String(l.tooth_count) : '')} onChange={(ev) => setTooth((t) => ({ ...t, [l.id]: ev.target.value }))} />
+                <button type="button" className="rounded border bg-white px-1 font-bold" onClick={() => void act(async () => { await putToothCounts(l.job_id, [{ fabricItemId: l.fabric_item_id as string, toothCount: Number(tooth[l.id] ?? l.tooth_count) || null }]); setTooth((t) => { const n = { ...t }; delete n[l.id]; return n; }); }, 'حُدِّث عدد السن وسعر المتر المقترح')}>حفظ</button>
+              </div>
+            )}
+          </div>
+        )}</td>
+      <td className="p-2">{editable ? <><input type="number" min="0" step="0.0001" aria-label="السعر الفعلي" className="w-24 rounded border p-1 font-mono" value={e.price} onChange={(ev) => setE(l, { price: ev.target.value })} /><label className="mt-1 flex items-center gap-1 text-[10px]"><input type="checkbox" checked={e.save} onChange={(ev) => setE(l, { save: ev.target.checked })} />حفظه كسعر المورد</label></> : <span className="font-mono">{nf(l.unit_price, 4)}</span>}</td>
+      <td className="p-2">{editable ? <select aria-label="العملة" disabled={branch.locked} className="rounded border p-1" value={e.cur} onChange={(ev) => setE(l, { cur: ev.target.value })}>{SUPPORTED_CURRENCIES.filter((c) => !branch.locked || c.code === branch.currency).map((c) => <option key={c.code}>{c.code}</option>)}</select> : l.currency_code}</td>
+      <td className="p-2 text-center font-mono font-bold">{editable ? (Number.isFinite(total) ? nf(total) : '—') : nf(l.total)}</td>
+      <td className="p-2 text-[10px] text-slate-600">{l.override_reason && <div className="text-amber-700">كمية معدّلة: {l.override_reason}</div>}{l.exclude_note}{l.job_kind === 'LEGACY_RECEIPT' && <div>فوترة سابقة: <b className={l.legacy_billing_status === 'UNKNOWN' ? 'text-rose-700' : ''}>{LEGACY_STATUS[l.legacy_billing_status ?? ''] ?? '—'}</b></div>}</td>
+      <td className="p-2 text-center"><span className={`rounded px-2 py-0.5 text-[10px] font-bold ${STATUS[l.status].c}`}>{STATUS[l.status].t}</span>{l.invoice_no && <div className="font-mono text-[10px]">{l.invoice_no}</div>}</td>
+    </tr>; };
 
   return <div className="mx-auto max-w-[1400px] space-y-4" dir="rtl">
     <h1 className="text-2xl font-black text-slate-900">مصنعيات بانتظار التسعير والفوترة</h1>
@@ -61,35 +129,30 @@ export const ExternalBilling = () => {
         <button type="button" className="rounded border px-3 py-2 font-bold" onClick={() => setSel(new Set(priceable.map((l) => l.id)))}>تحديد غير المفوتر</button>
         <button type="button" className="rounded border px-3 py-2 font-bold" onClick={() => setSel(new Set())}>مسح</button>
       </div>
-      <div className="overflow-auto rounded-xl border bg-white"><table className="w-full min-w-[1500px] text-xs">
-        <thead className="sticky top-0 bg-slate-50"><tr><th className="p-2" /><th className="p-2 text-right">المرجع</th><th className="p-2 text-right">المورد / ورقته</th><th className="p-2 text-right">الخدمة</th><th className="p-2 text-right">الخامة</th><th className="p-2">مرسل</th><th className="p-2">مستلم</th><th className="p-2">مقبول</th><th className="p-2">معيب</th><th className="p-2">وحدة / أساس</th><th className="p-2">الكمية المستحقة</th><th className="p-2">المقترح من دليل المورد</th><th className="p-2">السعر الفعلي</th><th className="p-2">العملة</th><th className="p-2">الإجمالي</th><th className="p-2">الحالة</th></tr></thead>
-        <tbody>{lines.map((l) => { const e = ed(l); const editable = l.status === 'PENDING' || l.status === 'PRICED'; const total = Number(e.qty) * Number(e.price);
-          return <tr key={l.id} className={`border-t align-top ${sel.has(l.id) ? 'bg-indigo-50' : ''}`}>
-            <td className="p-2"><input type="checkbox" aria-label={`تحديد ${l.service_name}`} disabled={l.status === 'EXCLUDED' && false} checked={sel.has(l.id)} onChange={() => toggle(l.id)} /></td>
-            <td className="p-2"><Link className="font-mono font-bold text-indigo-700" to={`/purchases/external-jobs/${l.job_id}`}>{l.job_no}</Link>{l.job_kind === 'LEGACY_RECEIPT' && <div className="text-[10px] text-slate-500">مرحّل{l.legacy_dispatch_no ? ` — إرسال قديم ${l.legacy_dispatch_no}` : ''}<br />فوترة سابقة: <b className={l.legacy_billing_status === 'UNKNOWN' ? 'text-rose-700' : ''}>{LEGACY_STATUS[l.legacy_billing_status ?? ''] ?? '—'}</b></div>}</td>
-            <td className="p-2">{l.supplier_name}<div className="font-mono text-[10px] text-slate-500">{l.supplier_paper_no}</div></td>
-            <td className="p-2 font-bold">{l.service_name}</td><td className="p-2">{l.item_name ?? '—'}<div className="font-mono text-[10px] text-slate-500">{l.item_code}</div></td>
-            <td className="p-2 text-center font-mono">{l.sent_qty != null ? nf(l.sent_qty, 1) : '—'}</td><td className="p-2 text-center font-mono">{nf(l.received_qty, 1)}</td><td className="p-2 text-center font-mono">{nf(l.accepted_qty, 1)}</td><td className="p-2 text-center font-mono text-rose-700">{nf(l.defective_qty, 1)}</td>
-            <td className="p-2 text-center">{UNIT_LABEL[l.pricing_unit]}<div className="text-[10px] text-slate-500">{BASIS_LABEL[l.billing_basis]}</div></td>
-            <td className="p-2">{editable ? <><input type="number" min="0" step="0.001" aria-label="الكمية المستحقة" className="w-24 rounded border p-1 font-mono" value={e.qty} onChange={(ev) => setE(l, { qty: ev.target.value })} />{Number(e.qty) !== l.billable_qty && <input placeholder="سبب الاختلاف (مطلوب)" className="mt-1 w-full rounded border border-amber-400 p-1" value={e.reason} onChange={(ev) => setE(l, { reason: ev.target.value })} />}</> : <span className="font-mono">{nf(l.billable_qty, 1)}</span>}{l.override_reason && <div className="text-[10px] text-amber-700">معدّلة: {l.override_reason}</div>}</td>
-            <td className="p-2 text-center font-mono">{l.suggested_price != null ? `${nf(l.suggested_price, 4)} ${l.suggested_currency}` : <span className="text-slate-400">{l.tooth_unit_price != null ? 'أدخل عدد السن' : 'لا سعر بالدليل'}</span>}
-              {l.tooth_unit_price != null && l.fabric_item_id && (
-                <div className="mt-1 rounded bg-indigo-50 p-1 font-sans text-[10px] text-indigo-900">
-                  سعر السن {nf(l.tooth_unit_price, 4)} × عدد السن
-                  {editable && (
-                    <div className="mt-1 flex items-center justify-center gap-1">
-                      <input type="number" min="0" step="0.01" aria-label="عدد السن" className="w-16 rounded border p-0.5 font-mono" value={tooth[l.id] ?? (l.tooth_count != null ? String(l.tooth_count) : '')} onChange={(ev) => setTooth((t) => ({ ...t, [l.id]: ev.target.value }))} />
-                      <button type="button" className="rounded border bg-white px-1 font-bold" onClick={() => void act(async () => { await putToothCounts(l.job_id, [{ fabricItemId: l.fabric_item_id as string, toothCount: Number(tooth[l.id] ?? l.tooth_count) || null }]); setTooth((t) => { const n = { ...t }; delete n[l.id]; return n; }); }, 'حُدِّث عدد السن وسعر المتر المقترح')}>حفظ</button>
-                    </div>
-                  )}
-                </div>
-              )}</td>
-            <td className="p-2">{editable ? <><input type="number" min="0" step="0.0001" aria-label="السعر الفعلي" className="w-24 rounded border p-1 font-mono" value={e.price} onChange={(ev) => setE(l, { price: ev.target.value })} /><label className="mt-1 flex items-center gap-1 text-[10px]"><input type="checkbox" checked={e.save} onChange={(ev) => setE(l, { save: ev.target.checked })} />حفظه كسعر المورد</label></> : <span className="font-mono">{nf(l.unit_price, 4)}</span>}</td>
-            <td className="p-2">{editable ? <select aria-label="العملة" disabled={branch.locked} className="rounded border p-1" value={e.cur} onChange={(ev) => setE(l, { cur: ev.target.value })}>{SUPPORTED_CURRENCIES.filter((c) => !branch.locked || c.code === branch.currency).map((c) => <option key={c.code}>{c.code}</option>)}</select> : l.currency_code}</td>
-            <td className="p-2 text-center font-mono font-bold">{editable ? (Number.isFinite(total) ? nf(total) : '—') : nf(l.total)}</td>
-            <td className="p-2 text-center"><span className={`rounded px-2 py-0.5 text-[10px] font-bold ${STATUS[l.status].c}`}>{STATUS[l.status].t}</span>{l.invoice_no && <div className="font-mono text-[10px]">{l.invoice_no}</div>}{l.exclude_note && <div className="text-[10px] text-slate-500">{l.exclude_note}</div>}</td>
-          </tr>; })}
-          {!lines.length && <tr><td colSpan={16} className="p-6 text-center text-slate-500">لا مصنعيات بانتظار التسعير.</td></tr>}</tbody></table></div>
+      <div className="space-y-3" data-testid="billing-docs">
+        {groups.map((g) => { const isOpen = open.has(g.key); const legacy = g.f.job_kind === 'LEGACY_RECEIPT'; const priceable2 = g.ls.filter((l) => l.status === 'PENDING' || l.status === 'PRICED');
+          return <div key={g.key} data-testid="billing-doc" className={`overflow-hidden rounded-xl border bg-white ${g.diffs ? 'border-amber-400' : ''}`}>
+            <div className="grid gap-2 p-3 text-xs md:grid-cols-[1.2fr_1.2fr_1.4fr_1fr_1fr_auto_auto_auto_auto] md:items-center">
+              <div><div className="text-[10px] text-slate-500">مرجع المصنعية</div><Link className="font-mono font-bold text-indigo-700" to={`/purchases/external-jobs/${g.f.job_id}`}>{g.f.job_no}</Link>{legacy && <span title="مرجع أرشيفي للتتبع فقط — ليس إرسالية تشغيلية ولا يُسعَّر بحدّ ذاته؛ تُسعَّر خدمات الاستلام" className="ms-1 rounded bg-slate-200 px-1 text-[10px]">أرشيفي — تتبع فقط</span>}</div>
+              <div><div className="text-[10px] text-slate-500">مستند الاستلام</div><b className="font-mono">{g.f.receipt_no ?? '—'}</b></div>
+              <div><div className="text-[10px] text-slate-500">المورد / ورقة المورد</div>{g.f.supplier_name}<span className="ms-1 font-mono text-[10px] text-slate-500">{g.f.supplier_paper_no}</span></div>
+              <div><div className="text-[10px] text-slate-500">تاريخ الاستلام</div>{g.f.received_at ? g.f.received_at.slice(0, 10) : '—'}</div>
+              <div><div className="text-[10px] text-slate-500">الخامات / بنود الخدمات</div><span className="whitespace-nowrap">{g.materials} / {g.ls.length}</span>{g.diffs > 0 && <div className="mt-0.5 inline-block rounded bg-amber-100 px-1 font-bold text-amber-800">{g.diffs} اختلاف</div>}</div>
+              <span className={`rounded px-2 py-0.5 text-center text-[10px] font-bold ${g.pricing === 'بانتظار التسعير' ? 'bg-amber-100 text-amber-800' : 'bg-sky-100 text-sky-800'}`}>{g.pricing}</span>
+              <span className={`rounded px-2 py-0.5 text-center text-[10px] font-bold ${g.billing === 'مفوترة' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-700'}`}>{g.billing}</span>
+              <button type="button" className="rounded border px-3 py-1.5 font-bold" onClick={() => toggleDoc(g.key)}>{isOpen ? 'إخفاء' : 'معاينة'}</button>
+              <button type="button" disabled={!priceable2.length} className="rounded bg-indigo-600 px-3 py-1.5 font-black text-white disabled:opacity-40" onClick={() => { setOpen((o) => new Set(o).add(g.key)); setSel((x) => { const n = new Set(x); priceable2.forEach((l) => n.add(l.id)); return n; }); }}>التسعير والفوترة</button>
+            </div>
+            {isOpen && <div className="overflow-auto border-t"><table className="w-full min-w-[1700px] text-xs">
+              <thead className="bg-slate-50"><tr><th className="p-2" /><th className="p-2 text-right">الخامة / كود الدسان</th><th className="p-2 text-right">الخدمة عند الإرسال</th><th className="p-2 text-right">الخدمة عند الاستلام</th><th className="p-2 text-right">الخدمة المعتمدة (الفوترة)</th><th className="p-2">مرسل</th><th className="p-2">مستلم</th><th className="p-2">مقبول</th><th className="p-2">معيب</th><th className="p-2">وحدة / أساس</th><th className="p-2">الكمية المستحقة</th><th className="p-2">المقترح من دليل المورد</th><th className="p-2">سعر الوحدة</th><th className="p-2">العملة</th><th className="p-2">الإجمالي</th><th className="p-2 text-right">ملاحظات</th><th className="p-2">الحالة</th></tr></thead>
+              <tbody>{g.ls.map((l) => rowOf(l))}</tbody></table>
+              <div className="flex flex-wrap items-center gap-2 border-t bg-slate-50 p-2"><button type="button" disabled={busy || !priceable2.length} className="rounded bg-indigo-600 px-3 py-1.5 font-black text-white disabled:opacity-40" onClick={() => void priceGroup(g.ls)}>تسعير كل بنود المستند وحفظها</button>
+                <button type="button" className="rounded border bg-white px-3 py-1.5 font-bold" onClick={() => setSel((x) => { const n = new Set(x); priceable2.forEach((l) => n.add(l.id)); return n; })}>تحديد كل البنود للفوترة</button>
+                <button type="button" className="rounded border bg-white px-3 py-1.5 font-bold" onClick={() => setSel((x) => { const n = new Set(x); g.ls.forEach((l) => n.delete(l.id)); return n; })}>إلغاء تحديد المستند</button></div>
+            </div>}
+          </div>; })}
+        {!groups.length && <div className="rounded-xl border bg-white p-6 text-center text-slate-500">لا مصنعيات بانتظار التسعير.</div>}
+      </div>
 
       {sel.size > 0 && <div className="sticky bottom-2 space-y-2 rounded-xl border-2 border-indigo-400 bg-white p-3 text-sm shadow-lg">
         <div className="flex flex-wrap items-center gap-2"><b>{sel.size} بند محدد</b>
@@ -113,13 +176,40 @@ export const ExternalBilling = () => {
       </div>}
     </>}
 
+    {svcEdit && <div role="dialog" aria-modal="true" aria-label="تغيير الخدمة محاسبياً" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"><div className="w-full max-w-md space-y-3 rounded-xl bg-white p-4 text-sm shadow-xl">
+      <h3 className="text-base font-black">تغيير الخدمة المعتمدة محاسبياً</h3>
+      <p className="text-xs text-slate-600">الخدمة المسجّلة عند الاستلام: <b>{svcEdit.line.received_service_name ?? svcEdit.line.service_name}</b> · المعتمدة حالياً: <b>{svcEdit.line.billed_service_name ?? svcEdit.line.service_name}</b>. لن تتغير الكمية المخزنية ولا بيانات الإرسال أو الاستلام، ويعود البند «بانتظار التسعير» بسعر مقترح للخدمة الجديدة.</p>
+      <select aria-label="الخدمة الصحيحة" className="w-full rounded border p-2" value={svcEdit.serviceId} onChange={(e) => setSvcEdit({ ...svcEdit, serviceId: e.target.value })}><option value="">— اختر الخدمة من دليل الخدمات —</option>{catalog.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
+      <textarea aria-label="سبب التعديل" className="w-full rounded border p-2" rows={2} placeholder="سبب التعديل (مطلوب) — مثلاً: فاتورة المصبغة تثبت أنها صباغة" value={svcEdit.reason} onChange={(e) => setSvcEdit({ ...svcEdit, reason: e.target.value })} />
+      <div className="flex gap-2"><button type="button" disabled={busy || !svcEdit.serviceId || svcEdit.reason.trim().length < 3} className="rounded bg-indigo-600 px-4 py-2 font-black text-white disabled:opacity-40" onClick={() => void saveServiceChange()}>اعتماد الخدمة</button><button type="button" className="rounded border px-4 py-2 font-bold" onClick={() => setSvcEdit(null)}>إلغاء</button></div>
+    </div></div>}
     {tab === 'direct' && <DirectInvoice onDone={(m) => { setOk(m); setTab('invoices'); void load(); }} />}
     {tab === 'invoices' && <div className="overflow-x-auto rounded-xl border bg-white"><table className="w-full min-w-[800px] text-sm"><thead className="bg-slate-50"><tr><th className="p-2 text-right">الرقم</th><th className="p-2 text-right">المورد</th><th className="p-2">فاتورة المورد</th><th className="p-2">تاريخها</th><th className="p-2">الإجمالي</th><th className="p-2">بنود</th><th className="p-2">الحالة</th><th className="p-2" /></tr></thead>
-      <tbody>{invoices.map((i) => <tr key={i.id} className="border-t"><td className="p-2 font-mono font-bold">{i.invoice_no}{i.source === 'DIRECT' && <span className="ms-1 rounded bg-slate-200 px-1 text-[10px]" title={i.unlinked_reason ?? ''}>مستقلة</span>}</td><td className="p-2">{i.supplier_name}</td><td className="p-2 text-center font-mono">{i.supplier_invoice_no}</td><td className="p-2 text-center">{i.supplier_invoice_date}</td><td className="p-2 text-center font-mono font-bold">{nf(i.total)} {i.currency_code}</td><td className="p-2 text-center">{i.lines}</td><td className="p-2 text-center">{i.status === 'POSTED' ? 'مرحّلة' : <span className="text-rose-700">ملغاة</span>}</td>
-        <td className="p-2">{i.status === 'POSTED' && <button type="button" disabled={busy} onClick={() => { if (window.confirm('إلغاء الفاتورة؟ يُعكس القيد وتعود بنودها «مسعّرة».')) void act(() => voidInvoice(i.id), 'أُلغيت الفاتورة'); }} className="rounded border px-2 py-1 text-xs font-bold text-rose-700">إلغاء</button>}</td></tr>)}
+      <tbody>{invoices.map((i) => <Fragment key={i.id}><tr data-testid="service-invoice-row" className="border-t"><td className="p-2 font-mono font-bold">{i.invoice_no}{i.source === 'DIRECT' && <span className="ms-1 rounded bg-slate-200 px-1 text-[10px]" title={i.unlinked_reason ?? ''}>مستقلة</span>}</td><td className="p-2">{i.supplier_name}</td><td className="p-2 text-center font-mono">{i.supplier_invoice_no}</td><td className="p-2 text-center">{i.supplier_invoice_date}</td><td className="p-2 text-center font-mono font-bold">{nf(i.total)} {i.currency_code}</td><td className="p-2 text-center">{i.lines}</td><td className="p-2 text-center">{i.status === 'POSTED' ? 'مرحّلة' : <span className="text-rose-700">ملغاة</span>}</td>
+        <td className="flex gap-1 p-2"><button type="button" onClick={() => void toggleInvoice(i.id)} className="rounded border px-2 py-1 text-xs font-bold">{openInv === i.id ? 'إخفاء' : 'فتح'}</button>{i.status === 'POSTED' && <button type="button" disabled={busy} onClick={() => { if (window.confirm('إلغاء الفاتورة؟ يُعكس القيد وتعود بنودها «مسعّرة».')) void act(() => voidInvoice(i.id), 'أُلغيت الفاتورة'); }} className="rounded border px-2 py-1 text-xs font-bold text-rose-700">إلغاء</button>}</td></tr>
+        {openInv === i.id && <tr className="border-t bg-slate-50"><td colSpan={8} className="p-3"><InvoiceDetail d={invDetail} /></td></tr>}</Fragment>)}
         {!invoices.length && <tr><td colSpan={8} className="p-6 text-center text-slate-500">لا فواتير.</td></tr>}</tbody></table></div>}
   </div>;
 };
+
+/** تفاصيل فاتورة خدمات: كل بنودها وخدماتها ومراجع الاستلام، مع طباعة وتصدير CSV. */
+function InvoiceDetail({ d }: { d: ServiceInvoiceDetail | null }) {
+  if (!d) return <span className="text-xs text-slate-500">جارٍ التحميل…</span>;
+  const exportCsv = () => {
+    const rows = [['الفاتورة', 'مستند الاستلام', 'مرجع المصنعية', 'الخامة', 'كود الدسان', 'الخدمة عند الاستلام', 'الخدمة المعتمدة', 'الكمية', 'الوحدة', 'السعر', 'العملة', 'الإجمالي'],
+      ...d.lines.map((l) => [d.invoice.invoice_no, l.receipt_no ?? '', l.job_no, l.item_name ?? '', l.item_design_code ?? '', l.received_service_name, l.billed_service_name, l.billable_qty, UNIT_LABEL[l.pricing_unit], l.unit_price, l.currency_code, l.total]),
+      ...d.direct.map((l) => [d.invoice.invoice_no, '', '', l.description ?? '', '', l.service_name, l.service_name, l.quantity, UNIT_LABEL[l.pricing_unit], l.unit_price, d.invoice.currency_code, l.total])];
+    const csv = '\ufeff' + rows.map((r) => r.map((c) => `"${String(c).replaceAll('"', '""')}"`).join(',')).join('\n');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); a.download = `${d.invoice.invoice_no}.csv`; a.click(); URL.revokeObjectURL(a.href);
+  };
+  return <div className="space-y-2 text-xs" data-testid="service-invoice-detail">
+    <div className="flex flex-wrap items-center gap-2"><b>فاتورة {d.invoice.invoice_no}</b><span>مورد: {d.invoice.supplier_name} · فاتورة المورد {d.invoice.supplier_invoice_no} · {d.invoice.supplier_invoice_date}</span>
+      <button type="button" className="rounded border bg-white px-2 py-1 font-bold" onClick={() => window.print()}>طباعة</button><button type="button" className="rounded border bg-white px-2 py-1 font-bold" onClick={exportCsv}>تصدير CSV</button></div>
+    <table className="w-full min-w-[900px] bg-white"><thead className="bg-slate-100"><tr><th className="p-1 text-right">مستند الاستلام</th><th className="p-1 text-right">مرجع المصنعية</th><th className="p-1 text-right">الخامة</th><th className="p-1 text-right">عند الاستلام</th><th className="p-1 text-right">المعتمدة</th><th className="p-1">الكمية</th><th className="p-1">السعر</th><th className="p-1">الإجمالي</th></tr></thead>
+      <tbody>{d.lines.map((l) => <tr key={l.id} className={`border-t ${l.service_changed ? 'bg-amber-50' : ''}`}><td className="p-1 font-mono">{l.receipt_no ?? '—'}</td><td className="p-1 font-mono">{l.job_no}</td><td className="p-1">{l.item_name ?? '—'} <span className="font-mono text-[10px] text-slate-500">{l.item_design_code}</span></td><td className="p-1">{l.received_service_name}</td><td className="p-1 font-bold">{l.billed_service_name}{l.service_changed && <span className="ms-1 text-[10px] text-amber-700">(مُصحَّحة: {l.service_change_reason})</span>}</td><td className="p-1 text-center font-mono">{nf(l.billable_qty, 1)} {UNIT_LABEL[l.pricing_unit]}</td><td className="p-1 text-center font-mono">{nf(l.unit_price, 4)} {l.currency_code}</td><td className="p-1 text-center font-mono font-bold">{nf(l.total)}</td></tr>)}
+        {d.direct.map((l) => <tr key={l.id} className="border-t"><td className="p-1" colSpan={4}>{l.service_name}{l.description ? ` — ${l.description}` : ''}</td><td className="p-1">{l.service_name}</td><td className="p-1 text-center font-mono">{nf(l.quantity, 1)} {UNIT_LABEL[l.pricing_unit]}</td><td className="p-1 text-center font-mono">{nf(l.unit_price, 4)}</td><td className="p-1 text-center font-mono font-bold">{nf(l.total)}</td></tr>)}</tbody></table>
+  </div>;
+}
 
 /** فاتورة خدمات مصنعية مباشرة من المحاسب بلا إرسالية أو استلام مخزني: لا حركة مخزنية ولا صنف وهمي، مع توثيق سبب عدم الربط. */
 function DirectInvoice({ onDone }: { onDone: (msg: string) => void }) {

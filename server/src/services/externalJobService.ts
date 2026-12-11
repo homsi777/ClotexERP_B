@@ -207,7 +207,7 @@ export async function listExternalJobs(
     p++;
   }
   // السارية (لم تُقفل دورتها) للاستلام، والمقفلة تبقى في الأرشيف للعرض.
-  if (opts.lifecycle === 'OPEN') conds.push('ej.lifecycle_closed_at IS NULL');
+  if (opts.lifecycle === 'OPEN') conds.push("ej.lifecycle_closed_at IS NULL AND ej.job_kind <> 'LEGACY_RECEIPT'");
   else if (opts.lifecycle === 'CLOSED') conds.push('ej.lifecycle_closed_at IS NOT NULL');
   if (opts.jobKind && ['GENERAL', 'PROCESSING'].includes(opts.jobKind)) {
     conds.push(`ej.job_kind = $${p}`);

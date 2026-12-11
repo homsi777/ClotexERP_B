@@ -31,12 +31,17 @@ export function maskMoneyRow<T extends Record<string, unknown>>(row: T, kind: 'h
   return out as T;
 }
 
+
 export interface PricingQueueItem {
   kind: 'SALES' | 'PURCHASE' | 'EXTERNAL';
   id: string;
   invoiceNo: string;
   invoiceDate: string;
   partyName: string;
+  /** مصنعية: رابط مباشر لمستند الاستلام ضمن شاشة التسعير والفوترة + نوع الإشعار وعدد البنود المطلوب معالجتها */
+  href?: string;
+  label?: string;
+  count?: number;
 }
 
 /** مسودات الشراء والبيع المنتظرة تسعير المحاسب (لإشعارات الجرس). */
@@ -55,16 +60,18 @@ export async function listPricingQueue(db: Db, companyId: string): Promise<{ tot
       ORDER BY pi.invoice_date DESC, pi.created_at DESC LIMIT 50`,
     [companyId],
   );
-  // مصنعية خارجية انتهت مخزونياً (استُلمت وأُقفل جردها) وبانتظار تسعير المحاسب.
-  const external = await db.query(
-    `SELECT ej.id, ej.job_no, ej.created_at::date::text AS invoice_date, s.name AS party
-       FROM external_jobs ej JOIN suppliers s ON s.id = ej.supplier_id AND s.company_id = ej.company_id
-      WHERE ej.company_id = $1 AND ej.document_status = 'CONFIRMED' AND ej.inventory_completed_at IS NOT NULL AND ej.fee_posted_at IS NULL
-      ORDER BY ej.inventory_completed_at DESC LIMIT 50`,
-    [companyId],
-  );
+  // مصنعيات مستلمة تحتاج تسعيراً/فوترة: مبنية على بنود الخدمات المستلمة فعلياً (لا على الإرسالية) ومجمّعة بمستند الاستلام.
+  // مراجع LX الأرشيفية لا تظهر كمرجع بحدّ ذاته — تظهر فقط خدمات استلامها.
+  // استيراد ديناميكي لتفادي دورة استيراد مع خدمات الفواتير.
+  let externalDocs: Awaited<ReturnType<typeof import('./externalMfgService.js').listExternalBillingAlertDocs>> = [];
+  try { externalDocs = await (await import('./externalMfgService.js')).listExternalBillingAlertDocs(db, companyId); } catch { externalDocs = []; }
   const items: PricingQueueItem[] = [
-    ...external.rows.map((r) => ({ kind: 'EXTERNAL' as const, id: r.id, invoiceNo: r.job_no, invoiceDate: r.invoice_date, partyName: r.party })),
+    ...externalDocs.map((d) => {
+      const n = d.pending > 0 ? d.pending : d.priced;
+      const label = d.pending > 0 ? (d.partial ? 'مصنعية مستلمة جزئياً بحاجة إلى تسعير' : 'مصنعية مستلمة بحاجة إلى تسعير') : 'مصنعية مسعّرة بانتظار الفوترة';
+      return { kind: 'EXTERNAL' as const, id: d.batch_id ?? d.job_id, invoiceNo: d.doc_no, invoiceDate: '', partyName: `${d.supplier} — ${n} بند`, label, count: n,
+        href: `/purchases/external-billing?job=${d.job_id}${d.batch_id ? `&batch=${d.batch_id}` : ''}` };
+    }),
     ...sales.rows.map((r) => ({ kind: 'SALES' as const, id: r.id, invoiceNo: r.invoice_no, invoiceDate: r.invoice_date, partyName: r.party })),
     ...purchases.rows.map((r) => ({ kind: 'PURCHASE' as const, id: r.id, invoiceNo: r.invoice_no, invoiceDate: r.invoice_date, partyName: r.party })),
   ];

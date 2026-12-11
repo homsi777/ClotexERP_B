@@ -295,14 +295,14 @@ export async function syncBillingLines(db: Db, companyId: string, scope: { jobId
             count(*)::int AS rolls, sum(e.len) AS recv_m, COALESCE(sum(e.kg),0) AS recv_kg, COALESCE(sum(e.len) FILTER (WHERE NOT e.bad),0) AS acc_m, COALESCE(sum(e.kg) FILTER (WHERE NOT e.bad),0) AS acc_kg,
             count(*) FILTER (WHERE NOT e.bad)::int AS acc_rolls, sum(e.sent_m) AS sent_m, count(*) FILTER (WHERE e.kg IS NULL)::int AS kg_missing
        FROM exec e JOIN external_jobs j ON j.id=e.job_id AND j.company_id=$1
-      WHERE j.document_status='CONFIRMED' AND j.job_kind IN ('PROCESSING','LEGACY_RECEIPT','YARN_JOB') AND j.inventory_completed_at IS NOT NULL AND j.fee_posted_at IS NULL AND j.fee_amount IS NULL
+      WHERE j.document_status='CONFIRMED' AND j.job_kind IN ('PROCESSING','LEGACY_RECEIPT','YARN_JOB') AND j.fee_posted_at IS NULL AND j.fee_amount IS NULL
         AND NOT EXISTS (SELECT 1 FROM manufacturing_external_links ml WHERE ml.company_id=j.company_id AND ml.job_id=j.id) AND NOT EXISTS (SELECT 1 FROM manufacturing_external_cost_shares ms WHERE ms.company_id=j.company_id AND ms.job_id=j.id)
         AND ($3::uuid IS NULL OR j.supplier_id=$3)
       GROUP BY j.qty_unit, e.job_id, j.supplier_id, j.legacy_billing_status, e.svc_id, e.svc_catalog, e.svc_basis, 8, 9`, [companyId, scope.jobId ?? null, scope.supplierId ?? null])).rows;
-  const existing = new Map<string, { id: string; status: string }>();
-  for (const r of (await db.query<{ id: string; status: string; job_service_id: string; fabric_item_id: string | null; batch_id: string | null }>(
-    `SELECT id, status, job_service_id, fabric_item_id, batch_id FROM external_service_billing_lines WHERE company_id=$1 AND ($2::uuid IS NULL OR job_id=$2)`, [companyId, scope.jobId ?? null])).rows) {
-    existing.set(`${r.job_service_id}|${r.fabric_item_id ?? ''}|${r.batch_id ?? ''}`, { id: r.id, status: r.status });
+  const existing = new Map<string, { id: string; status: string; approved: string | null }>();
+  for (const r of (await db.query<{ id: string; status: string; job_service_id: string; fabric_item_id: string | null; batch_id: string | null; approved_service_id: string | null }>(
+    `SELECT id, status, job_service_id, fabric_item_id, batch_id, approved_service_id FROM external_service_billing_lines WHERE company_id=$1 AND ($2::uuid IS NULL OR job_id=$2)`, [companyId, scope.jobId ?? null])).rows) {
+    existing.set(`${r.job_service_id}|${r.fabric_item_id ?? ''}|${r.batch_id ?? ''}`, { id: r.id, status: r.status, approved: r.approved_service_id });
   }
   const reworkKinds = new Map<string, string | null>();
   const FREE_NOTE: Record<string, string> = { FREE_REDO: 'إعادة تحضير مجانية بسبب خطأ المصبغة — بلا مصنعية جديدة', REPLACEMENT: 'تبديل بسبب عيب المصبغة — بلا مصنعية جديدة' };
@@ -312,7 +312,11 @@ export async function syncBillingLines(db: Db, companyId: string, scope: { jobId
     const freeNote = FREE_NOTE[reworkKinds.get(jid) ?? ''] ?? null;
     const g: Grp = { kgJob: x.qty_unit === 'KG', jobId: String(x.job_id), supplierId: String(x.supplier_id), legacyStatus: (x.legacy_billing_status as string | null) ?? null, svcId: String(x.svc_id), svcCatalog: (x.svc_catalog as string | null) ?? null, svcBasis: x.svc_basis as PricingUnit,
       itemId: (x.item_id as string | null) ?? null, batchId: (x.batch_id as string | null) ?? null, rolls: Number(x.rolls), recvM: Number(x.recv_m), recvKg: Number(x.recv_kg), accM: Number(x.acc_m), accKg: Number(x.acc_kg), accRolls: Number(x.acc_rolls), sentM: x.sent_m == null ? null : Number(x.sent_m), kgMissing: Number(x.kg_missing) };
-    const price = g.svcCatalog ? await resolveSupplierPrice(db, companyId, g.supplierId, g.svcCatalog, g.itemId) : null;
+    const key = `${g.svcId}|${g.itemId ?? ''}|${g.batchId ?? ''}`;
+    const have = existing.get(key);
+    // الخدمة المعتمدة محاسبياً (إن صُحِّحت) هي مرجع السعر المقترح؛ الخدمة المسجّلة عند الاستلام تبقى كما هي.
+    const priceCatalog = have?.approved ?? g.svcCatalog;
+    const price = priceCatalog ? await resolveSupplierPrice(db, companyId, g.supplierId, priceCatalog, g.itemId) : null;
     // مهمة بوحدة الكيلو لا تحمل أمتاراً: التسعير بالمتر غير ممكن فيها (يُحوَّل للكيلو ولا يُقترح سعر متر)، والتسعير بالكيلو/التوب/المبلغ الثابت ممكن
     // سعر السن: مصنعية المتر = عدد السن (للإرسالية والخامة) × سعر السن؛ تُسعَّر الأمتار المستلمة. لا ينطبق على مهمة بالكيلو.
     let toothCount: number | null = null; let toothPrice: number | null = null;
@@ -331,13 +335,11 @@ export async function syncBillingLines(db: Db, companyId: string, scope: { jobId
     const basis: BillingBasis = price?.billingBasis ?? 'RECEIVED';
     const q = qtyOf(unit, g);
     const billable = basis === 'SENT' ? (q.sent ?? q.received) : basis === 'ACCEPTED' ? q.accepted : q.received;
-    const key = `${g.svcId}|${g.itemId ?? ''}|${g.batchId ?? ''}`;
-    const have = existing.get(key);
     const defective = unit === 'METER' ? round3(g.recvM - g.accM) : unit === 'KG' ? round3(g.recvKg - g.accKg) : g.rolls - g.accRolls;
     if (!have) {
       await db.query(
         `INSERT INTO external_service_billing_lines (company_id,supplier_id,job_id,job_service_id,fabric_item_id,batch_id,pricing_unit,billing_basis,rolls,sent_qty,received_qty,accepted_qty,defective_qty,billable_qty,suggested_price,suggested_currency,status,exclude_note,tooth_count,tooth_unit_price)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) ON CONFLICT DO NOTHING`,
         [companyId, g.supplierId, g.jobId, g.svcId, g.itemId, g.batchId, unit, basis, g.rolls, q.sent, q.received, q.accepted, defective, billable, (unitCoerced ? null : effPrice?.unitPrice ?? null), (unitCoerced ? null : effPrice?.currencyCode ?? null),
           g.legacyStatus === 'FULL' || freeNote ? 'EXCLUDED' : 'PENDING', freeNote ?? (g.legacyStatus === 'FULL' ? 'مفوترة بالكامل بالبرنامج القديم (حسب بيانات الاستلام المرحّل)' : null), toothCount, toothPrice]);
     } else if (have.status === 'PENDING') {
@@ -366,9 +368,17 @@ export async function listBillingLines(db: Db, companyId: string, f: BillingFilt
     `SELECT b.id, b.status, b.supplier_id, s.name AS supplier_name, b.job_id, j.job_no, j.job_kind, j.legacy_dispatch_no, j.legacy_billing_status, j.legacy_billing_note, bt.id AS batch_id, bt.dye_paper_no AS supplier_paper_no, bt.received_at::text AS received_at,
             b.job_service_id, js.name AS service_name, js.service_id AS service_catalog_id, b.fabric_item_id, i.name AS item_name, i.internal_code AS item_code, b.tooth_count::float AS tooth_count, b.tooth_unit_price::float AS tooth_unit_price, b.pricing_unit, b.billing_basis, b.rolls,
             b.sent_qty::float AS sent_qty, b.received_qty::float AS received_qty, b.accepted_qty::float AS accepted_qty, b.defective_qty::float AS defective_qty, b.billable_qty::float AS billable_qty, b.override_reason,
-            b.suggested_price::float AS suggested_price, b.suggested_currency, b.unit_price::float AS unit_price, b.currency_code, b.total::float AS total, b.exclude_note, b.invoice_id, inv.invoice_no AS invoice_no, inv.supplier_invoice_no
+            b.suggested_price::float AS suggested_price, b.suggested_currency, b.unit_price::float AS unit_price, b.currency_code, b.total::float AS total, b.exclude_note, b.invoice_id, inv.invoice_no AS invoice_no, inv.supplier_invoice_no,
+            j.sent_date::text AS sent_date, i.design_code AS item_design_code,
+            (SELECT sl.slip_no FROM intake_dispatch_slips sl WHERE sl.return_batch_id=b.batch_id AND sl.company_id=b.company_id ORDER BY sl.created_at LIMIT 1) AS receipt_no,
+            js.name AS received_service_name,
+            CASE WHEN j.job_kind='LEGACY_RECEIPT' OR js.added_at_receipt THEN NULL ELSE js.name END AS sent_service_name,
+            (j.job_kind='LEGACY_RECEIPT') AS sent_unknown_legacy,
+            b.approved_service_id, ap.name AS approved_service_name, COALESCE(b.approved_service_id, js.service_id) AS billed_service_catalog_id, COALESCE(ap.name, js.name) AS billed_service_name,
+            b.service_changed_at::text AS service_changed_at, b.service_change_reason,
+            (SELECT COALESCE(u.full_name,u.username) FROM users u WHERE u.id=b.service_changed_by) AS service_changed_by_name
        FROM external_service_billing_lines b JOIN external_jobs j ON j.id=b.job_id AND j.company_id=b.company_id JOIN suppliers s ON s.id=b.supplier_id
-       JOIN external_job_services js ON js.id=b.job_service_id LEFT JOIN fabric_items i ON i.id=b.fabric_item_id LEFT JOIN external_job_return_batches bt ON bt.id=b.batch_id LEFT JOIN external_service_invoices inv ON inv.id=b.invoice_id
+       JOIN external_job_services js ON js.id=b.job_service_id LEFT JOIN external_job_preparation_types ap ON ap.id=b.approved_service_id LEFT JOIN fabric_items i ON i.id=b.fabric_item_id LEFT JOIN external_job_return_batches bt ON bt.id=b.batch_id LEFT JOIN external_service_invoices inv ON inv.id=b.invoice_id
       WHERE ${where.join(' AND ')} AND j.fee_amount IS NULL AND j.fee_posted_at IS NULL AND NOT EXISTS (SELECT 1 FROM manufacturing_external_links ml WHERE ml.company_id=j.company_id AND ml.job_id=j.id) AND NOT EXISTS (SELECT 1 FROM manufacturing_external_cost_shares ms WHERE ms.company_id=j.company_id AND ms.job_id=j.id) ORDER BY s.name, j.job_no, js.name, i.name LIMIT 2000`, params)).rows;
 }
 
@@ -396,12 +406,87 @@ export async function priceBillingLines(db: Db, companyId: string, userId: strin
     await db.query(`UPDATE external_service_billing_lines SET unit_price=$2, currency_code=$3, billable_qty=$4, override_reason=$5, total=$6, status='PRICED', priced_by=$7, priced_at=now() WHERE id=$1`, [l.id, l.unitPrice, cur, qty, reason, total, userId]);
     if (l.saveAsSupplierPrice) {
       const js = (await db.query('SELECT service_id FROM external_job_services WHERE id=$1', [b.job_service_id])).rows[0];
-      if (js?.service_id) await addSupplierPrice(db, companyId, userId, b.supplier_id, { serviceId: js.service_id, fabricItemId: b.fabric_item_id, unitPrice: l.unitPrice, currencyCode: cur, pricingUnit: b.pricing_unit, billingBasis: b.billing_basis });
+      const billedCatalog = (b.approved_service_id as string | null) ?? js?.service_id;
+      if (billedCatalog) await addSupplierPrice(db, companyId, userId, b.supplier_id, { serviceId: billedCatalog, fabricItemId: b.fabric_item_id, unitPrice: l.unitPrice, currencyCode: cur, pricingUnit: b.pricing_unit, billingBasis: b.billing_basis });
     }
     n++;
   }
   return { priced: n };
 }
+const changeServiceInput = z.object({ lineId: uuid, serviceId: uuid, reason: z.string().trim().min(3, 'سبب تعديل الخدمة مطلوب').max(500) }).strict();
+/**
+ * تصحيح نوع الخدمة محاسبياً لبند فوترة (مثلاً «تحضير» ← «صباغة» بحسب فاتورة المصبغة).
+ * لا يمسّ الكمية المخزنية ولا بيانات الإرسال/الاستلام ولا يعيد تنفيذ الاستلام؛ يسجّل الأصل والجديد والسبب والمستخدم.
+ * السعر السابق لا يُعتمد تلقائياً: يُصفَّر ويعود البند «بانتظار التسعير» بسعر مقترح من دليل أسعار المورد للخدمة الجديدة.
+ */
+export async function changeBillingService(db: PoolClient, companyId: string, userId: string, raw: unknown) {
+  const input = changeServiceInput.parse(raw);
+  const b = (await db.query(
+    `SELECT b.*, js.service_id AS received_catalog_id, js.name AS received_name FROM external_service_billing_lines b JOIN external_job_services js ON js.id=b.job_service_id
+      WHERE b.id=$1 AND b.company_id=$2 FOR UPDATE OF b`, [input.lineId, companyId])).rows[0];
+  if (!b) fail('بند الفوترة غير موجود', 'NOT_FOUND');
+  if (b.status === 'INVOICED') fail('البند مفوتر؛ لا تُعدَّل خدمته مباشرة — يلزم إلغاء الفاتورة أولاً (التصحيح المحاسبي الحالي)', 'INVALID_STATE');
+  if (b.status === 'EXCLUDED') fail('البند مستبعد؛ أعده للانتظار أولاً', 'INVALID_STATE');
+  const target = (await db.query<{ id: string; name: string; is_active: boolean; domain: string }>('SELECT id, name, is_active, domain FROM external_job_preparation_types WHERE id=$1 AND company_id=$2', [input.serviceId, companyId])).rows[0];
+  if (!target) fail('الخدمة غير موجودة في دليل خدمات المصنعية', 'NOT_FOUND');
+  if (!target.is_active) fail('الخدمة موقوفة في الدليل');
+  const fromId: string | null = b.approved_service_id ?? b.received_catalog_id ?? null;
+  const fromName: string = b.approved_service_id
+    ? ((await db.query('SELECT name FROM external_job_preparation_types WHERE id=$1', [b.approved_service_id])).rows[0]?.name as string)
+    : (b.received_name as string);
+  if (fromId && fromId === target.id) fail('هذه هي الخدمة المعتمدة حالياً للبند');
+  // العودة للخدمة المسجّلة عند الاستلام = إزالة التصحيح (NULL)
+  const store = target.id === b.received_catalog_id ? null : target.id;
+  await db.query(
+    `UPDATE external_service_billing_lines SET approved_service_id=$2, service_changed_by=$3, service_changed_at=now(), service_change_reason=$4,
+            status='PENDING', unit_price=NULL, currency_code=NULL, total=NULL, override_reason=NULL, priced_by=NULL, priced_at=NULL WHERE id=$1`, [b.id, store, userId, input.reason]);
+  await db.query(
+    `INSERT INTO external_service_billing_service_changes (company_id, billing_line_id, from_service_id, from_service_name, to_service_id, to_service_name, reason, changed_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+    [companyId, b.id, fromId, fromName, target.id, target.name, input.reason, userId]);
+  // تحديث الكمية/الوحدة/السعر المقترح وفق الخدمة الجديدة ودليل أسعار المورد (البند الآن PENDING فيُعاد احتسابه)
+  await syncBillingLines(db, companyId, { jobId: b.job_id });
+  return { id: b.id as string, serviceName: target.name };
+}
+export async function listBillingServiceChanges(db: Db, companyId: string, lineId: string) {
+  return (await db.query(
+    `SELECT c.id, c.from_service_name, c.to_service_name, c.reason, c.changed_at::text AS changed_at, COALESCE(u.full_name,u.username) AS by
+       FROM external_service_billing_service_changes c LEFT JOIN users u ON u.id=c.changed_by WHERE c.company_id=$1 AND c.billing_line_id=$2 ORDER BY c.changed_at DESC`, [companyId, lineId])).rows;
+}
+
+/** تفاصيل فاتورة خدمات: كل بنودها وخدماتها ومراجع الاستلام المرتبطة (سطر واحد بالسجل، التفاصيل عند الفتح). */
+export async function getServiceInvoiceDetail(db: Db, companyId: string, invoiceId: string) {
+  const inv = (await db.query(
+    `SELECT i.id, i.invoice_no, i.source, i.unlinked_reason, i.supplier_id, s.name AS supplier_name, i.supplier_invoice_no, i.supplier_invoice_date::text AS supplier_invoice_date, i.currency_code, i.total::float AS total, i.status, i.attachments, i.notes, i.created_at::text AS created_at
+       FROM external_service_invoices i JOIN suppliers s ON s.id=i.supplier_id WHERE i.id=$1 AND i.company_id=$2`, [invoiceId, companyId])).rows[0];
+  if (!inv) fail('الفاتورة غير موجودة', 'NOT_FOUND');
+  const lines = (await db.query(
+    `SELECT b.id, b.job_id, j.job_no, j.job_kind, bt.id AS batch_id, bt.dye_paper_no AS supplier_paper_no, bt.received_at::text AS received_at,
+            (SELECT sl.slip_no FROM intake_dispatch_slips sl WHERE sl.return_batch_id=b.batch_id AND sl.company_id=b.company_id ORDER BY sl.created_at LIMIT 1) AS receipt_no,
+            js.name AS received_service_name, COALESCE(ap.name, js.name) AS billed_service_name, (b.approved_service_id IS NOT NULL) AS service_changed, b.service_change_reason,
+            i.name AS item_name, i.design_code AS item_design_code, b.pricing_unit, b.billable_qty::float AS billable_qty, b.unit_price::float AS unit_price, b.currency_code, b.total::float AS total
+       FROM external_service_billing_lines b JOIN external_jobs j ON j.id=b.job_id JOIN external_job_services js ON js.id=b.job_service_id
+       LEFT JOIN external_job_preparation_types ap ON ap.id=b.approved_service_id LEFT JOIN fabric_items i ON i.id=b.fabric_item_id LEFT JOIN external_job_return_batches bt ON bt.id=b.batch_id
+      WHERE b.company_id=$1 AND b.invoice_id=$2 ORDER BY j.job_no, bt.received_at, js.name, i.name`, [companyId, invoiceId])).rows;
+  const direct = inv.source === 'DIRECT'
+    ? (await db.query(`SELECT d.id, p.name AS service_name, d.description, d.quantity::float AS quantity, d.pricing_unit, d.unit_price::float AS unit_price, d.total::float AS total FROM external_service_direct_lines d JOIN external_job_preparation_types p ON p.id=d.service_id WHERE d.company_id=$1 AND d.invoice_id=$2`, [companyId, invoiceId])).rows
+    : [];
+  return { invoice: inv, lines, direct };
+}
+
+/** مستندات الاستلام التي تحتاج معالجة محاسبية (لإشعارات المصنعية): مجمّعة بمستند الاستلام مع عدد البنود. */
+export async function listExternalBillingAlertDocs(db: Db, companyId: string) {
+  await syncBillingLines(db, companyId);
+  return (await db.query(
+    `SELECT b.job_id, b.batch_id, j.job_no, j.job_kind, s.name AS supplier,
+            COALESCE((SELECT sl.slip_no FROM intake_dispatch_slips sl WHERE sl.return_batch_id=b.batch_id AND sl.company_id=b.company_id ORDER BY sl.created_at LIMIT 1), j.job_no) AS doc_no,
+            count(*) FILTER (WHERE b.status='PENDING')::int AS pending, count(*) FILTER (WHERE b.status='PRICED')::int AS priced,
+            EXISTS (SELECT 1 FROM external_jobs jj WHERE jj.id=b.job_id AND jj.job_kind='PROCESSING' AND jj.lifecycle_closed_at IS NULL
+                    AND EXISTS (SELECT 1 FROM external_job_lines l WHERE l.job_id=jj.id AND l.company_id=jj.company_id AND l.line_status='SENT')) AS partial
+       FROM external_service_billing_lines b JOIN external_jobs j ON j.id=b.job_id JOIN suppliers s ON s.id=b.supplier_id
+      WHERE b.company_id=$1 AND b.status IN ('PENDING','PRICED')
+      GROUP BY b.job_id, b.batch_id, j.job_no, j.job_kind, s.name, b.company_id ORDER BY max(b.created_at) DESC LIMIT 200`, [companyId])).rows as Array<{ job_id: string; batch_id: string | null; job_no: string; job_kind: string; supplier: string; doc_no: string; pending: number; priced: number; partial: boolean }>;
+}
+
 /** استبعاد بنود (مفوترة سابقاً بالبرنامج القديم) أو إعادتها للانتظار. لا يغيّر أي كمية مخزنية. */
 export async function setBillingExcluded(db: Db, companyId: string, ids: string[], exclude: boolean, note: string) {
   if (exclude && !note.trim()) fail('سبب الاستبعاد مطلوب');
@@ -599,7 +684,7 @@ export async function voidServiceInvoice(db: PoolClient, companyId: string, user
 // ───────────── الموردون الحاليون: تنبيه وربط جماعي (بلا ربط تلقائي بالتخمين) ─────────────
 export async function listSuppliersWithoutServices(db: Db, companyId: string) {
   return (await db.query(
-    `SELECT s.id, s.name, s.code, (SELECT count(*)::int FROM external_jobs j WHERE j.supplier_id=s.id AND j.company_id=s.company_id AND j.lifecycle_closed_at IS NULL AND j.document_status='CONFIRMED') AS open_jobs
+    `SELECT s.id, s.name, s.code, (SELECT count(*)::int FROM external_jobs j WHERE j.supplier_id=s.id AND j.company_id=s.company_id AND j.lifecycle_closed_at IS NULL AND j.document_status='CONFIRMED' AND j.job_kind<>'LEGACY_RECEIPT') AS open_jobs
        FROM suppliers s WHERE s.company_id=$1 AND s.is_active AND s.is_processing_party
         AND NOT EXISTS (SELECT 1 FROM supplier_external_services l WHERE l.supplier_id=s.id AND l.is_active) ORDER BY s.name`, [companyId])).rows;
 }

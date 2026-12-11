@@ -92,8 +92,8 @@ export async function computeAlerts(db: Db, companyId: string, s: AlertSettings)
   if (enabled('PRICING_WAITING')) {
     const pq = await listPricingQueue(db, companyId);
     for (const it of pq.items) {
-      const href = it.kind === 'SALES' ? `/invoices/sales/${it.id}/edit` : it.kind === 'EXTERNAL' ? `/purchases/external-jobs/${it.id}?tab=pricing` : `/invoices/purchases/${it.id}/edit`;
-      out.push({ key: `PRICING_WAITING:${it.kind}:${it.id}`, type: 'PRICING_WAITING', severity: 'MEDIUM', title: `بانتظار التسعير — ${it.invoiceNo}`, detail: it.partyName, href });
+      const href = it.href ?? (it.kind === 'SALES' ? `/invoices/sales/${it.id}/edit` : it.kind === 'EXTERNAL' ? `/purchases/external-jobs/${it.id}?tab=pricing` : `/invoices/purchases/${it.id}/edit`);
+      out.push({ key: `PRICING_WAITING:${it.kind}:${it.id}`, type: 'PRICING_WAITING', severity: 'MEDIUM', title: it.label ? `${it.label} — ${it.invoiceNo}` : `بانتظار التسعير — ${it.invoiceNo}`, detail: it.partyName, href });
     }
   }
   if (enabled('DRAFT_STALE')) {
@@ -116,7 +116,7 @@ export async function computeAlerts(db: Db, companyId: string, s: AlertSettings)
   if (enabled('EXTERNAL_LATE')) {
     for (const r of await q<{ id: string; job_no: string; supplier: string | null; age: number }>(
       `SELECT j.id, j.job_no, s.name AS supplier, (current_date - j.sent_date)::int AS age FROM external_jobs j LEFT JOIN suppliers s ON s.id=j.supplier_id AND s.company_id=j.company_id
-        WHERE j.company_id=$1 AND j.document_status='CONFIRMED' AND j.lifecycle_closed_at IS NULL AND j.sent_date < current_date - $2::int ORDER BY j.sent_date LIMIT 200`, [s.externalLateDays])) {
+        WHERE j.company_id=$1 AND j.document_status='CONFIRMED' AND j.job_kind<>'LEGACY_RECEIPT' AND j.lifecycle_closed_at IS NULL AND j.sent_date < current_date - $2::int ORDER BY j.sent_date LIMIT 200`, [s.externalLateDays])) {
       out.push({ key: `EXTERNAL_LATE:${r.id}`, type: 'EXTERNAL_LATE', severity: 'MEDIUM', title: `مصنعية خارجية متأخرة ${r.job_no}`, detail: `${r.supplier ?? ''} · مفتوحة منذ ${r.age} يوماً`, href: `/purchases/external-jobs/${r.id}` });
     }
   }
@@ -271,7 +271,7 @@ export async function listPendingDecisions(db: Db, companyId: string): Promise<D
     out.push({ kind: 'WASTE_DRAFT', id: r.id, title: `إهلاك مادي بانتظار الاعتماد ${r.waste_no}`, detail: r.waste_type, by: null, at: r.at, href: `/inventory/depreciation?search=${encodeURIComponent(r.waste_no)}` });
   }
   const pq = await listPricingQueue(db, companyId);
-  for (const it of pq.items) out.push({ kind: 'PRICING', id: it.id, title: `بانتظار التسعير — ${it.invoiceNo}`, detail: it.partyName, by: null, at: null, href: it.kind === 'SALES' ? `/invoices/sales/${it.id}/edit` : it.kind === 'EXTERNAL' ? `/purchases/external-jobs/${it.id}?tab=pricing` : `/invoices/purchases/${it.id}/edit` });
+  for (const it of pq.items) out.push({ kind: 'PRICING', id: it.id, title: it.label ? `${it.label} — ${it.invoiceNo}` : `بانتظار التسعير — ${it.invoiceNo}`, detail: it.partyName, by: null, at: null, href: it.href ?? (it.kind === 'SALES' ? `/invoices/sales/${it.id}/edit` : it.kind === 'EXTERNAL' ? `/purchases/external-jobs/${it.id}?tab=pricing` : `/invoices/purchases/${it.id}/edit`) });
   for (const r of await q<{ id: string; transfer_no: string; at: string }>(`SELECT id, transfer_no, created_at::text AS at FROM inventory_transfers WHERE company_id=$1 AND status='DRAFT' ORDER BY created_at LIMIT 100`)) {
     out.push({ kind: 'TRANSFER_DRAFT', id: r.id, title: `مناقلة بانتظار التأكيد ${r.transfer_no}`, detail: '', by: null, at: r.at, href: '/inventory/transfers' });
   }

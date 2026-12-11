@@ -137,7 +137,9 @@ const Topbar = () => {
     const load = () => fetchPricingQueue().then((r) => { if (active) setPricingQueue(r.items); }).catch(() => undefined);
     void load();
     const id = window.setInterval(load, 2 * 60 * 1000);
-    return () => { active = false; window.clearInterval(id); };
+    // شاشة التسعير والفوترة تُطلق هذا الحدث بعد كل إجراء ليتحدّث العدّاد فوراً
+    window.addEventListener('clotex:pricing-queue-changed', load);
+    return () => { active = false; window.clearInterval(id); window.removeEventListener('clotex:pricing-queue-changed', load); };
   }, [mayPrice, location.pathname]);
   const pricingCount = pricingQueue.length;
   const [reservationUnread, setReservationUnread] = useState(0);
@@ -462,9 +464,9 @@ const Topbar = () => {
               <ul className="space-y-1">
                 {pricingQueue.slice(0, 8).map((q) => (
                   <li key={`${q.kind}:${q.id}`}>
-                    <Link to={q.kind === 'SALES' ? `/invoices/sales/${q.id}/edit` : q.kind === 'EXTERNAL' ? `/purchases/external-jobs/${q.id}?tab=pricing` : `/invoices/purchases/${q.id}/edit`} onClick={() => setNotifyOpen(false)} className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs hover:bg-orange-100/70">
+                    <Link to={q.href ?? (q.kind === 'SALES' ? `/invoices/sales/${q.id}/edit` : q.kind === 'EXTERNAL' ? `/purchases/external-jobs/${q.id}?tab=pricing` : `/invoices/purchases/${q.id}/edit`)} onClick={() => setNotifyOpen(false)} className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs hover:bg-orange-100/70">
                       <span className="truncate font-mono font-bold">{q.invoiceNo} · {q.partyName}</span>
-                      <span className="shrink-0 font-bold text-orange-800">{q.kind === 'SALES' ? 'بيع' : q.kind === 'EXTERNAL' ? 'مصنعية' : 'شراء'}</span>
+                      <span className="shrink-0 font-bold text-orange-800">{q.label ?? (q.kind === 'SALES' ? 'بيع' : q.kind === 'EXTERNAL' ? 'مصنعية' : 'شراء')}</span>
                     </Link>
                   </li>
                 ))}
