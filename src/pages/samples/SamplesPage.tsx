@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { FlaskConical, Plus, Search, X } from 'lucide-react';
+import { SAMPLE_DOC_LABELS, printSampleDocument, type SampleDoc } from '../../lib/samples/samplePrint';
 import { useToast } from '../../components/NonBlockingToast';
 import { usePermissions } from '../../hooks/usePermissions';
 import { listCustomers, type ApiCustomer } from '../../lib/api/customersApi';
@@ -167,6 +168,8 @@ const DetailDrawer: React.FC<{ id: string; canManage: boolean; onClose: () => vo
     <Modal wide title={`${s.sample_no} — ${s.material_name || 'عينة'} · ${STATUS_LABELS[s.status]}`} onClose={onClose}>
       <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-slate-500">
         <span className="font-mono">{s.barcode}</span><span>{s.party_name ?? '—'}</span><span>{SOURCE_LABELS[s.source_kind]}</span>
+        <select data-testid="sample-print" className="rounded border px-1 py-0.5" value="" onChange={(e) => { if (e.target.value) void printSampleDocument(d, e.target.value as SampleDoc); }}>
+          <option value="">طباعة…</option>{(Object.keys(SAMPLE_DOC_LABELS) as SampleDoc[]).map((k) => <option key={k} value={k}>{SAMPLE_DOC_LABELS[k]}</option>)}</select>
         {d.orders.map((o) => <button key={o.id} type="button" className="text-indigo-700 underline" onClick={() => navigate(`/orders?order=${o.id}`)}>طلبية {o.order_no}</button>)}
       </div>
       <div className="mb-3 flex gap-2 border-b">{([['file', 'الملف الفني والإصدارات'], ['flow', 'دورة العمل'], ['custody', 'العهدة والمكان'], ['history', 'السجل']] as const).map(([k, l]) => (
