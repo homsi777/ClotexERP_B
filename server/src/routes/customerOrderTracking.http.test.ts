@@ -131,6 +131,11 @@ test('order line tracking: split, stage, dates log, reserved qty, prices hidden,
     const TOL = (id: string, pct: number | null) => wkc('POST', `/api/customer-orders/customer-tolerance/${id}`, { pct });
     assert.equal((await TOL(cust, 4)).statusCode, 200); assert.equal((await TOL(cust, 60)).statusCode, 400);
     assert.equal(Number((await q('SELECT order_tolerance_pct t FROM customers WHERE id=$1', [cust]))[0].t), 4);
+    // سماحية العميل تُقرأ، والتصنيع الخارجي المرتبط للقراءة (فارغ هنا)
+    const gt = await wkc('GET', `/api/customer-orders/customer-tolerance/${cust}`);
+    assert.equal(gt.statusCode, 200); assert.equal(gt.json().data.pct, 4);
+    const ex = await wkc('GET', `/api/customer-orders/tracking/lines/${l1}/external-jobs`);
+    assert.equal(ex.statusCode, 200); assert.deepEqual(ex.json().data.rows, []);
     // إغلاق الطلبية يمنع التعديل
     await q("UPDATE customer_orders SET status='cancelled' WHERE id=$1", [order]);
     assert.equal((await wkc('PUT', `/api/customer-orders/tracking/lines/${l1}`, { priority: 'LOW' })).statusCode, 409);

@@ -298,3 +298,17 @@ export async function setCustomerTolerance(db: PoolClient, user: JwtPayload, cus
   if (!r.rows.length) fail('العميل غير موجود', 'NOT_FOUND');
   await db.query(`INSERT INTO audit_logs(company_id,user_id,action,entity_type,entity_id,details) VALUES($1,$2,'CUSTOMER_ORDER_TOLERANCE','customer',$3,$4::jsonb)`, [user.companyId, user.sub, customerId, JSON.stringify({ pct })]);
 }
+
+/** التصنيع الخارجي المرتبط ببند الطلبية (تتبّع فقط، من ربط بنود أوامر التصنيع الخارجي القائم). */
+export async function lineExternalJobs(db: PoolClient, user: JwtPayload, lineId: string) {
+  const r = await db.query(
+    `SELECT j.id AS "jobId", j.job_no AS "jobNo", j.document_status AS "jobStatus", j.sent_date::text AS "sentDate", sp.name AS "supplierName",
+            l.line_status AS "lineStatus", l.sent_barcode AS "sentBarcode", l.sent_length_m::float AS "sentM", l.new_length_m::float AS "receivedM", l.received_at::text AS "receivedAt"
+       FROM external_job_lines l
+       JOIN external_jobs j ON j.id=l.job_id AND j.company_id=l.company_id
+       LEFT JOIN suppliers sp ON sp.id=j.supplier_id
+      WHERE l.company_id=$1 AND l.customer_order_line_id=$2 AND j.document_status<>'VOIDED'
+      ORDER BY j.sent_date DESC, j.job_no DESC, l.created_at`, [user.companyId, lineId]);
+  const rows = r.rows;
+  return { rows, sentM: rows.filter((x) => x.lineStatus !== 'CANCELLED').reduce((a, x) => a + (x.sentM ?? 0), 0), receivedM: rows.reduce((a, x) => a + (x.receivedM ?? 0), 0) };
+}

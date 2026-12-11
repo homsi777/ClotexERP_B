@@ -4,7 +4,7 @@ import { Download, Printer, Eye, History, Pencil, Search, X } from 'lucide-react
 import { useToast } from '../NonBlockingToast';
 import { OrderRawLinkDialog } from './OrderRawLinkDialog';
 import { OrderMurashQueue } from './OrderMurashQueue';
-import { cancelLineQty } from '../../lib/api/orderTrackingApi';
+import { cancelLineQty, fetchLineExternalJobs, type LineExternalJob } from '../../lib/api/orderTrackingApi';
 import { getStoredToken } from '../../lib/api/client';
 import { ORDER_DOC_LABELS, mailtoUrl, orderDocHtml, orderStatusText, whatsappUrl, type OrderDocKind } from '../../lib/orders/orderDocs';
 import { requestTrialSample } from '../../lib/api/samplesApi';
@@ -285,6 +285,8 @@ const EditDialog: React.FC<{ row: TrackingRow; onClose: () => void; onSaved: () 
   const [tol, setTol] = useState(row.toleranceOwn ? String(row.tolerancePct) : '');
   const [note, setNote] = useState(row.note ?? '');
   const [busy, setBusy] = useState(false);
+  const [ext, setExt] = useState<{ rows: LineExternalJob[]; sentM: number; receivedM: number } | null>(null);
+  useEffect(() => { let live = true; fetchLineExternalJobs(row.lineId).then((d) => { if (live) setExt(d); }).catch(() => undefined); return () => { live = false; }; }, [row.lineId]);
   const sum = (Number(stock) || 0) + (Number(manu) || 0);
   const max = row.ordered - row.cancelledQty;
   const needsReason = (!!row.agreedDeliveryDate && agreed !== row.agreedDeliveryDate) || (!!row.expectedReadyDate && expected !== row.expectedReadyDate);
@@ -342,6 +344,11 @@ const EditDialog: React.FC<{ row: TrackingRow; onClose: () => void; onSaved: () 
             }}>{k === 'cancel' ? 'إلغاء جزء من الكمية' : 'استعادة كمية ملغاة'}</button>
           )))}
         </div>
+        {ext && ext.rows.length > 0 && (
+          <div data-testid="line-external-jobs" className="rounded-lg border border-slate-200 bg-slate-50 p-2 text-xs">
+            <div className="mb-1 font-bold text-slate-700">التصنيع الخارجي المرتبط (للاطلاع فقط) — مرسل {fmt(ext.sentM)} م · مستلم {fmt(ext.receivedM)} م</div>
+            {ext.rows.map((x) => <div key={`${x.jobId}-${x.sentBarcode}`} className="flex flex-wrap gap-x-3"><span>{x.jobNo}</span><span>{x.supplierName ?? '—'}</span><span>{x.sentDate}</span><span>{x.lineStatus === 'SENT' ? 'مرسل' : x.lineStatus === 'RECEIVED' ? 'مستلم' : 'ملغى'}</span><span>{x.sentBarcode ?? ''}</span><span>{fmt(x.sentM ?? 0)} م{x.receivedM != null ? ` ← ${fmt(x.receivedM)} م` : ''}</span></div>)}
+          </div>)}
         <label className="block">ملاحظة<input className={fieldCls} value={note} onChange={(e) => setNote(e.target.value)} /></label>
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="rounded-lg border px-4 py-2">إلغاء</button>

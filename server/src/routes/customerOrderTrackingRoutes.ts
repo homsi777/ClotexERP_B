@@ -8,7 +8,7 @@ import { linkRaw, rawCandidates, unlinkRaw } from '../services/orderRawLinkServi
 import { murashAction, murashOrders } from '../services/orderMurashService.js';
 import { orderReportSummary } from '../services/orderReportService.js';
 import { orderArrivals } from '../services/orderArrivalService.js';
-import { adjustLineCancelledQty, setCustomerTolerance, closeLineRemainder, listOrderLineTracking, orderLineTrackingLog, updateOrderLineTracking, STAGES, PRIORITIES } from '../services/customerOrderTrackingService.js';
+import { lineExternalJobs, adjustLineCancelledQty, setCustomerTolerance, closeLineRemainder, listOrderLineTracking, orderLineTrackingLog, updateOrderLineTracking, STAGES, PRIORITIES } from '../services/customerOrderTrackingService.js';
 
 const bool = z.preprocess((v) => v === 'true' || v === '1' || v === true, z.boolean());
 const querySchema = z.object({
@@ -154,6 +154,11 @@ export const customerOrderTrackingRoutes: FastifyPluginAsync = async (app) => {
     const b = z.object({ qty: z.number().positive(), reason: z.string().trim().min(3).max(500), restore: z.boolean().optional() }).safeParse(req.body ?? {});
     if (!b.success || !z.string().uuid().safeParse(lineId).success) return sendError(reply, 400, 'الكمية والسبب إلزاميان', 'VALIDATION');
     return guarded(reply, (db) => adjustLineCancelledQty(db, req.user!, lineId, b.data), true);
+  });
+  app.get('/tracking/lines/:lineId/external-jobs', async (req, reply) => {
+    const { lineId } = req.params as { lineId: string };
+    if (!z.string().uuid().safeParse(lineId).success) return sendError(reply, 400, 'معرّف غير صالح', 'VALIDATION');
+    return guarded(reply, (db) => lineExternalJobs(db, req.user!, lineId), false);
   });
   app.get('/customer-tolerance/:customerId', async (req, reply) => {
     const { customerId } = req.params as { customerId: string };
