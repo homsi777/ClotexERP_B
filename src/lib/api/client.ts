@@ -1,5 +1,6 @@
 /** عميل HTTP للـ API — لا يحتوي على اعتمادات قاعدة البيانات */
 
+import { tx } from '../orders/orderI18n';
 import { detectClientPlatform } from '../clientPlatform';
 import i18n from '../../i18n/config';
 import { translateManufacturingMessage } from '../externalManufacturingI18n';
@@ -210,7 +211,7 @@ export class ApiRequestError extends Error {
     public statusCode: number,
     public body?: ApiErrorBody,
   ) {
-    super(translateManufacturingMessage(message, i18n.getFixedT(null, 'externalJobs')));
+    super(tx(translateManufacturingMessage(message, i18n.getFixedT(null, 'externalJobs'))));
     this.name = 'ApiRequestError';
   }
 }

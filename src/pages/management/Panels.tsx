@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { tx, txAlert } from '../../lib/orders/orderI18n';
 import { Link } from 'react-router-dom';
 import { Copy, Loader2, Printer, RefreshCw } from 'lucide-react';
 import * as api from '../../lib/api/managementApi';
@@ -17,8 +18,8 @@ function AlertItem({ a, users, onAct }: { a: AlertRow; users: Array<{ id: string
       <div className="min-w-0 space-y-0.5">
         <div className="flex flex-wrap items-center gap-1.5"><span className={`cx-badge ${sevTone[a.severity]}`}>{sevLbl[a.severity]}</span><span className="cx-badge neutral">{a.department}</span>
           {a.status !== 'OPEN' && <span className="cx-badge neutral">{a.status === 'ACKNOWLEDGED' ? 'تم الاطلاع' : a.status === 'SNOOZED' ? 'مؤجَّل' : a.status}</span>}</div>
-        <Link to={a.href} className="block font-bold hover:underline" style={{ color: 'var(--cx-brand)' }}>{a.title}</Link>
-        <p className="cx-muted text-xs"><b>السبب:</b> {a.detail}</p>
+        <Link to={a.href} className="block font-bold hover:underline" style={{ color: 'var(--cx-brand)' }}>{txAlert(a.title)}</Link>
+        <p className="cx-muted text-xs"><b>{tx('السبب')}:</b> {txAlert(a.detail)}</p>
       </div>
       <div className="cx-noprint flex flex-wrap items-center gap-1 text-xs">
         {a.status === 'OPEN' && <button type="button" className="cx-btn" onClick={() => onAct(a, 'ack')}>اطلعت</button>}
@@ -48,8 +49,8 @@ function RulesEditor({ types, settings, onSave }: { types: AlertType[]; settings
     <div className="mt-3 space-y-1">
       <b className="text-xs">أنواع التنبيهات (أوقف ما لا تحتاجه)</b>
       {types.map((t) => t.optional
-        ? <label key={t.type} className="flex items-center gap-2 text-xs"><input type="checkbox" checked={s.enabledOptionalTypes.includes(t.type)} onChange={() => toggle('enabledOptionalTypes', t.type)} />{t.label} <span className="cx-muted">— مطفأ افتراضياً</span></label>
-        : <label key={t.type} className="flex items-center gap-2 text-xs"><input type="checkbox" checked={!s.disabledTypes.includes(t.type)} onChange={() => toggle('disabledTypes', t.type)} />{t.label} <span className="cx-muted">({t.dept})</span></label>)}
+        ? <label key={t.type} className="flex items-center gap-2 text-xs"><input type="checkbox" checked={s.enabledOptionalTypes.includes(t.type)} onChange={() => toggle('enabledOptionalTypes', t.type)} />{tx(t.label)} <span className="cx-muted">— مطفأ افتراضياً</span></label>
+        : <label key={t.type} className="flex items-center gap-2 text-xs"><input type="checkbox" checked={!s.disabledTypes.includes(t.type)} onChange={() => toggle('disabledTypes', t.type)} />{tx(t.label)} <span className="cx-muted">({tx(t.dept)})</span></label>)}
     </div>
     <button type="button" className="cx-btn cx-btn-primary mt-3" onClick={() => void onSave(s)}>حفظ القواعد</button>
   </details>;
