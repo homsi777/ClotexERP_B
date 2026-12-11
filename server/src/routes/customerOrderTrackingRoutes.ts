@@ -128,7 +128,7 @@ export const customerOrderTrackingRoutes: FastifyPluginAsync = async (app) => {
   app.post('/:id/murash', async (req, reply) => {
     const { id } = req.params as { id: string };
     const b = z.object({ action: z.enum(['accept', 'hold', 'resume', 'close_agreed', 'meta']), reason: z.string().max(500).optional(),
-      deliveryMode: z.enum(['PARTIAL_OK', 'FULL_ONLY']).optional(), priority: z.enum(['LOW', 'NORMAL', 'HIGH', 'URGENT']).optional() }).safeParse(req.body ?? {});
+      deliveryMode: z.enum(['PARTIAL_OK', 'FULL_ONLY']).optional(), priority: z.enum(['LOW', 'NORMAL', 'HIGH', 'URGENT']).optional(), tolerancePct: z.number().min(0).max(50).nullable().optional() }).safeParse(req.body ?? {});
     if (!b.success || !z.string().uuid().safeParse(id).success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
     return guarded(reply, (db) => murashAction(db, req.user!, id, b.data), true);
   });

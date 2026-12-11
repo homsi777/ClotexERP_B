@@ -87,7 +87,7 @@ export const fetchOrderReport = () => apiFetch<{ ok: boolean; data: OrderReportS
 export type MurashState = 'AWAITING_REVIEW' | 'IN_FOLLOWUP' | 'ON_HOLD' | 'CLOSED_AGREED';
 export interface MurashOrderRow { id: string; order_no: string; order_date: string; status: string; murash_state: MurashState | null; murash_reason: string | null; delivery_mode: string; order_priority: string; customer_name: string; follow_up_name: string | null; lines: number }
 export const fetchMurashOrders = (state?: MurashState) => apiFetch<{ ok: boolean; data: MurashOrderRow[] }>(`/api/customer-orders/murash-orders${state ? `?state=${state}` : ''}`).then((r) => r.data);
-export const murashOrderAction = (id: string, body: { action: 'accept' | 'hold' | 'resume' | 'close_agreed' | 'meta'; reason?: string; deliveryMode?: string; priority?: string }) =>
+export const murashOrderAction = (id: string, body: { action: 'accept' | 'hold' | 'resume' | 'close_agreed' | 'meta'; reason?: string; deliveryMode?: string; priority?: string; tolerancePct?: number | null }) =>
   apiFetch<{ ok: boolean }>(`/api/customer-orders/${id}/murash`, { method: 'POST', body: JSON.stringify(body) });
 
 export interface RawCandidate { id: string; barcode: string; length_m: number; warehouse_name: string; color_code: string | null; color_name: string | null; created_at: string; linked_line_id: string | null; linked_order_no: string | null; linked_here: boolean | null }

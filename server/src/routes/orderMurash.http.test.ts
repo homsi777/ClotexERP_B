@@ -64,6 +64,9 @@ test('murash state: awaiting review, accept, hold, meta, close by agreement', {
     assert.equal((await adm('POST', M, { action: 'meta', deliveryMode: 'FULL_ONLY', priority: 'URGENT' })).statusCode, 200);
     const o = (await q('SELECT delivery_mode,order_priority,follow_up_user_id FROM customer_orders WHERE id=$1', [order]))[0];
     assert.equal(o.delivery_mode, 'FULL_ONLY'); assert.equal(o.order_priority, 'URGENT'); assert.ok(o.follow_up_user_id);
+    assert.equal((await adm('POST', M, { action: 'meta', tolerancePct: 3 })).statusCode, 200);
+    assert.equal(Number((await q('SELECT tolerance_pct t FROM customer_orders WHERE id=$1', [order]))[0].t), 3);
+    assert.equal((await adm('POST', M, { action: 'meta', tolerancePct: 70 })).statusCode, 400);
     assert.equal((await adm('POST', M, { action: 'hold' })).statusCode, 400);
     assert.equal((await adm('POST', M, { action: 'hold', reason: 'العميل طلب الإيقاف' })).statusCode, 200);
     assert.equal((await adm('POST', M, { action: 'resume' })).statusCode, 200);

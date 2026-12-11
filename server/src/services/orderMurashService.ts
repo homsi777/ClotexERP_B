@@ -9,7 +9,7 @@ const log = (db: PoolClient, u: JwtPayload, orderId: string, action: string, det
   db.query(`INSERT INTO audit_logs(company_id,user_id,action,entity_type,entity_id,details) VALUES($1,$2,$3,'customer_order',$4,$5::jsonb)`, [u.companyId, u.sub, `MURASH_${action.toUpperCase()}`, orderId, JSON.stringify(details)]);
 
 /** حالة متابعة المرش. close_agreed يُلغي المتبقي غير المسلّم بسبب ويغلق الطلبية؛ البضاعة المحجوزة تُفك بآلية الحجز الحالية وما صُنع يبقى بالمخزون. */
-export async function murashAction(db: PoolClient, u: JwtPayload, orderId: string, a: { action: MurashAction; reason?: string; deliveryMode?: string; priority?: string }) {
+export async function murashAction(db: PoolClient, u: JwtPayload, orderId: string, a: { action: MurashAction; reason?: string; deliveryMode?: string; priority?: string; tolerancePct?: number | null }) {
   const o = (await db.query('SELECT * FROM customer_orders WHERE company_id=$1 AND id=$2 FOR UPDATE', [u.companyId, orderId])).rows[0];
   if (!o) return fail('الطلبية غير موجودة', 'NOT_FOUND');
   if (['draft', 'cancelled', 'completed'].includes(o.status)) fail('الطلبية ليست مفتوحة للمتابعة', 'CONFLICT');
@@ -30,8 +30,9 @@ export async function murashAction(db: PoolClient, u: JwtPayload, orderId: strin
   } else if (a.action === 'meta') {
     if (a.deliveryMode && !['PARTIAL_OK', 'FULL_ONLY'].includes(a.deliveryMode)) fail('نمط التسليم غير صالح');
     if (a.priority && !['LOW', 'NORMAL', 'HIGH', 'URGENT'].includes(a.priority)) fail('أولوية غير صالحة');
-    await db.query(`UPDATE customer_orders SET delivery_mode=COALESCE($3,delivery_mode),order_priority=COALESCE($4,order_priority),updated_at=clock_timestamp(),updated_by_user_id=$5 WHERE company_id=$1 AND id=$2`,
-      [u.companyId, orderId, a.deliveryMode ?? null, a.priority ?? null, u.sub]);
+    if (a.tolerancePct != null && (!Number.isFinite(a.tolerancePct) || a.tolerancePct < 0 || a.tolerancePct > 50)) fail('السماحية بين 0 و50%');
+    await db.query(`UPDATE customer_orders SET delivery_mode=COALESCE($3,delivery_mode),order_priority=COALESCE($4,order_priority),tolerance_pct=CASE WHEN $6 THEN $7::numeric ELSE tolerance_pct END,updated_at=clock_timestamp(),updated_by_user_id=$5 WHERE company_id=$1 AND id=$2`,
+      [u.companyId, orderId, a.deliveryMode ?? null, a.priority ?? null, u.sub, a.tolerancePct !== undefined, a.tolerancePct ?? null]);
   } else {
     if (!reason) fail('سبب الإغلاق باتفاق إلزامي');
     // المتبقي غير المسلّم يصبح «ملغى» بالبند (محفوظ بالسجل) ثم تُغلق الطلبية بآلية الحالة الحالية
