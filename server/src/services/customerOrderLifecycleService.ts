@@ -24,6 +24,8 @@ export async function changeCustomerOrderStatus(db:PoolClient,user:JwtPayload,id
   }
   if(status==='cancelled'||status==='completed')for(const line of lines)await releaseOrderLine(db,user.companyId,user.sub,id,line.id);
   await db.query('UPDATE customer_orders SET status=$3,updated_at=clock_timestamp(),updated_by_user_id=$4 WHERE company_id=$1 AND id=$2',[user.companyId,id,status,user.sub]);
+  // الطلبية المؤكدة حديثاً من المسودة تنتظر مراجعة المرش (الطلبيات المؤكدة سابقاً لا تُمسّ)
+  if(previous.status==='draft'&&status==='pending_supply')await db.query("UPDATE customer_orders SET murash_state='AWAITING_REVIEW',murash_state_at=clock_timestamp(),murash_state_by=$3 WHERE company_id=$1 AND id=$2 AND murash_state IS NULL",[user.companyId,id,user.sub]);
   await db.query(`INSERT INTO audit_logs(company_id,user_id,action,entity_type,entity_id,details) VALUES($1,$2,'STATUS_CHANGE','customer_order',$3,$4::jsonb)`,[user.companyId,user.sub,id,JSON.stringify({before:previous.status,after:status,reason:reason??null})]);
 }
 

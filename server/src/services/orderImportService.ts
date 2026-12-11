@@ -64,8 +64,8 @@ export async function commitOrderImport(db: PoolClient, u: JwtPayload, rows: Imp
     const customerId = pv.rows[idxs[0]].customerId!;
     const orderNo = await generateCustomerOrderNo(db, u.companyId);
     const o = (await db.query(
-      `INSERT INTO customer_orders(company_id,order_no,order_date,customer_id,status,notes,expected_date,created_by_user_id,updated_by_user_id,external_ref)
-       VALUES($1,$2,COALESCE($3::date,current_date),$4,'pending_supply',$5,$6::date,$7,$7,$8) RETURNING id`,
+      `INSERT INTO customer_orders(company_id,order_no,order_date,customer_id,status,notes,expected_date,created_by_user_id,updated_by_user_id,external_ref,murash_state,murash_state_at)
+       VALUES($1,$2,COALESCE($3::date,current_date),$4,'pending_supply',$5,$6::date,$7,$7,$8,'IN_FOLLOWUP',clock_timestamp()) RETURNING id`,
       [u.companyId, orderNo, first.date || null, customerId, `مستورد من Excel${first.externalNo ? ` (رقم خارجي ${first.externalNo})` : ''}`, first.deliveryDate || null, u.sub, key.startsWith('X:') ? key.slice(2) : null])).rows[0];
     let n = 0;
     for (const i of idxs) {

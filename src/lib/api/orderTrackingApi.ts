@@ -83,3 +83,9 @@ export interface OrderReportSummary {
   note: string;
 }
 export const fetchOrderReport = () => apiFetch<{ ok: boolean; data: OrderReportSummary }>('/api/customer-orders/reports/summary').then((r) => r.data);
+
+export type MurashState = 'AWAITING_REVIEW' | 'IN_FOLLOWUP' | 'ON_HOLD' | 'CLOSED_AGREED';
+export interface MurashOrderRow { id: string; order_no: string; order_date: string; status: string; murash_state: MurashState | null; murash_reason: string | null; delivery_mode: string; order_priority: string; customer_name: string; follow_up_name: string | null; lines: number }
+export const fetchMurashOrders = (state?: MurashState) => apiFetch<{ ok: boolean; data: MurashOrderRow[] }>(`/api/customer-orders/murash-orders${state ? `?state=${state}` : ''}`).then((r) => r.data);
+export const murashOrderAction = (id: string, body: { action: 'accept' | 'hold' | 'resume' | 'close_agreed' | 'meta'; reason?: string; deliveryMode?: string; priority?: string }) =>
+  apiFetch<{ ok: boolean }>(`/api/customer-orders/${id}/murash`, { method: 'POST', body: JSON.stringify(body) });

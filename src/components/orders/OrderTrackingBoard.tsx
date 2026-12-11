@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import { Download, Printer, Eye, History, Pencil, Search, X } from 'lucide-react';
 import { useToast } from '../NonBlockingToast';
+import { OrderMurashQueue } from './OrderMurashQueue';
 import { requestTrialSample } from '../../lib/api/samplesApi';
 import {
   PRIORITY_LABELS, STAGE_LABELS, TRACKING_PRIORITIES, TRACKING_STAGES, fetchOrderLineTrackingLog, fetchOrderTracking,
@@ -86,6 +87,7 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
 
   return (
     <div className="space-y-3" dir="rtl" data-testid="order-tracking-board">
+      <OrderMurashQueue canEdit={canEdit} onOpenOrder={onOpenOrder} onChanged={() => void load()} />
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
         {KPIS.map((k) => (
           <button key={k.key} type="button" onClick={() => setKpi(k.key)} data-testid={`kpi-${k.key}`}
