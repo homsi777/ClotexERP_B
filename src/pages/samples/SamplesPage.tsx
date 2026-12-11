@@ -153,6 +153,11 @@ const CreateDialog: React.FC<{ onClose: () => void; onCreated: (id: string) => v
   );
 };
 
+const EVENT_LABELS: Record<string, string> = lazyLabels({
+  CREATED: 'تسجيل العينة', UPDATED: 'تعديل بيانات العينة', STATUS: 'نقل بين المراحل', VERSION_CREATED: 'إنشاء إصدار جديد', VERSION_UPDATED: 'تعديل إصدار',
+  DECISION: 'قرار على الإصدار', CUSTODY: 'نقل العهدة', RETURNED_TO_CUSTOMER: 'إعادة للعميل', CONVERTED: 'تحويل إلى طلبية', REOPENED: 'إعادة فتح العينة المعتمدة',
+});
+
 const SPEC_FIELDS: Array<[string, string]> = [
   ['fabric_type', 'نوع الخامة'], ['composition', 'التركيبة ونسبها'], ['warp_yarn', 'خيوط السدى'], ['weft_yarn', 'خيوط اللحمة'], ['yarn_counts', 'نمر الخيوط'],
   ['weave', 'نوع الحياكة'], ['density', 'كثافة السدى واللحمة'], ['width_raw', 'العرض الخام'], ['width_final', 'العرض النهائي'], ['gsm', 'الوزن GSM'],
@@ -163,7 +168,7 @@ const DetailDrawer: React.FC<{ id: string; canManage: boolean; onClose: () => vo
   const { showToast } = useToast();
   const navigate = useNavigate();
   const [d, setD] = useState<SampleDetail | null>(null);
-  const [tab, setTab] = useState<'file' | 'flow' | 'contacts' | 'custody' | 'history'>('file');
+  const [tab, setTab] = useState<'overview' | 'file' | 'flow' | 'contacts' | 'custody' | 'history'>('overview');
   const reload = useCallback(async () => { try { setD(await getSample(id)); } catch (e) { showToast({ type: 'error', message: msg(e) }); } }, [id, showToast]);
   useEffect(() => { void reload(); }, [reload]);
   const act = async (fn: () => Promise<unknown>, ok: string) => { try { await fn(); showToast({ type: 'success', message: ok }); await reload(); } catch (e) { showToast({ type: 'error', message: msg(e) }); } };
@@ -179,15 +184,29 @@ const DetailDrawer: React.FC<{ id: string; canManage: boolean; onClose: () => vo
           <option value="">{tx('طباعة…')}</option>{(Object.keys(SAMPLE_DOC_LABELS) as SampleDoc[]).map((k) => <option key={k} value={k}>{SAMPLE_DOC_LABELS[k]}</option>)}</select>
         {d.orders.map((o) => <button key={o.id} type="button" className="text-indigo-700 underline" onClick={() => navigate(`/orders?order=${o.id}`)}>طلبية {o.order_no}</button>)}
       </div>
-      <div className="mb-3 flex gap-2 border-b">{([['file', tx('الملف الفني والإصدارات')], ['flow', tx('دورة العمل')], ['contacts', tx('التواصل والمتابعة')], ['custody', tx('العهدة والمكان')], ['history', tx('السجل')]] as const).map(([k, l]) => (
+      <div className="mb-3 flex gap-2 border-b">{([['overview', tx('نظرة عامة')], ['file', tx('الملف الفني والإصدارات')], ['flow', tx('دورة العمل')], ['contacts', tx('التواصل والمتابعة')], ['custody', tx('العهدة والمكان')], ['history', tx('السجل')]] as const).map(([k, l]) => (
         <button key={k} type="button" onClick={() => setTab(k)} className={`px-3 py-2 text-sm font-bold ${tab === k ? 'border-b-2 border-indigo-600 text-indigo-700' : 'text-slate-500'}`}>{l}</button>))}</div>
+      {tab === 'overview' && (
+        <div className="grid gap-2 text-sm md:grid-cols-2" data-testid="sample-overview">
+          {([
+            [tx('الحالة'), STATUS_LABELS[s.status]], [tx('العميل'), s.party_name ?? '—'], [tx('الخامة'), s.material_name || '—'],
+            [tx('الأغراض'), (s.purposes ?? []).map((p: string) => PURPOSE_LABELS[p] ?? p).join('، ') || '—'],
+            [tx('الإصدار الحالي'), `V${cur.version_no}`], [tx('الإصدار المعتمد'), d.versions.find((v) => v.id === s.approved_version_id) ? `V${d.versions.find((v) => v.id === s.approved_version_id)!.version_no}` : '—'],
+            [tx('عدد الألوان'), String((cur.colors ?? []).length)], [tx('مسؤول المتابعة'), s.follow_up_name ?? '—'],
+            [tx('موعد المتابعة'), s.follow_up_date ? fmtDate(s.follow_up_date) : '—'], [tx('الإنجاز المتوقع'), s.expected_date ? fmtDate(s.expected_date) : '—'],
+            [tx('مكان العينة'), s.storage_location || '—'], [tx('الحائز الحالي'), s.holder_name ?? s.holder_department ?? '—'],
+            [tx('المراحل المطلوبة'), s.required_stages.length ? s.required_stages.map((x: string) => `${STAGE_LABELS[x]}${s.done_stages.includes(x) ? ' ✓' : ''}`).join('، ') : '—'],
+            [tx('الطلبيات المرتبطة'), d.orders.length ? d.orders.map((o) => o.order_no).join('، ') : '—'],
+          ] as Array<[string, string]>).map(([k, v]) => (<div key={k} className="rounded-lg bg-slate-50 p-2"><div className="text-xs text-slate-500">{k}</div><div className="font-bold">{v}</div></div>))}
+          {s.description && <div className="rounded-lg bg-slate-50 p-2 md:col-span-2"><div className="text-xs text-slate-500">{tx('الوصف والملاحظات')}</div>{s.description}</div>}
+        </div>)}
       {tab === 'file' && <VersionPanel d={d} editable={editable} act={act} id={id} />}
       {tab === 'flow' && <FlowPanel d={d} canManage={canManage} closed={closed} act={act} id={id} onOrder={(oid) => navigate(`/orders?order=${oid}`)} />}
       {tab === 'contacts' && <ContactsPanel d={d} canManage={canManage} closed={closed} act={act} id={id} />}
       {tab === 'custody' && <CustodyPanel d={d} canManage={canManage} act={act} id={id} />}
       {tab === 'history' && (
         <ul className="space-y-1 text-sm">{d.events.map((e) => (
-          <li key={e.id} className="rounded border border-slate-200 p-2"><b>{e.event_type}</b>{e.to_status ? ` : ${STATUS_LABELS[e.from_status ?? ''] ?? e.from_status ?? ''} ← ${STATUS_LABELS[e.to_status]}` : ''}
+          <li key={e.id} className="rounded border border-slate-200 p-2"><b>{EVENT_LABELS[e.event_type] ?? e.event_type}</b>{e.to_status ? ` : ${STATUS_LABELS[e.from_status ?? ''] ?? e.from_status ?? ''} ← ${STATUS_LABELS[e.to_status]}` : ''}
             {e.note ? ` — ${e.note}` : ''}<div className="text-xs text-slate-500">{fmtDateTime(new Date(e.created_at))} · {e.user_name ?? '—'}</div></li>))}</ul>)}
     </Modal>
   );

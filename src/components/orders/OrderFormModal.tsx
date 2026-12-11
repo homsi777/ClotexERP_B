@@ -626,6 +626,8 @@ export function OrderFormModal({
       if (value <= 0) return t('validation.metersPerRollRequired');
     }
     if (field === 'rollCount') {
+      // عدد الرولات اختياري: الفراغ = رول واحد (الكمية إجمالي أمتار اللون)؛ يُرفض فقط إدخال صفر أو سالب صراحةً
+      if (item.rollCount.trim() === '') return '';
       const value = Math.round(numberValue(item.rollCount));
       if (value <= 0) return t('validation.rollCountRequired');
     }

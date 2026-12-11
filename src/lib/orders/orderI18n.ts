@@ -515,3 +515,7 @@ Object.assign(TR, {
   'الطلبية أُنشئت سابقاً': 'Sipariş daha önce oluşturuldu', 'لا ألوان في الإصدار المعتمد': 'Onaylı sürümde renk yok', 'حدد كمية واحدة على الأقل': 'En az bir miktar girin',
 });
 Object.assign(TR, { 'من عينة معتمدة': 'Onaylı numuneden', 'ابحث برقم العينة أو الخامة أو العميل': 'Numune no, kumaş veya müşteri ara', 'لا عينات معتمدة': 'Onaylı numune yok', 'تغيير العينة': 'Numuneyi değiştir' });
+Object.assign(TR, { 'نظرة عامة': 'Genel bakış', 'الحالة': 'Durum', 'الأغراض': 'Amaçlar', 'الإصدار الحالي': 'Güncel sürüm', 'عدد الألوان': 'Renk sayısı', 'مسؤول المتابعة': 'Takip sorumlusu',
+  'موعد المتابعة': 'Takip tarihi', 'الإنجاز المتوقع': 'Beklenen tamamlanma', 'مكان العينة': 'Numune yeri', 'الحائز الحالي': 'Mevcut sahip', 'المراحل المطلوبة': 'Gerekli aşamalar', 'الطلبيات المرتبطة': 'Bağlı siparişler',
+  'تسجيل العينة': 'Numune kaydı', 'تعديل بيانات العينة': 'Numune verisi düzenleme', 'نقل بين المراحل': 'Aşama geçişi', 'إنشاء إصدار جديد': 'Yeni sürüm oluşturma', 'تعديل إصدار': 'Sürüm düzenleme',
+  'قرار على الإصدار': 'Sürüm kararı', 'نقل العهدة': 'Zimmet devri', 'إعادة للعميل': 'Müşteriye iade', 'تحويل إلى طلبية': 'Siparişe dönüştürme', 'إعادة فتح العينة المعتمدة': 'Onaylı numune yeniden açma' });
