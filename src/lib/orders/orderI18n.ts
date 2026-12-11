@@ -514,3 +514,4 @@ Object.assign(TR, {
   'موعد التسليم': 'Teslim tarihi', 'تنفيذ جزئي من الكمية المتاحة': 'Mevcut miktardan kısmi uygulama', 'إنشاء الطلبية (مسودة)': 'Siparişi oluştur (taslak)',
   'الطلبية أُنشئت سابقاً': 'Sipariş daha önce oluşturuldu', 'لا ألوان في الإصدار المعتمد': 'Onaylı sürümde renk yok', 'حدد كمية واحدة على الأقل': 'En az bir miktar girin',
 });
+Object.assign(TR, { 'من عينة معتمدة': 'Onaylı numuneden', 'ابحث برقم العينة أو الخامة أو العميل': 'Numune no, kumaş veya müşteri ara', 'لا عينات معتمدة': 'Onaylı numune yok', 'تغيير العينة': 'Numuneyi değiştir' });
