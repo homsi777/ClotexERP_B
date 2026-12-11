@@ -135,6 +135,29 @@ test('samples: numbering, gates, versions, finance hiding, approve, convert to o
     // البحث: بلون داخل الإصدار وبالباركود
     assert.equal(((await wkc('GET', `${S}?q=${encodeURIComponent('بني')}`)).json().data.rows as any[]).length, 1);
     assert.equal(((await wkc('GET', `${S}?q=SMP000002`)).json().data.rows as any[]).length, 1);
+    // سجل التواصل (قرار بشير): مستقل لكل عينة، append-only، موعد قادم، تأخر، إعادة جدولة بسجل سابق، تنبيه للمسؤول
+    const s2 = c2.json().data.id as string; const wkId = wk;
+    assert.equal((await wkc('PUT', `${S}/${s2}`, { followUpUserId: wkId })).statusCode, 200);
+    const CT = (id: string, b: unknown) => wkc('POST', `${S}/${id}/contacts`, b);
+    assert.equal((await nb('POST', `${S}/${s2}/contacts`, { outcome: 'INQUIRY' })).statusCode, 403);
+    assert.equal((await CT(s2, { outcome: 'NO_RESPONSE' })).statusCode, 400, 'لا رد يتطلب موعداً قادماً');
+    assert.equal((await CT(s2, { outcome: 'BOGUS' })).statusCode, 400);
+    assert.equal((await CT(s2, { outcome: 'INQUIRY', contactedOn: '2999-01-01' })).statusCode, 400, 'لا تاريخ مستقبلي للتواصل');
+    const c1x = await CT(s2, { outcome: 'NO_RESPONSE', channel: 'PHONE', note: 'لم يرد على الهاتف', nextFollowUpDate: '2099-01-01' });
+    assert.equal(c1x.statusCode, 201, c1x.body);
+    assert.equal((await det(s2)).sample.follow_up_date.slice(0, 10), '2099-01-01');
+    assert.equal((await wkc('POST', `${S}/${s2}/follow-up/reschedule`, { nextFollowUpDate: '2020-01-01' })).statusCode, 400, 'السبب إلزامي');
+    assert.equal((await wkc('POST', `${S}/${s2}/follow-up/reschedule`, { nextFollowUpDate: '2020-01-01', reason: 'طلب العميل التقديم' })).statusCode, 200);
+    const d2c = (await det(s2)).contacts as any[];
+    assert.equal(d2c.length, 2); assert.equal(d2c[0].kind, 'RESCHEDULE'); assert.equal(d2c[0].previousFollowUpDate, '2099-01-01'); assert.equal(d2c[1].outcome, 'NO_RESPONSE');
+    assert.equal(((await wkc('GET', `${S}?overdueFollowUp=true`)).json().data.rows as any[]).some((r) => r.id === s2 && r.follow_up_overdue), true, 'العينة المتأخرة تظهر');
+    const { syncAlerts, getAlertSettings } = await import('../services/alertCenterService.js');
+    await syncAlerts(fakeClient as never, co, await getAlertSettings(fakeClient as never, co));
+    const al = (await q("SELECT assignee_user_id,detail FROM alert_states WHERE company_id=$1 AND alert_key=$2", [co, `SAMPLE_FOLLOWUP_DUE:${s2}`]))[0];
+    assert.ok(al, 'تنبيه موعد المتابعة'); assert.equal(al.assignee_user_id, wkId); assert.equal(String(al.detail).includes('متأخر'), true);
+    assert.equal((await CT(s2, { outcome: 'APPROVED', note: 'وافق العميل' })).statusCode, 201);
+    assert.equal((await det(s2)).sample.follow_up_date, null, 'نتيجة نهائية بلا موعد تنهي المتابعة');
+    assert.equal((await det(s2)).contacts.length, 3);
     assert.equal((await wkc('GET', `${S}/${randomUUID()}`)).statusCode, 404);
   } finally {
     setPoolOverrideForTests(null as never);

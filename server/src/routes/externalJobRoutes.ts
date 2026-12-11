@@ -1,6 +1,6 @@
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { getPool } from '../db/pool.js';
-import { authenticateRequest } from '../middleware/auth.js';
+import { authenticateRequest, userCan } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { externalManufacturingRoutes } from './externalManufacturingRoutes.js';
 import { canManageCatalog } from '../services/externalMfgAccess.js';
@@ -14,6 +14,7 @@ import {
   setExternalJobProcessingPricing,
   postExternalJobFee,
   voidExternalJob,
+  updateExternalJobDraftRolls,
   listPreparationTypes,
   createPreparationType,
   updatePreparationType,
@@ -95,6 +96,10 @@ export const externalJobRoutes: FastifyPluginAsync = async (app) => {
   // ===== Processing ("مصنعية") dispatch =====
   app.post('/processing', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId, sub: userId } = req.user!;
+    // قرار بشير: تأكيد الإرسال صلاحية مستقلة عن إنشاء المسودة — الإرسال المباشر يتطلب صلاحية الاعتماد (من الخادم)
+    if ((req.body as { saveAsDraft?: unknown } | null)?.saveAsDraft !== true && !userCan(req.user, 'external.jobs', 'approve')) {
+      return sendError(reply, 403, 'ليست لديك صلاحية تأكيد الإرسال — احفظها كمسودة ليؤكدها من يملك الصلاحية', 'FORBIDDEN');
+    }
     const pool = getPool();
     const client = await pool.connect();
     try {
@@ -200,6 +205,27 @@ export const externalJobRoutes: FastifyPluginAsync = async (app) => {
       await confirmExternalJob(client, companyId, userId, id);
       await client.query('COMMIT');
       return reply.send({ ok: true });
+    } catch (e: unknown) {
+      await client.query('ROLLBACK');
+      return handleServiceError(reply, e);
+    } finally {
+      client.release();
+    }
+  });
+
+  app.put('/:id/draft-rolls', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId, sub: userId } = req.user!;
+    const { id } = req.params as { id: string };
+    const body = req.body as { rollIds?: unknown } | null;
+    const rollIds = Array.isArray(body?.rollIds) ? (body!.rollIds as unknown[]).map(String) : null;
+    if (!rollIds) return sendError(reply, 400, 'قائمة الأتواب مطلوبة', 'VALIDATION');
+    const pool = getPool();
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const data = await updateExternalJobDraftRolls(client, companyId, userId, id, rollIds);
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data });
     } catch (e: unknown) {
       await client.query('ROLLBACK');
       return handleServiceError(reply, e);

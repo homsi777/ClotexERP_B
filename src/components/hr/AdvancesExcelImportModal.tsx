@@ -94,7 +94,7 @@ export function AdvancesExcelImportModal({ open, onClose, onImported }: Props) {
       setParsed(p);
       // الافتراضي: إنشاء الموظف المفقود في السلف المقسطة (أسماء أشخاص)، لا في صفوف بلا كود بسلف الشهر.
       const initial: Record<string, boolean> = {};
-      for (const r of p.rows) initial[r.rowKey] = kind === 'SCHED' ? true : false;
+      for (const r of p.rows) initial[r.rowKey] = false; // قرار بشير N-0040: لا إنشاء موظفين تلقائياً؛ غير المطابق يُستبعد ويبقى بالملف
       setCreate(initial);
       const payload = p.rows.map((r) => ({ ...r, createIfMissing: initial[r.rowKey] }));
       await runPreview(payload, p);
@@ -143,6 +143,7 @@ export function AdvancesExcelImportModal({ open, onClose, onImported }: Props) {
         ok: shown.rows.filter((r) => r.status === 'IMPORTED').length,
         dup: shown.rows.filter((r) => r.status === 'DUPLICATE').length,
         bad: shown.rows.filter((r) => ['MISSING', 'AMBIGUOUS', 'INVALID'].includes(r.status)).length,
+        badSum: shown.rows.filter((r) => ['MISSING', 'AMBIGUOUS', 'INVALID'].includes(r.status)).reduce((a, r) => a + Number(r.amount || 0), 0),
       }
     : null;
   const inputCls = 'rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500';
@@ -225,7 +226,7 @@ export function AdvancesExcelImportModal({ open, onClose, onImported }: Props) {
               <div className="flex flex-wrap gap-3 text-xs font-bold">
                 <span className="rounded bg-emerald-50 px-2 py-1 text-emerald-700">جاهز: {counts?.ok}</span>
                 <span className="rounded bg-slate-100 px-2 py-1 text-slate-600">مستورد سابقاً: {counts?.dup}</span>
-                <span className="rounded bg-amber-50 px-2 py-1 text-amber-700">يحتاج قراراً: {counts?.bad}</span>
+                <span className="rounded bg-amber-50 px-2 py-1 text-amber-700">مستبعد (بلا قيود ولا موظفين): {counts?.bad} — إجمالي {(counts?.badSum ?? 0).toLocaleString('en-US')}</span>
                 <span className="rounded bg-indigo-50 px-2 py-1 text-indigo-700">الإجمالي: {shown.totalAmount.toLocaleString()} {currencyCode}</span>
                 <span className="rounded bg-indigo-50 px-2 py-1 text-indigo-700">موظفون جدد: {shown.employeesCreated}</span>
                 <span className="rounded bg-indigo-50 px-2 py-1 text-indigo-700">أقساط: {shown.installmentsCreated}</span>

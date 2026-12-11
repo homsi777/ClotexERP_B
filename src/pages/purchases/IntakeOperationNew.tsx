@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { fmtDate } from '../../lib/dateFormat';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { Loader2, Settings } from 'lucide-react';
@@ -291,7 +292,7 @@ export const IntakeOperationNew: React.FC = () => {
                 >
                   <option value="">{t('chooseOriginalInvoice')}</option>
                   {eligibleInvoices.map((o) => (
-                    <option key={o.id} value={o.id}>{o.invoice_no} — {o.invoice_date} — {o.total_amount} {o.currency_code}</option>
+                    <option key={o.id} value={o.id}>{o.invoice_no} — {fmtDate(o.invoice_date)} — {o.total_amount} {o.currency_code}</option>
                   ))}
                 </select>
                 {!eligibleInvoices.length && <p className="text-xs text-slate-500">{t('noEligibleInvoices')}</p>}

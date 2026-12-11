@@ -67,7 +67,7 @@ export function PurchaseReceiving() {
       {rows.map((inv) => <section key={inv.id} className="rounded-xl border bg-white">
         <button type="button" onClick={() => void expand(inv.id)} className="flex w-full flex-wrap items-center justify-between gap-2 p-3 text-right">
           <span className="font-black">{inv.supplierInvoiceNo ? `${inv.supplierInvoiceNo} · ` : ''}<span className="font-mono text-sm text-slate-500">{inv.invoiceNo}</span></span>
-          <span className="text-sm text-slate-600">{inv.supplierName} · {inv.invoiceDate}</span>
+          <span className="text-sm text-slate-600">{inv.supplierName} · {fmtDate(inv.invoiceDate)}</span>
           <span className="flex items-center gap-2"><span className="text-xs text-slate-500">{inv.documentStatus === 'DRAFT' ? 'مسودة' : 'مؤكدة'}{!inv.receiveViaWarehouse ? ' · استلام تلقائي' : ''}</span><Chip s={inv.overall} /></span>
         </button>
         {open === inv.id && <div className="space-y-3 border-t p-3">
@@ -196,7 +196,7 @@ function LinkDialog({ receipt, onClose, onDone }: { receipt: ReceiptView; onClos
   return <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"><div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-4 shadow-xl" dir="rtl">
     <div className="mb-3 flex items-center justify-between"><b className="text-lg">ربط {receipt.receiptNo} بفاتورة</b><button type="button" onClick={onClose} className="rounded-lg border px-2 py-1"><X className="h-4 w-4" /></button></div>
     <input placeholder="ابحث برقم فاتورة المورد أو المورد" value={search} onChange={(e) => setSearch(e.target.value)} className="mb-2 w-full rounded-lg border px-3 py-2 text-sm" />
-    {!sel && <ul className="max-h-48 space-y-1 overflow-auto">{invs.map((i) => <li key={i.id}><button type="button" onClick={() => setSel(i)} className="w-full rounded-lg border p-2 text-right text-sm hover:bg-slate-50">{i.supplierInvoiceNo ?? i.invoiceNo} · {i.supplierName} · {i.invoiceDate}</button></li>)}{!invs.length && <li className="p-2 text-sm text-slate-500">لا فواتير بوضع «استلام عبر المخزن» مطابقة.</li>}</ul>}
+    {!sel && <ul className="max-h-48 space-y-1 overflow-auto">{invs.map((i) => <li key={i.id}><button type="button" onClick={() => setSel(i)} className="w-full rounded-lg border p-2 text-right text-sm hover:bg-slate-50">{i.supplierInvoiceNo ?? i.invoiceNo} · {i.supplierName} · {fmtDate(i.invoiceDate)}</button></li>)}{!invs.length && <li className="p-2 text-sm text-slate-500">لا فواتير بوضع «استلام عبر المخزن» مطابقة.</li>}</ul>}
     {sel && <div className="space-y-2"><p className="text-sm font-bold">{sel.supplierInvoiceNo ?? sel.invoiceNo} · {sel.supplierName}</p>
       {receipt.lines.map((l) => <div key={l.id} className="grid gap-2 rounded-lg border p-2 sm:grid-cols-3"><span className="text-sm">{l.description || KIND[l.materialKind]} — {nf(l.quantity)} {UNIT[l.unit]}</span>
         <select value={map[l.id] ?? ''} onChange={(e) => setMap({ ...map, [l.id]: e.target.value })} className="rounded border px-2 py-1 text-sm"><option value="">— بند الفاتورة —</option>{sel.lines.map((x) => <option key={x.id} value={x.id}>{x.lineNo}. {x.description} ({UNIT[x.unit]})</option>)}</select>

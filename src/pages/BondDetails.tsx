@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { fmtDate } from '../lib/dateFormat';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft, ArrowDownRight, ArrowUpRight, Loader2, Printer } from 'lucide-react';
@@ -219,7 +220,7 @@ export const BondDetails = () => {
                 </div>
                 <div className="flex justify-between gap-4">
                   <span className="text-slate-500">{t('basic.date')}</span>
-                  <span className="font-semibold text-slate-900">{bond.voucher_date}</span>
+                  <span className="font-semibold text-slate-900">{fmtDate(bond.voucher_date)}</span>
                 </div>
                 <div className="flex justify-between gap-4">
                   <span className="text-slate-500">{t('basic.amount')}</span>

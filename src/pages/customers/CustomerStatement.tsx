@@ -1,4 +1,5 @@
 import { DateInput } from '../../components/common/DateInput';
+import { fmtDate } from '../../lib/dateFormat';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
 import { canPriceUser, canSeeFinanceUser } from '../../lib/priceAccess';
 import { InvoicePriceEditModal } from '../../components/statements/InvoicePriceEditModal';
@@ -1709,7 +1710,7 @@ const CustomerStatementInner = () => {
                 <tbody className="divide-y divide-slate-100">
                   {partyVouchers.map((v) => (
                     <tr key={v.id} className="bg-white hover:bg-slate-50">
-                      <td className="px-4 py-3 text-slate-600">{v.voucher_date}</td>
+                      <td className="px-4 py-3 text-slate-600">{fmtDate(v.voucher_date)}</td>
                       <td className="px-4 py-3 font-mono text-xs">{v.voucher_no}</td>
                       <td className="px-4 py-3">
                         {v.voucher_type === 'RECEIPT' ? (

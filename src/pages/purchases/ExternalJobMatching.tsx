@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { fmtDate } from '../../lib/dateFormat';
 import { useTranslation } from 'react-i18next';
 import { Loader2, ChevronDown, ChevronUp, AlertTriangle } from 'lucide-react';
 import {
@@ -126,7 +127,7 @@ export const ExternalJobMatching: React.FC = () => {
                     <td className="p-3 font-mono text-slate-600">{Number(row.total_sent_m).toFixed(2)}</td>
                     <td className="p-3 font-mono text-slate-600">{Number(row.total_matched_m).toFixed(2)}</td>
                     <td className="p-3 font-mono font-bold text-amber-700">{remaining.toFixed(2)} {t('meterUnit')}</td>
-                    <td className="p-3 text-slate-500 text-xs">{row.oldest_open_date}</td>
+                    <td className="p-3 text-slate-500 text-xs">{fmtDate(row.oldest_open_date)}</td>
                     <td className="p-3 text-center text-slate-400">{isOpen ? <ChevronUp className="w-4 h-4 inline" /> : <ChevronDown className="w-4 h-4 inline" />}</td>
                   </tr>
                   {isOpen && (
@@ -151,7 +152,7 @@ export const ExternalJobMatching: React.FC = () => {
                                 {lines.map((l) => (
                                   <tr key={l.id} className="border-t border-slate-100">
                                     <td className="p-2 font-mono text-indigo-700">{l.job_no}</td>
-                                    <td className="p-2 text-slate-600">{l.sent_date}</td>
+                                    <td className="p-2 text-slate-600">{fmtDate(l.sent_date)}</td>
                                     <td className="p-2 font-mono">{l.barcode}</td>
                                     <td className="p-2 font-mono">{Number(l.sent_length_m).toFixed(2)}</td>
                                     <td className="p-2 font-mono">{Number(l.matched_length_m).toFixed(2)}</td>

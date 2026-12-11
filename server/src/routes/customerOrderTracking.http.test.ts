@@ -138,17 +138,25 @@ test('order line tracking: split, stage, dates log, reserved qty, prices hidden,
     assert.equal(ex.statusCode, 200); assert.deepEqual(ex.json().data.rows, []);
     // إثبات تسليم مستقل: لا يغيّر المسلّم المحاسبي، ويظهر كفرق بلا فاتورة، ولا يتجاوز المسموح، ويُلغى بسبب
     const DC = (body: unknown) => wkc('POST', `/api/customer-orders/tracking/lines/${l1}/deliveries`, body);
-    const dRes = await DC({ qty: 300, note: 'استلمها العميل' });
+    assert.equal((await DC({ qty: 300 })).statusCode, 409, 'قرار بشير: لا تسليم قبل اعتماد الفاتورة (من الخادم)');
+    const inv2 = (await q("INSERT INTO sales_invoices(company_id,invoice_no,customer_id,document_status,customer_order_id) VALUES ($1,'INV2',$2,'DRAFT',$3) RETURNING id", [co, cust, order]))[0].id as string;
+    await q("INSERT INTO sales_invoice_lines(company_id,invoice_id,line_no,quantity,unit,customer_order_line_id) VALUES ($1,$2,1,300,'meter',$3)", [co, inv2, l1]);
+    assert.equal((await DC({ qty: 100 })).statusCode, 409, 'فاتورة مسودة لا تكفي');
+    await q("UPDATE sales_invoices SET document_status='CONFIRMED' WHERE id=$1", [inv2]);
+    assert.equal((await DC({ qty: 350 })).statusCode, 409, 'أكثر من المفوتر المعتمد');
+    const dRes = await DC({ qty: 200, note: 'استلمها العميل' });
     assert.equal(dRes.statusCode, 200);
+    assert.equal((await DC({ qty: 150 })).statusCode, 409, 'المتاح 100 فقط');
+    assert.equal((await DC({ qty: 100 })).statusCode, 200, 'تسليم جزئي ثانٍ للمفوتر');
     assert.equal((await DC({ qty: 5000 })).statusCode, 409, 'يتجاوز المسموح');
     let d1 = ((await wkc('GET', '/api/customer-orders/tracking')).json().data.rows as any[]).find((r) => r.lineId === l1);
-    assert.equal(d1.deliveredConfirmed, 300); assert.equal(d1.delivered, 0); assert.equal(d1.deliveredNotInvoiced, 300);
+    assert.equal(d1.deliveredConfirmed, 300); assert.equal(d1.delivered, 300); assert.equal(d1.deliveredNotInvoiced, 0);
     const dId = dRes.json().data.id as string;
     assert.equal((await wkc('POST', `/api/customer-orders/tracking/deliveries/${dId}/void`, {})).statusCode, 400, 'السبب إلزامي');
     assert.equal((await wkc('POST', `/api/customer-orders/tracking/deliveries/${dId}/void`, { reason: 'إدخال خاطئ' })).statusCode, 200);
     d1 = ((await wkc('GET', '/api/customer-orders/tracking')).json().data.rows as any[]).find((r) => r.lineId === l1);
-    assert.equal(d1.deliveredConfirmed, 0);
-    assert.equal((await wkc('GET', `/api/customer-orders/tracking/lines/${l1}/deliveries`)).json().data.length, 1);
+    assert.equal(d1.deliveredConfirmed, 100);
+    assert.equal((await wkc('GET', `/api/customer-orders/tracking/lines/${l1}/deliveries`)).json().data.length, 2);
     // روابط المشاركة العامة: قراءة فقط، بلا عميل ولا أسعار، تُلغى وتنتهي
     const SL = (who: ReturnType<typeof as>, body: unknown) => who('POST', `/api/customer-orders/tracking/orders/${order}/share-links`, body);
     assert.equal((await SL(acc, {})).statusCode, 403, 'العرض فقط لا ينشئ رابطاً');
@@ -159,7 +167,7 @@ test('order line tracking: split, stage, dates log, reserved qty, prices hidden,
     const pub = await app.inject({ method: 'GET', url: `/api/public/order-status/${shareToken}` });
     assert.equal(pub.statusCode, 200);
     const pj = JSON.stringify(pub.json());
-    assert.equal(pj.includes('عميل أ'), false, 'لا اسم عميل'); assert.equal(pj.includes('price'), false, 'لا أسعار'); assert.equal(pj.includes('"7"'), false);
+    assert.equal(pj.includes('عميل أ'), false, 'لا اسم عميل'); assert.equal(pj.includes('unitPrice'), false, 'لا أسعار'); assert.equal(pj.includes('"7"'), false);
     assert.equal(pub.json().data.lines.length >= 2, true);
     assert.equal((await app.inject({ method: 'GET', url: '/api/public/order-status/not-a-token' })).statusCode, 404);
     const linkId = sl.json().data.id as string;
@@ -169,6 +177,18 @@ test('order line tracking: split, stage, dates log, reserved qty, prices hidden,
     const sl2 = await SL(wkc, { days: 1 });
     await q("UPDATE order_share_links SET expires_at=now()-interval '1 minute' WHERE id=$1", [sl2.json().data.id]);
     assert.equal((await app.inject({ method: 'GET', url: `/api/public/order-status/${sl2.json().data.token}` })).statusCode, 404, 'منتهٍ');
+    // اختيار الحقول الظاهرة (قرار بشير): الافتراضي بلا عميل/أسعار؛ الأسعار تحتاج orders.price؛ لا تكلفة أبداً
+    assert.equal((await SL(wkc, { fields: { prices: true } })).statusCode, 403, 'الأسعار تحتاج صلاحية التسعير');
+    assert.equal((await SL(wkc, { fields: { bogus: true } })).statusCode, 400, 'حقل غير معروف');
+    const slF = await SL(adm, { days: 3, fields: { customerName: true, prices: true, quantities: false } });
+    assert.equal(slF.statusCode, 200);
+    const pf = (await app.inject({ method: 'GET', url: `/api/public/order-status/${slF.json().data.token}` })).json().data;
+    assert.equal(pf.customerName, 'عميل أ'); assert.equal(pf.lines[0].unitPrice, 7); assert.equal(pf.lines[0].lineTotal, 7000); assert.equal(pf.grandTotal, 7000);
+    assert.equal('ordered' in pf.lines[0], false, 'الكميات مخفية عند عدم اختيارها');
+    const pfJson = JSON.stringify(pf);
+    for (const bad of ['cost', 'margin', 'note', 'salesName', 'followUp', 'supplier']) assert.equal(pfJson.toLowerCase().includes(bad.toLowerCase()), false, `لا يظهر ${bad}`);
+    const slD = JSON.stringify((await app.inject({ method: 'GET', url: `/api/public/order-status/${(await SL(wkc, {})).json().data.token}` })).json());
+    assert.equal(slD.includes('unitPrice'), false); assert.equal(slD.includes('عميل أ'), false);
     // إغلاق الطلبية يمنع التعديل
     await q("UPDATE customer_orders SET status='cancelled' WHERE id=$1", [order]);
     assert.equal((await wkc('PUT', `/api/customer-orders/tracking/lines/${l1}`, { priority: 'LOW' })).statusCode, 409);

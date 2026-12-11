@@ -107,9 +107,9 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
         <td className="p-2"><Stack row={r} pick={c=>nf(c.aging.d61_90)}/></td><td className="p-2"><Stack row={r} pick={c=>nf(c.aging.d90plus)} cls="text-rose-700"/></td>
         <td className="p-2"><Stack row={r} pick={c=>nf(c.aging.unallocated)} cls="text-slate-500"/></td>
         <td className="p-2"><Stack row={r} pick={c=>c.sales12m>0?`${nf(c.sales12m)}`:'—'}/></td>
-        <td className="p-2 whitespace-nowrap text-xs">{r.lastOperationDate??'—'}</td><td className="p-2 whitespace-nowrap text-xs">{r.lastPaymentDate??'—'}</td>
+        <td className="p-2 whitespace-nowrap text-xs">{r.lastOperationDate?fmtDate(r.lastOperationDate):'—'}</td><td className="p-2 whitespace-nowrap text-xs">{r.lastPaymentDate??'—'}</td>
         <td className="p-2 text-xs">{r.profile?.ownerName??'—'}</td>
-        <td className="p-2 text-xs"><div>{r.profile?.expectedCollectionDate??'—'}</div>{r.profile?.promisedAmount!=null&&<div className="font-mono text-slate-500" dir="ltr">{nf(r.profile.promisedAmount)} {r.profile.promisedCurrency}</div>}</td>
+        <td className="p-2 text-xs"><div>{r.profile?.expectedCollectionDate?fmtDate(r.profile?.expectedCollectionDate):'—'}</div>{r.profile?.promisedAmount!=null&&<div className="font-mono text-slate-500" dir="ltr">{nf(r.profile.promisedAmount)} {r.profile.promisedCurrency}</div>}</td>
         <td className="p-2"><div className="flex flex-col gap-1 text-[11px] font-bold">{r.alerts.promiseOverdue&&<span className="rounded bg-amber-100 px-1.5 py-0.5 text-amber-900">تجاوز موعد {kind==='customers'?'التحصيل':'السداد'}</span>}{r.alerts.limitExceeded&&<span className="rounded bg-rose-100 px-1.5 py-0.5 text-rose-800">تجاوز حد الائتمان</span>}</div></td>
         <td className="p-2"><div className="flex flex-wrap gap-1">
           <Link to={`${L.statement}${r.id}`} className="inline-flex items-center gap-1 rounded border px-2 py-1 text-xs font-bold"><FileText className="h-3.5 w-3.5"/>كشف</Link>

@@ -14,6 +14,7 @@ import { treeColorSummary } from './cartelaTreeColorService.js';
 import { listOrderLineTracking } from './customerOrderTrackingService.js';
 import { orderArrivals } from './orderArrivalService.js';
 import type { JwtPayload } from '../middleware/auth.js';
+import { dmy } from '../utils/dateFormat.js';
 export const ALERT_TYPES: Array<{ type: string; label: string; dept: string; optional?: boolean }> = [
   { type: 'CHEQUE_OVERDUE', label: 'شيك متأخر التحصيل', dept: 'المالية' }, { type: 'CHEQUE_DUE_SOON', label: 'شيك يستحق قريباً', dept: 'المالية' },
   { type: 'CREDIT_LIMIT', label: 'تجاوز حد الائتمان', dept: 'المالية' }, { type: 'PROMISE_OVERDUE', label: 'تجاوز موعد التحصيل/السداد', dept: 'المالية' },
@@ -22,7 +23,7 @@ export const ALERT_TYPES: Array<{ type: string; label: string; dept: string; opt
   { type: 'WORKORDER_LATE', label: 'أمر إنتاج متأخر', dept: 'التصنيع' }, { type: 'CARTELA_NEW_COLORS', label: 'ألوان جديدة بالتصنيفات غير مضافة للكارتيلة', dept: 'الكارتيلات' }, { type: 'TRANSFER_STALE', label: 'مناقلة معلّقة قديمة', dept: 'المخزون' },
   { type: 'ORDER_STOCK_ARRIVAL', label: 'وصول بضاعة مطابقة لطلبية مفتوحة', dept: 'المرش' }, { type: 'ORDER_AT_RISK', label: 'احتمال تأخر تسليم بند', dept: 'المرش' },
   { type: 'ORDER_STAGE_STALE', label: 'مرحلة بند لم تُحدَّث منذ مدة', dept: 'المرش' }, { type: 'ORDER_OUT_OF_TOLERANCE', label: 'كمية بند خارج السماحية', dept: 'المرش' },
-  { type: 'ORDER_AWAITING_MURASH', label: 'طلبية جديدة بانتظار مراجعة المرش', dept: 'المرش' }, { type: 'RESERVATION_REQUEST', label: 'طلب حجز من المرش بانتظار المخزن', dept: 'المخزون' }, { type: 'SAMPLE_PENDING', label: 'عينة تنتظر إجراءً', dept: 'العينات والتطوير' },
+  { type: 'ORDER_AWAITING_MURASH', label: 'طلبية جديدة بانتظار مراجعة المرش', dept: 'المرش' }, { type: 'RESERVATION_REQUEST', label: 'طلب حجز من المرش بانتظار المخزن', dept: 'المخزون' }, { type: 'SAMPLE_FOLLOWUP_DUE', label: 'حان موعد متابعة عينة مع العميل', dept: 'العينات' }, { type: 'SAMPLE_PENDING', label: 'عينة تنتظر إجراءً', dept: 'العينات والتطوير' },
   // اختياري: تحديد المواقع غير إلزامي بالنظام، فعدم تحديد الموقع ليس خطأً ولا يمنع بيعاً أو حجزاً أو مناقلة.
   { type: 'NO_LOCATION', label: 'أتواب بلا موقع تخزين (معلوماتي، اختياري)', dept: 'المخزون', optional: true },
 ];
@@ -54,7 +55,7 @@ export async function saveAlertSettings(db: Db, companyId: string, userId: strin
   return n;
 }
 
-export interface ComputedAlert { key: string; type: string; severity: Severity; title: string; detail: string; href: string }
+export interface ComputedAlert { key: string; type: string; severity: Severity; title: string; detail: string; href: string; assigneeUserId?: string | null }
 
 /** يحسب التنبيهات الحالية من بيانات الفرع الفعلية (لا بيانات بديلة). المفتاح يحدّد الكيان فلا تتكرر. */
 export async function computeAlerts(db: Db, companyId: string, s: AlertSettings): Promise<ComputedAlert[]> {
@@ -70,7 +71,7 @@ export async function computeAlerts(db: Db, companyId: string, s: AlertSettings)
       const type = r.late ? 'CHEQUE_OVERDUE' : 'CHEQUE_DUE_SOON';
       if (!enabled(type)) continue;
       out.push({ key: `${type}:${r.id}`, type, severity: r.late ? 'HIGH' : 'MEDIUM', title: `${r.late ? 'شيك متأخر' : 'شيك يستحق قريباً'} ${r.check_no}${r.party_name ? ` — ${r.party_name}` : ''}`,
-        detail: `${Number(r.amount).toLocaleString('en-US')} ${r.currency_code} · الاستحقاق ${r.due_date}`, href: `/treasury/checks-vault?check=${r.id}&search=${encodeURIComponent(r.check_no)}` });
+        detail: `${Number(r.amount).toLocaleString('en-US')} ${r.currency_code} · الاستحقاق ${dmy(r.due_date)}`, href: `/treasury/checks-vault?check=${r.id}&search=${encodeURIComponent(r.check_no)}` });
     }
   }
   if (enabled('CREDIT_LIMIT') || enabled('PROMISE_OVERDUE')) {
@@ -83,7 +84,7 @@ export async function computeAlerts(db: Db, companyId: string, s: AlertSettings)
           out.push({ key: `CREDIT_LIMIT:${r.id}`, type: 'CREDIT_LIMIT', severity: 'HIGH', title: `تجاوز حد الائتمان — ${r.name}`, detail: `الرصيد ${c.balance.toLocaleString('en-US')} ${c.currency} > الحد ${c.creditLimit?.toLocaleString('en-US')}`, href });
         }
         if (r.alerts.promiseOverdue && enabled('PROMISE_OVERDUE')) {
-          out.push({ key: `PROMISE_OVERDUE:${kind}:${r.id}`, type: 'PROMISE_OVERDUE', severity: 'MEDIUM', title: `تجاوز موعد ${kind === 'CUSTOMER' ? 'التحصيل' : 'السداد'} — ${r.name}`, detail: `الموعد ${r.profile?.expectedCollectionDate ?? ''}${r.profile?.ownerName ? ` · المسؤول ${r.profile.ownerName}` : ''}`, href });
+          out.push({ key: `PROMISE_OVERDUE:${kind}:${r.id}`, type: 'PROMISE_OVERDUE', severity: 'MEDIUM', title: `تجاوز موعد ${kind === 'CUSTOMER' ? 'التحصيل' : 'السداد'} — ${r.name}`, detail: `الموعد ${dmy(r.profile?.expectedCollectionDate)}${r.profile?.ownerName ? ` · المسؤول ${r.profile.ownerName}` : ''}`, href });
         }
       }
     }
@@ -109,7 +110,7 @@ export async function computeAlerts(db: Db, companyId: string, s: AlertSettings)
     for (const r of await q<{ id: string; order_no: string; party: string | null; expected: string; age: number }>(
       `SELECT o.id, o.order_no, c.name AS party, o.expected_date::text AS expected, (current_date - o.expected_date)::int AS age FROM customer_orders o LEFT JOIN customers c ON c.id=o.customer_id AND c.company_id=o.company_id
         WHERE o.company_id=$1 AND o.status IN ('pending_supply','partial_ready','ready_pickup') AND o.expected_date < current_date ORDER BY o.expected_date LIMIT 200`)) {
-      out.push({ key: `ORDER_LATE:${r.id}`, type: 'ORDER_LATE', severity: r.age > 14 ? 'HIGH' : 'MEDIUM', title: `طلبية متأخرة ${r.order_no}`, detail: `${r.party ?? ''} · الموعد ${r.expected} (تأخر ${r.age} يوماً)`, href: `/orders?order=${r.id}` });
+      out.push({ key: `ORDER_LATE:${r.id}`, type: 'ORDER_LATE', severity: r.age > 14 ? 'HIGH' : 'MEDIUM', title: `طلبية متأخرة ${r.order_no}`, detail: `${r.party ?? ''} · الموعد ${dmy(r.expected)} (تأخر ${r.age} يوماً)`, href: `/orders?order=${r.id}` });
     }
   }
   if (enabled('EXTERNAL_LATE')) {
@@ -122,7 +123,7 @@ export async function computeAlerts(db: Db, companyId: string, s: AlertSettings)
   if (enabled('WORKORDER_LATE')) {
     for (const r of await q<{ id: string; work_order_no: string; planned_end_date: string }>(
       `SELECT id, work_order_no, planned_end_date::text FROM manufacturing_work_orders WHERE company_id=$1 AND status IN ('RELEASED','IN_PROGRESS') AND planned_end_date < current_date ORDER BY planned_end_date LIMIT 200`)) {
-      out.push({ key: `WORKORDER_LATE:${r.id}`, type: 'WORKORDER_LATE', severity: 'MEDIUM', title: `أمر إنتاج متأخر ${r.work_order_no}`, detail: `النهاية المخططة ${r.planned_end_date}`, href: '/manufacturing' });
+      out.push({ key: `WORKORDER_LATE:${r.id}`, type: 'WORKORDER_LATE', severity: 'MEDIUM', title: `أمر إنتاج متأخر ${r.work_order_no}`, detail: `النهاية المخططة ${dmy(r.planned_end_date)}`, href: '/manufacturing' });
     }
   }
   if (enabled('CARTELA_NEW_COLORS')) {
@@ -139,7 +140,7 @@ export async function computeAlerts(db: Db, companyId: string, s: AlertSettings)
     for (const r of rows) {
       const where = `${r.materialName} ${r.colorName} — طلبية ${r.orderNo} (${r.customerName})`;
       const href = `/orders?tab=tracking&q=${encodeURIComponent(String(r.orderNo))}`;
-      if (enabled('ORDER_AT_RISK') && r.atRisk) out.push({ key: `ORDER_AT_RISK:${r.lineId}`, type: 'ORDER_AT_RISK', severity: 'HIGH', title: `احتمال تأخر: ${where}`, detail: `التسليم ${r.agreedDeliveryDate} والجاهزية المتوقعة ${r.expectedReadyDate}`, href });
+      if (enabled('ORDER_AT_RISK') && r.atRisk) out.push({ key: `ORDER_AT_RISK:${r.lineId}`, type: 'ORDER_AT_RISK', severity: 'HIGH', title: `احتمال تأخر: ${where}`, detail: `التسليم ${dmy(r.agreedDeliveryDate)} والجاهزية المتوقعة ${dmy(r.expectedReadyDate)}`, href });
       if (enabled('ORDER_STAGE_STALE') && r.stage !== 'NONE' && r.stage !== 'READY_IN_STOCK' && (r.remainingDelivery as number) > 0.0005 && r.updatedAt && new Date(String(r.updatedAt)).getTime() < stale)
         out.push({ key: `ORDER_STAGE_STALE:${r.lineId}`, type: 'ORDER_STAGE_STALE', severity: 'LOW', title: `مرحلة لم تُحدَّث: ${where}`, detail: `آخر تحديث ${String(r.updatedAt).slice(0, 10)}`, href });
       if (enabled('ORDER_OUT_OF_TOLERANCE') && r.outOfTolerance) out.push({ key: `ORDER_OUT_OF_TOLERANCE:${r.lineId}`, type: 'ORDER_OUT_OF_TOLERANCE', severity: 'MEDIUM', title: `كمية خارج السماحية: ${where}`, detail: `الفرق ${r.reservedDiff} (سماحية ${r.tolerancePct}%) — يحتاج اعتماداً`, href });
@@ -162,6 +163,16 @@ export async function computeAlerts(db: Db, companyId: string, s: AlertSettings)
       `SELECT r.id,o.order_no,l.material_name,l.color_name,r.qty::text,o.id AS order_id FROM order_reservation_requests r JOIN customer_orders o ON o.id=r.order_id JOIN customer_order_lines l ON l.id=r.line_id
         WHERE r.company_id=$1 AND r.status='PENDING' ORDER BY r.requested_at LIMIT 200`)) {
       out.push({ key: `RESERVATION_REQUEST:${r.id}`, type: 'RESERVATION_REQUEST', severity: 'MEDIUM', title: `طلب حجز: ${r.material_name} ${r.color_name} — طلبية ${r.order_no}`, detail: `الكمية ${Number(r.qty)}`, href: `/inventory/reservations?order=${r.order_id}` });
+    }
+  }
+  if (enabled('SAMPLE_FOLLOWUP_DUE')) {
+    // قرار بشير: تنبيه الموظف المسؤول (تعيين تلقائي) والمدير (يرى مركز التنبيهات) عند حلول موعد المتابعة أو تأخره
+    for (const r of await q<{ id: string; sample_no: string; party: string | null; follow_up_date: string; late: number; uid: string | null; who: string | null }>(
+      `SELECT s.id,s.sample_no,COALESCE(c.name,s.prospect_name) AS party,s.follow_up_date::text,(current_date - s.follow_up_date)::int AS late,s.follow_up_user_id AS uid,COALESCE(u.full_name,u.username) AS who
+         FROM sample_requests s LEFT JOIN customers c ON c.id=s.customer_id LEFT JOIN users u ON u.id=s.follow_up_user_id
+        WHERE s.company_id=$1 AND s.follow_up_date <= current_date AND s.status NOT IN ('CONVERTED','ARCHIVED','REJECTED','APPROVED') ORDER BY s.follow_up_date LIMIT 200`)) {
+      out.push({ key: `SAMPLE_FOLLOWUP_DUE:${r.id}`, type: 'SAMPLE_FOLLOWUP_DUE', severity: r.late > 0 ? 'MEDIUM' : 'LOW',
+        title: `${r.late > 0 ? 'متابعة عينة متأخرة' : 'حان موعد متابعة عينة'} ${r.sample_no}`, detail: `${r.party ?? ''} — الموعد ${dmy(r.follow_up_date)}${r.late > 0 ? ` (متأخر ${r.late} يوماً)` : ''} — المسؤول: ${r.who ?? 'غير محدد'}`, href: `/samples?id=${r.id}`, assigneeUserId: r.uid });
     }
   }
   if (enabled('SAMPLE_PENDING')) {
@@ -198,8 +209,8 @@ export async function syncAlerts(db: Db, companyId: string, s: AlertSettings, to
   const keys = computed.map((a) => a.key);
   for (const a of computed) {
     await db.query(
-      `INSERT INTO alert_states (company_id, alert_key, alert_type, severity, title, detail, href, status)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,'OPEN')
+      `INSERT INTO alert_states (company_id, alert_key, alert_type, severity, title, detail, href, status, assignee_user_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,'OPEN',$9)
        ON CONFLICT (company_id, alert_key) DO UPDATE SET
          severity=EXCLUDED.severity, title=EXCLUDED.title, detail=EXCLUDED.detail, href=EXCLUDED.href, last_seen_at=now(),
          status = CASE WHEN alert_states.status='RESOLVED' THEN 'OPEN'
@@ -207,7 +218,7 @@ export async function syncAlerts(db: Db, companyId: string, s: AlertSettings, to
                        ELSE alert_states.status END,
          resolved_at = CASE WHEN alert_states.status='RESOLVED' THEN NULL ELSE alert_states.resolved_at END,
          first_seen_at = CASE WHEN alert_states.status='RESOLVED' THEN now() ELSE alert_states.first_seen_at END`,
-      [companyId, a.key, a.type, a.severity, a.title, a.detail, a.href, today]);
+      [companyId, a.key, a.type, a.severity, a.title, a.detail, a.href, today, a.assigneeUserId ?? null]);
   }
   await db.query(
     `UPDATE alert_states SET status='RESOLVED', resolved_at=now(), updated_at=now()

@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { listContacts } from './sampleContactService.js';
 import type { JwtPayload } from '../middleware/auth.js';
 import { generateCustomerOrderNo } from '../utils/documentNumbers.js';
 
@@ -78,7 +79,7 @@ const stripFinance = (v: Record<string, any>, u: JwtPayload) => {
   return out;
 };
 
-export interface SampleFilters { q?: string; status?: string; customerId?: string; followUpUserId?: string; source?: string; openOnly?: boolean; limit?: number; offset?: number }
+export interface SampleFilters { q?: string; status?: string; customerId?: string; followUpUserId?: string; source?: string; openOnly?: boolean; overdueFollowUp?: boolean; limit?: number; offset?: number }
 
 export async function listSamples(db: PoolClient, u: JwtPayload, f: SampleFilters) {
   const p: unknown[] = [u.companyId]; const w = ['s.company_id=$1'];
@@ -88,6 +89,7 @@ export async function listSamples(db: PoolClient, u: JwtPayload, f: SampleFilter
   if (f.followUpUserId) add('s.follow_up_user_id=?', f.followUpUserId);
   if (f.source) add('s.source_kind=?', f.source);
   if (f.openOnly) w.push(`s.status NOT IN ('CONVERTED','ARCHIVED','REJECTED')`);
+  if (f.overdueFollowUp) w.push(`s.follow_up_date < current_date AND s.status NOT IN ('CONVERTED','ARCHIVED','REJECTED','APPROVED')`);
   if (f.q?.trim()) {
     p.push(`%${f.q.trim()}%`); const n = `$${p.length}`;
     w.push(`(s.sample_no ILIKE ${n} OR s.barcode ILIKE ${n} OR s.material_name ILIKE ${n} OR s.prospect_name ILIKE ${n} OR c.name ILIKE ${n} OR s.storage_location ILIKE ${n}
@@ -98,7 +100,7 @@ export async function listSamples(db: PoolClient, u: JwtPayload, f: SampleFilter
   const rows = (await db.query(
     `SELECT s.id,s.sample_no,s.barcode,s.source_kind,s.status,s.purposes,s.material_name,s.expected_date::text,s.follow_up_date::text,s.storage_location,
             s.customer_id,COALESCE(c.name,s.prospect_name) AS party_name,s.follow_up_user_id,COALESCE(fu.full_name,fu.username) AS follow_up_name,
-            s.created_at,s.updated_at,s.required_stages,s.done_stages,s.skipped_stages,s.must_return,s.return_status,s.converted_order_id,
+            s.created_at,s.updated_at,(s.follow_up_date < current_date AND s.status NOT IN ('CONVERTED','ARCHIVED','REJECTED','APPROVED')) AS follow_up_overdue,s.required_stages,s.done_stages,s.skipped_stages,s.must_return,s.return_status,s.converted_order_id,
             (SELECT MAX(version_no) FROM sample_versions v WHERE v.sample_id=s.id) AS current_version,
             (SELECT version_no FROM sample_versions v WHERE v.id=s.approved_version_id) AS approved_version,
             COUNT(*) OVER()::int AS total_rows
@@ -118,8 +120,9 @@ export async function getSample(db: PoolClient, u: JwtPayload, id: string) {
   const versions = (await db.query('SELECT * FROM sample_versions WHERE sample_id=$1 ORDER BY version_no', [id])).rows.map((v) => stripFinance(v, u));
   const events = (await db.query(`SELECT e.*,COALESCE(us.full_name,us.username) AS user_name FROM sample_events e LEFT JOIN users us ON us.id=e.user_id WHERE e.sample_id=$1 ORDER BY e.created_at DESC`, [id])).rows;
   const custody = (await db.query(`SELECT m.*,COALESCE(us.full_name,us.username) AS to_user_name FROM sample_custody_moves m LEFT JOIN users us ON us.id=m.to_user_id WHERE m.sample_id=$1 ORDER BY m.created_at DESC`, [id])).rows;
+  const contacts = await listContacts(db, u, id);
   const orders = (await db.query(`SELECT DISTINCT o.id,o.order_no FROM customer_order_line_tracking t JOIN customer_orders o ON o.id=t.order_id WHERE t.sample_id=$1`, [id])).rows;
-  return { sample: s, versions, events, custody, orders, canSeeCost: canSeeCost(u), canSeePrice: canSeePrice(u) };
+  return { sample: s, versions, events, custody, contacts, orders, canSeeCost: canSeeCost(u), canSeePrice: canSeePrice(u) };
 }
 
 export async function updateSample(db: PoolClient, u: JwtPayload, id: string, patch: Partial<SampleInput> & { followUpDate?: string | null }) {

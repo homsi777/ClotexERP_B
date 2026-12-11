@@ -1,4 +1,5 @@
 import { DateInput } from '../../components/common/DateInput';
+import { fmtDate } from '../../lib/dateFormat';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -234,7 +235,7 @@ export const CartelaCustody: React.FC = () => {
                   <td className={`${td} font-mono`} dir="ltr">{r.barcode}</td>
                   <td className={td}>{r.cartelaTitle}</td><td className={td}>{r.artCode}</td><td className={td}>{r.colorName || r.colorCode || '—'}</td>
                   <td className={`${td} font-mono`} dir="ltr">{r.voucherNo}</td>
-                  <td className={td}>{r.deliveredOn}</td>
+                  <td className={td}>{fmtDate(r.deliveredOn)}</td>
                   <td className={td}>{r.dueDate ?? <span className="text-slate-400">{t('status.dueUndefined')}</span>}</td>
                   <td className={td}>{r.returnedOn ?? '—'}</td>
                   <td className={td}>{r.daysHeld}</td>

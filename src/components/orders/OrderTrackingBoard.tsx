@@ -8,7 +8,8 @@ import { Download, Printer, Eye, History, Pencil, Search, X } from 'lucide-react
 import { useToast } from '../NonBlockingToast';
 import { OrderRawLinkDialog } from './OrderRawLinkDialog';
 import { OrderMurashQueue } from './OrderMurashQueue';
-import { createShareLink, fetchShareLinks, revokeShareLink, type ShareLinkRow, cancelLineQty, confirmLineDelivery, fetchLineDeliveries, voidLineDelivery, fetchLineExternalJobs, type LineDelivery, type LineExternalJob } from '../../lib/api/orderTrackingApi';
+import { createShareLink, fetchShareLinks, revokeShareLink, type ShareLinkRow, cancelLineQty, confirmLineDelivery, fetchLineDeliveries, voidLineDelivery, fetchLineExternalJobs, type LineDelivery, type LineExternalJob, type ShareFields } from '../../lib/api/orderTrackingApi';
+import { usePermissions } from '../../hooks/usePermissions';
 import { getStoredToken } from '../../lib/api/client';
 import { ORDER_DOC_LABELS, mailtoUrl, orderDocHtml, orderStatusText, whatsappUrl, type OrderDocKind } from '../../lib/orders/orderDocs';
 import { requestTrialSample } from '../../lib/api/samplesApi';
@@ -384,7 +385,7 @@ const EditDialog: React.FC<{ row: TrackingRow; onClose: () => void; onSaved: () 
         {ext && ext.rows.length > 0 && (
           <div data-testid="line-external-jobs" className="rounded-lg border border-slate-200 bg-slate-50 p-2 text-xs">
             <div className="mb-1 font-bold text-slate-700">{tx('التصنيع الخارجي المرتبط (للاطلاع فقط) — مرسل')} {fmt(ext.sentM)} {tx('م · مستلم')} {fmt(ext.receivedM)} {tx('م')}</div>
-            {ext.rows.map((x) => <div key={`${x.jobId}-${x.sentBarcode}`} className="flex flex-wrap gap-x-3"><span>{x.jobNo}</span><span>{x.supplierName ?? '—'}</span><span>{x.sentDate}</span><span>{x.lineStatus === 'SENT' ? tx('مرسل') : x.lineStatus === 'RECEIVED' ? tx('مستلم') : tx('ملغى')}</span><span>{x.sentBarcode ?? ''}</span><span>{fmt(x.sentM ?? 0)} م{x.receivedM != null ? ` ← ${fmt(x.receivedM)} ${tx('م')}` : ''}</span></div>)}
+            {ext.rows.map((x) => <div key={`${x.jobId}-${x.sentBarcode}`} className="flex flex-wrap gap-x-3"><span>{x.jobNo}</span><span>{x.supplierName ?? '—'}</span><span>{fmtDate(x.sentDate)}</span><span>{x.lineStatus === 'SENT' ? tx('مرسل') : x.lineStatus === 'RECEIVED' ? tx('مستلم') : tx('ملغى')}</span><span>{x.sentBarcode ?? ''}</span><span>{fmt(x.sentM ?? 0)} م{x.receivedM != null ? ` ← ${fmt(x.receivedM)} ${tx('م')}` : ''}</span></div>)}
           </div>)}
         <label className="block">{tx('ملاحظة')}<input className={fieldCls} value={note} onChange={(e) => setNote(e.target.value)} /></label>
         <div className="flex justify-end gap-2">
@@ -407,7 +408,7 @@ const DeliverySection: React.FC<{ row: TrackingRow; onChanged: () => void }> = (
   const reload = useCallback(() => { fetchLineDeliveries(row.lineId).then(setList).catch(() => undefined); }, [row.lineId]);
   useEffect(() => { reload(); }, [reload]);
   const confirmed = list.filter((d) => !d.voided).reduce((a, d) => a + d.qty, 0);
-  const notInvoiced = Math.max(0, confirmed - row.delivered);
+  const available = Math.max(0, Math.round((row.delivered - confirmed) * 1000) / 1000);
   const add = async () => {
     const n = Number(qty); if (!(n > 0)) return;
     setBusy(true);
@@ -416,23 +417,23 @@ const DeliverySection: React.FC<{ row: TrackingRow; onChanged: () => void }> = (
   };
   return (
     <div data-testid="delivery-section" className="rounded-lg border border-slate-200 p-2 text-xs">
-      <div className="mb-1 font-bold text-slate-700">{tx('إثبات التسليم (مستقل عن الفاتورة) — مؤكد')} {fmt(confirmed)} {tx('· مفوتر')} {fmt(row.delivered)}{notInvoiced > 0.0005 && <span className="mr-2 text-amber-700">{tx('بلا فاتورة')} {fmt(notInvoiced)}</span>}</div>
+      <div className="mb-1 font-bold text-slate-700">{tx('تأكيد التسليم (للكميات المفوترة والمعتمدة فقط) — مؤكد')} {fmt(confirmed)} {tx('· مفوتر معتمد')} {fmt(row.delivered)} <span className="mr-2 text-emerald-700">{tx('المتاح للتسليم')} {fmt(available)}</span></div>
       <div className="flex flex-wrap items-end gap-2">
         <label>{tx('الكمية (')}{unitLabel(row.unit)})<input className="block w-24 rounded border px-2 py-1" type="number" min="0" step="0.01" value={qty} onChange={(e) => setQty(e.target.value)} /></label>
         <label>{tx('التاريخ')}<DateInput className="block rounded border px-2 py-1" value={date} onChange={(e) => setDate(e.target.value)} /></label>
         <label className="flex-1">{tx('ملاحظة')}<input className="block w-full rounded border px-2 py-1" value={note} onChange={(e) => setNote(e.target.value)} /></label>
-        <button type="button" data-testid="confirm-delivery-btn" disabled={busy || !(Number(qty) > 0)} onClick={() => void add()} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-white disabled:opacity-50">{tx('تسجيل تسليم')}</button>
+        <button type="button" data-testid="confirm-delivery-btn" disabled={busy || !(Number(qty) > 0) || Number(qty) > available + 0.0005} onClick={() => void add()} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-white disabled:opacity-50">{tx('تسجيل تسليم')}</button>
       </div>
       {list.map((d) => (
         <div key={d.id} className={`mt-1 flex flex-wrap items-center gap-3 ${d.voided ? 'text-slate-400 line-through' : ''}`}>
-          <span>{d.deliveredOn}</span><span>{fmt(d.qty)} {unitLabel(row.unit)}</span><span>{d.by ?? ''}</span><span>{d.note ?? ''}</span>
+          <span>{fmtDate(d.deliveredOn)}</span><span>{fmt(d.qty)} {unitLabel(row.unit)}</span><span>{d.by ?? ''}</span><span>{d.note ?? ''}</span>
           {d.voided ? <span>{tx('ملغى:')} {d.voidReason}</span> : (
             <button type="button" className="text-rose-700" onClick={async () => {
               const why = window.prompt(tx('سبب إلغاء الإثبات')); if (!why?.trim()) return;
               try { await voidLineDelivery(d.id, why.trim()); reload(); onChanged(); } catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : tx('تعذر الإلغاء') }); }
             }}>{tx('إلغاء')}</button>)}
         </div>))}
-      <p className="mt-1 text-[11px] text-slate-500">{tx('لا يحرّك مخزوناً ولا قيوداً؛ «المسلّم» المحاسبي يبقى من الفواتير المؤكدة. أنشئ مسودة فاتورة (🧾) لما سُلّم ولم يُفوتر.')}</p>
+      <p className="mt-1 text-[11px] text-slate-500">{tx('لا يجوز تأكيد تسليم قبل اعتماد الفاتورة (يُمنع من الخادم). جهّز الكمية واحجزها ثم أنشئ مسودة فاتورة (🧾) واعتمدها، وبعدها أكّد التسليم. التأكيد لا يحرّك مخزوناً ولا قيوداً.')}</p>
     </div>
   );
 };
@@ -442,17 +443,31 @@ const ShareLinkDialog: React.FC<{ row: TrackingRow; onClose: () => void }> = ({ 
   const [links, setLinks] = useState<ShareLinkRow[]>([]);
   const [days, setDays] = useState('14');
   const [fresh, setFresh] = useState('');
+  const perms = usePermissions();
+  const canPrices = perms.has('orders.price'), canCustomer = perms.has('customers.view');
+  const [fields, setFields] = useState<ShareFields>({ customerName: false, orderNo: true, items: true, quantities: true, status: true, expectedDate: true, prices: false });
+  const FIELD_LABELS: Array<[keyof ShareFields, string, boolean]> = [
+    ['customerName', 'اسم العميل', canCustomer], ['orderNo', 'رقم الطلبية', true], ['items', 'الخامات والألوان', true],
+    ['quantities', 'الكميات (المطلوبة والجاهزة والمتبقية)', true], ['status', 'حالة الطلبية', true], ['expectedDate', 'موعد التسليم المتوقع', true], ['prices', 'أسعار البيع والإجماليات', canPrices],
+  ];
   const reload = useCallback(() => { fetchShareLinks(row.orderId).then(setLinks).catch(() => undefined); }, [row.orderId]);
   useEffect(() => { reload(); }, [reload]);
   const base = /^https?:/.test(window.location.origin) ? window.location.origin : 'https://clotexerp.org';
   return (
     <Shell title={`${tx('رابط مشاركة — طلبية')} ${row.orderNo}`} onClose={onClose}>
       <div className="space-y-3 text-sm">
-        <p className="text-xs text-slate-500">{tx('رابط للقراءة فقط بلا تسجيل دخول: يعرض بنود الطلبية والكميات والمراحل والمواعيد دون اسم العميل أو أي أسعار. يمكنك إلغاؤه في أي وقت.')}</p>
+        <p className="text-xs text-slate-500">{tx('رابط للقراءة فقط بلا تسجيل دخول: يعرض بنود الطلبية والكميات والمراحل والمواعيد وفق الحقول التي تختارها أدناه. أسعار التكلفة والهوامش والملاحظات الداخلية ومعلومات العملاء الآخرين لا تظهر أبداً. يمكنك إلغاؤه في أي وقت.')}</p>
+        <fieldset className="grid grid-cols-1 gap-1 rounded-lg border border-slate-200 p-2 sm:grid-cols-2" data-testid="share-fields">
+          <legend className="px-1 text-xs font-bold text-slate-600">{tx('المعلومات الظاهرة للعميل')}</legend>
+          {FIELD_LABELS.map(([k, label, allowed]) => (
+            <label key={k} className={`flex items-center gap-2 text-xs ${allowed ? '' : 'text-slate-400'}`}>
+              <input type="checkbox" disabled={!allowed} checked={allowed && fields[k]} onChange={(e) => setFields((p) => ({ ...p, [k]: e.target.checked }))} />{tx(label)}{!allowed && <span>({tx('بلا صلاحية')})</span>}
+            </label>))}
+        </fieldset>
         <div className="flex items-end gap-2">
           <label>{tx('مدة الصلاحية (أيام، حتى 30)')}<input className="block w-24 rounded border px-2 py-1" type="number" min="1" max="30" value={days} onChange={(e) => setDays(e.target.value)} /></label>
           <button type="button" data-testid="create-share-link" className="rounded-lg bg-indigo-600 px-3 py-2 text-white" onClick={async () => {
-            try { const r = await createShareLink(row.orderId, Number(days) || 14); const url = `${base}/share/order/${r.token}`; setFresh(url); try { await navigator.clipboard.writeText(url); } catch { /* noop */ } reload(); showToast({ type: 'success', message: tx('أُنشئ الرابط ونُسخ') }); }
+            try { const r = await createShareLink(row.orderId, Number(days) || 14, fields); const url = `${base}/share/order/${r.token}`; setFresh(url); try { await navigator.clipboard.writeText(url); } catch { /* noop */ } reload(); showToast({ type: 'success', message: tx('أُنشئ الرابط ونُسخ') }); }
             catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : tx('تعذر الإنشاء') }); }
           }}>{tx('إنشاء رابط جديد')}</button>
         </div>

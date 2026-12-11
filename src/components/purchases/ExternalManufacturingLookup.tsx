@@ -1,4 +1,5 @@
 import { manufacturingError } from '../../lib/externalManufacturingI18n';
+import { fmtDate } from '../../lib/dateFormat';
 import { useTranslation } from 'react-i18next';
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -54,7 +55,7 @@ export function ExternalManufacturingLookup() {
     }}/>{error&&<p role="alert" className="text-red-700">{error}</p>}
     {!jobs.length&&<p className="rounded border p-4 text-center text-sm text-slate-500">{view==='open'?'لا مهام سارية للاستلام.':'لا مهام مقفلة في الأرشيف.'}</p>}
     {jobs.map(j=>{const pv=previews[j.id];const tot=pv?.materials.reduce((a,x)=>({r:a.r+x.rolls,m:a.m+x.meters,k:a.k+x.remaining,w:a.w+x.kg}),{r:0,m:0,k:0,w:0});return <div key={j.id} className="rounded border">
-      <div className="flex items-stretch"><button className="flex-1 p-2 text-right" onClick={()=>navigate(`/inventory/create?externalJobId=${j.id}`)}>{j.job_no} — {j.supplier_name} — {j.sent_date} <span className={`mr-2 rounded-full px-2 py-0.5 text-xs font-bold ${stateOf(j).cls}`}>{stateOf(j).label}</span></button>
+      <div className="flex items-stretch"><button className="flex-1 p-2 text-right" onClick={()=>navigate(`/inventory/create?externalJobId=${j.id}`)}>{j.job_no} — {j.supplier_name} — {fmtDate(j.sent_date)} <span className={`mr-2 rounded-full px-2 py-0.5 text-xs font-bold ${stateOf(j).cls}`}>{stateOf(j).label}</span></button>
         <button type="button" aria-label="معاينة" title="معاينة المهمة قبل اختيارها" className="border-s px-3 text-indigo-700" onClick={()=>void togglePreview(j.id)}><Eye className="h-4 w-4"/></button></div>
       {pv&&<div className="border-t bg-slate-50 p-3 text-sm space-y-2">
         {pv.loading&&<Loader2 className="h-4 w-4 animate-spin"/>}{pv.error&&<p className="text-red-700">{pv.error}</p>}

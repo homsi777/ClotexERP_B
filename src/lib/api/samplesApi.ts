@@ -24,7 +24,9 @@ export interface SampleRow {
   expected_date: string | null; follow_up_date: string | null; storage_location: string | null; customer_id: string | null; party_name: string | null;
   follow_up_name: string | null; created_at: string; required_stages: string[]; done_stages: string[]; skipped_stages: string[];
   must_return: boolean; return_status: string; converted_order_id: string | null; current_version: number; approved_version: number | null;
+  follow_up_overdue?: boolean;
 }
+export interface SampleContact { id: string; kind: 'CONTACT' | 'RESCHEDULE'; contactedOn: string; channel: string | null; outcome: string | null; note: string | null; previousFollowUpDate: string | null; nextFollowUpDate: string | null; versionNo: number | null; orderId: string | null; orderNo: string | null; createdAt: string; contactUserName: string | null }
 export interface SampleColor { name: string; code?: string; qty?: number }
 export interface SampleVersion {
   id: string; version_no: number; reason: string | null; colors: SampleColor[]; spec: Record<string, string | number | undefined>;
@@ -36,6 +38,7 @@ export interface SampleDetail {
   events: Array<{ id: string; event_type: string; from_status: string | null; to_status: string | null; note: string | null; created_at: string; user_name: string | null }>;
   custody: Array<{ id: string; to_department: string | null; to_location: string | null; note: string | null; created_at: string; to_user_name: string | null }>;
   orders: Array<{ id: string; order_no: string }>;
+  contacts: SampleContact[];
 }
 const B = '/api/samples';
 const j = (method: string, body?: unknown): RequestInit => ({ method, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -54,3 +57,5 @@ export const decideSampleVersion = (id: string, vid: string, body: { decision: '
 export const moveSampleCustody = (id: string, body: Record<string, unknown>) => apiFetch<R<null>>(`${B}/${id}/custody`, j('POST', body));
 export const convertSampleToOrder = (id: string, body: Record<string, unknown> = {}) => apiFetch<R<{ orderId: string; orderNo: string }>>(`${B}/${id}/convert`, j('POST', body)).then((r) => r.data);
 export const requestTrialSample = (lineId: string, note?: string) => apiFetch<R<{ id: string; sampleNo: string }>>(`${B}/from-order-line`, j('POST', { lineId, note })).then((r) => r.data);
+export const addSampleContact = (id: string, body: { contactedOn?: string; channel?: string | null; outcome: string; note?: string | null; nextFollowUpDate?: string | null; versionId?: string | null }) => apiFetch<R<{ id: string }>>(`${B}/${id}/contacts`, j('POST', body));
+export const rescheduleSampleFollowUp = (id: string, body: { nextFollowUpDate: string; reason: string }) => apiFetch<R<{ id: string }>>(`${B}/${id}/follow-up/reschedule`, j('POST', body));

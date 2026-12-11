@@ -18,6 +18,8 @@ import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
 import { listFabricRolls, type FabricRollDto } from '../../lib/api/fabricRollsApi';
 import { useToast } from '../../components/NonBlockingToast';
 import { ApiRequestError } from '../../lib/api/client';
+import { fetchMe, type AuthUser } from '../../lib/api/authApi';
+import { canMatrix } from '../../lib/api/checkImagesApi';
 import { PreparationTypesModal } from '../../components/purchases/PreparationTypesModal';
 import { SupplierServicesPicker, pickerValid, servicesPayload, type PickerValue } from '../../components/purchases/SupplierServicesPicker';
 import { BulkBarcodeModal } from '../../components/inventory/BulkBarcodeModal';
@@ -231,7 +233,10 @@ export const ExternalJobProcessingNew = () => {
   const hasServices = pickerVal.services.length > 0;
   const canSave = Boolean(fabricStage && (preparationTypeId || hasServices) && (supplierServicesCount === 0 || hasServices) && pickerValid(pickerVal) && supplierId && sourceWarehouseId && selectedRolls.length > 0 && (!reworkKind || (!!previousJobId.trim() && reworkReason.trim().length >= 3)));
 
-  const handleSave = async () => {
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  useEffect(() => { void fetchMe().then(setCurrentUser).catch(() => setCurrentUser(null)); }, []);
+  const canConfirmSend = canMatrix(currentUser, 'external.jobs', 'approve');
+  const handleSave = async (asDraft = false) => {
     if (!canSave || !fabricStage) return;
     const sheetNum = (v: string) => (v.trim() === '' ? null : Number(v));
     const sheet = { rawWidthCm: sheetNum(rawWidth), finishedWidthCm: sheetNum(finishedWidth), rawGsm: sheetNum(rawGsm), finishedGsm: sheetNum(finishedGsm) };
@@ -256,9 +261,10 @@ export const ExternalJobProcessingNew = () => {
         rollIds: selectedRolls.map((r) => r.id),
         lineReferences: selectedRolls.flatMap(r => references[r.id] ? [references[r.id]] : []),
         traceabilityOnly,
+        ...(asDraft ? { saveAsDraft: true } : {}),
         ...sheet,
       });
-      showToast({ type: 'success', message: t('processingNew.createdSuccess', { jobNo: res.data.jobNo }) });
+      showToast({ type: 'success', message: t(asDraft ? 'processingNew.draftSaved' : 'processingNew.createdSuccess', { jobNo: res.data.jobNo }) });
       navigate(`/purchases/external-jobs/${res.data.id}${manufacturing?'?from=manufacturing':''}`);
     } catch (e) {
       showToast({ type: 'error', message: e instanceof ApiRequestError ? e.message : t('processingNew.createFailed') });
@@ -567,10 +573,20 @@ export const ExternalJobProcessingNew = () => {
             )}
           </div>
 
-          <div className="flex justify-end">
+          <div className="flex justify-end gap-2">
             <button
-              onClick={() => void handleSave()}
-              disabled={!canSave || saving}
+              onClick={() => void handleSave(true)}
+              disabled={!canSave || saving || Boolean(previousJobId.trim() && reworkKind)}
+              data-testid="save-draft-btn"
+              title={t('processingNew.draftHint')}
+              className="flex items-center gap-2 px-6 py-2.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-bold hover:bg-slate-50 transition disabled:opacity-50"
+            >
+              {t('processingNew.saveDraft')}
+            </button>
+            <button
+              onClick={() => void handleSave(false)}
+              disabled={!canSave || saving || !canConfirmSend}
+              title={canConfirmSend ? undefined : t('processingNew.noConfirmPerm')}
               className="flex items-center gap-2 px-6 py-2.5 rounded-lg bg-emerald-600 text-white font-bold hover:bg-emerald-700 transition disabled:opacity-50"
             >
               {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}

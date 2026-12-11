@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { fmtDate } from '../../lib/dateFormat';
 import { usePermissions } from '../../hooks/usePermissions';
 import { QualityChecklist, type ChecklistRow } from './QualityChecklist';
 import { listQualityInbox, type QualityInboxRow, type ProductionQualityReport } from '../../lib/api/manufacturingQualityApi';
@@ -268,7 +269,7 @@ export function RawProductionQualityPanel({
                 <td className="p-2 font-bold">
                   {b.batch_no}
                   <div className="text-xs font-normal text-slate-500">
-                    {b.production_date}
+                    {fmtDate(b.production_date)}
                   </div>
                 </td>
                 <td>

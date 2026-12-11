@@ -7,6 +7,7 @@ import {
   PURPOSES, SOURCE_KINDS, STATUSES, convertToOrder, createSample, createVersion, decideVersion, getSample, listSamples, moveCustody,
   requestTrialFromOrderLine, transitionSample, updateSample, updateVersion,
 } from '../services/sampleService.js';
+import { CONTACT_CHANNELS, CONTACT_OUTCOMES, addContact, listContacts, rescheduleFollowUp } from '../services/sampleContactService.js';
 
 const uuid = z.string().uuid();
 const date = z.string().date();
@@ -58,7 +59,7 @@ export const sampleRoutes: FastifyPluginAsync = async (app) => {
 
   app.get('/', async (req, reply) => {
     const q = z.object({ q: z.string().max(100).optional(), status: z.enum(STATUSES).optional(), customerId: uuid.optional(), followUpUserId: uuid.optional(),
-      source: z.enum(SOURCE_KINDS).optional(), openOnly: z.preprocess((v) => v === 'true' || v === '1', z.boolean()).optional(),
+      source: z.enum(SOURCE_KINDS).optional(), overdueFollowUp: z.preprocess((v) => v === 'true' || v === '1', z.boolean()).optional(), openOnly: z.preprocess((v) => v === 'true' || v === '1', z.boolean()).optional(),
       limit: z.coerce.number().int().min(1).max(500).optional(), offset: z.coerce.number().int().min(0).optional() }).safeParse(req.query);
     if (!q.success) return bad(reply, 'مرشحات غير صالحة');
     return run(reply, (db) => listSamples(db, req.user!, q.data), false);
@@ -105,6 +106,20 @@ export const sampleRoutes: FastifyPluginAsync = async (app) => {
     const b = z.object({ items: z.array(z.object({ colorIndex: z.number().int().min(0), qty: z.number().positive() })).max(100).optional(), expectedDate: date.nullable().optional() }).safeParse(req.body ?? {});
     if (!b.success || !ok(id(req))) return bad(reply);
     return run(reply, (db) => convertToOrder(db, req.user!, id(req), b.data));
+  });
+  app.get('/:id/contacts', async (req, reply) => (ok(id(req)) ? run(reply, (db) => listContacts(db, req.user!, id(req)), false) : bad(reply)));
+  app.post('/:id/contacts', async (req, reply) => {
+    const b = z.object({ contactedOn: date.optional(), channel: z.enum(CONTACT_CHANNELS).nullable().optional(), outcome: z.enum(CONTACT_OUTCOMES), note: z.string().max(2000).nullable().optional(),
+      nextFollowUpDate: date.nullable().optional(), contactUserId: uuid.nullable().optional(), versionId: uuid.nullable().optional() }).strict().safeParse(req.body ?? {});
+    if (!ok(id(req)) || !b.success) return bad(reply);
+    const out = await run(reply, (db) => addContact(db, req.user!, id(req), b.data));
+    if ((out as { ok?: boolean }).ok) reply.code(201);
+    return out;
+  });
+  app.post('/:id/follow-up/reschedule', async (req, reply) => {
+    const b = z.object({ nextFollowUpDate: date, reason: z.string().min(1).max(1000) }).strict().safeParse(req.body ?? {});
+    if (!ok(id(req)) || !b.success) return bad(reply);
+    return run(reply, (db) => rescheduleFollowUp(db, req.user!, id(req), b.data));
   });
   app.post('/from-order-line', async (req, reply) => {
     const b = z.object({ lineId: uuid, note: z.string().max(1000).optional() }).safeParse(req.body ?? {});

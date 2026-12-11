@@ -57,6 +57,8 @@ export interface PreparationType {
 }
 
 export interface CreateProcessingJobPayload {
+  /** حفظ كمسودة: تحجز الأتواب دون إخراجها من المخزون ويؤكدها من يملك صلاحية التأكيد. */
+  saveAsDraft?: boolean;
   previousJobId?: string | null;
   /** إعادة إرسال لنفس الجهة (بنوع يختاره المستخدم صراحةً): مجانية/تبديل/مدفوعة. */
   reworkKind?: 'FREE_REDO' | 'REPLACEMENT' | 'PAID_REDO' | null;
@@ -336,3 +338,7 @@ export async function voidProcessingExternalJob(id: string, payload: { password:
 export interface ExternalLineReference { rollId: string; customerOrderId?: string | null; customerOrderLineId?: string | null }
 export interface ExternalOrderChoice { order_id: string; order_no: string; customer_name: string; line_id: string; line_no: number; material_name: string; color_name: string; color_code: string }
 export const searchExternalOrderLines = (search: string) => apiFetch<{ok: boolean; data: ExternalOrderChoice[]}>(`/api/external-jobs/customer-order-lines?search=${encodeURIComponent(search)}`);
+
+export async function updateExternalJobDraftRolls(id: string, rollIds: string[]) {
+  return apiFetch<{ ok: boolean; data: { added: number; removed: number } }>(`/api/external-jobs/${id}/draft-rolls`, { method: 'PUT', body: JSON.stringify({ rollIds }) });
+}

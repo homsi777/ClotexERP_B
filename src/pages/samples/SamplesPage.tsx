@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { DateInput } from '../../components/common/DateInput';
 import { parseDmy } from '../../lib/dateInputFormat';
-import { fmtDateTime } from '../../lib/dateFormat';
-import { tx } from '../../lib/orders/orderI18n';
+import { fmtDate, fmtDateTime } from '../../lib/dateFormat';
+import { tx, lazyLabels } from '../../lib/orders/orderI18n';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { FlaskConical, Plus, Search, X } from 'lucide-react';
 import { SAMPLE_DOC_LABELS, printSampleDocument, type SampleDoc } from '../../lib/samples/samplePrint';
@@ -11,7 +11,7 @@ import { usePermissions } from '../../hooks/usePermissions';
 import { listCustomers, type ApiCustomer } from '../../lib/api/customersApi';
 import {
   PURPOSE_LABELS, SOURCE_LABELS, STAGE_LABELS, STATUS_LABELS, changeSampleStatus, convertSampleToOrder, createSample, createSampleVersion, decideSampleVersion,
-  getSample, listSamples, moveSampleCustody, updateSampleVersion, type SampleColor, type SampleDetail, type SampleRow,
+  getSample, listSamples, moveSampleCustody, addSampleContact, rescheduleSampleFollowUp, type SampleContact, updateSampleVersion, type SampleColor, type SampleDetail, type SampleRow,
 } from '../../lib/api/samplesApi';
 
 const inputCls = 'w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm';
@@ -30,21 +30,22 @@ export const SamplesPage: React.FC = () => {
   const [q, setQ] = useState(params.get('q') ?? '');
   const [status, setStatus] = useState(params.get('status') ?? '');
   const [openOnly, setOpenOnly] = useState(params.get('open') === '1');
+  const [overdueOnly, setOverdueOnly] = useState(params.get('late') === '1');
   const [creating, setCreating] = useState(false);
   const [openId, setOpenId] = useState<string | null>(params.get('id'));
   const canManage = has('customers.manage');
 
   const load = useCallback(async () => {
-    try { const d = await listSamples({ q: q.trim(), status, openOnly }); setRows(d.rows); setTotal(d.total); }
+    try { const d = await listSamples({ q: q.trim(), status, openOnly, overdueFollowUp: overdueOnly }); setRows(d.rows); setTotal(d.total); }
     catch (e) { showToast({ type: 'error', message: msg(e) }); }
-  }, [q, status, openOnly, showToast]);
+  }, [q, status, openOnly, overdueOnly, showToast]);
   useEffect(() => { const h = setTimeout(() => void load(), 200); return () => clearTimeout(h); }, [load]);
   // المحافظة على الفلاتر عند الرجوع
   useEffect(() => {
     const n = new URLSearchParams();
-    if (q) n.set('q', q); if (status) n.set('status', status); if (openOnly) n.set('open', '1'); if (openId) n.set('id', openId);
+    if (q) n.set('q', q); if (status) n.set('status', status); if (openOnly) n.set('open', '1'); if (overdueOnly) n.set('late', '1'); if (openId) n.set('id', openId);
     setParams(n, { replace: true });
-  }, [q, status, openOnly, openId, setParams]);
+  }, [q, status, openOnly, overdueOnly, openId, setParams]);
 
   return (
     <div className="space-y-4" dir="rtl" data-testid="samples-page">
@@ -58,6 +59,7 @@ export const SamplesPage: React.FC = () => {
         <select value={status} onChange={(e) => setStatus(e.target.value)} className="rounded-lg border border-slate-300 px-2 py-2 text-sm">
           <option value="">{tx('كل الحالات')}</option>{Object.entries(STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
         <label className="flex items-center gap-1 text-sm"><input type="checkbox" checked={openOnly} onChange={(e) => setOpenOnly(e.target.checked)} />{tx('المفتوحة فقط')}</label>
+        <label className="flex items-center gap-1 text-sm text-rose-700"><input type="checkbox" data-testid="sample-overdue-filter" checked={overdueOnly} onChange={(e) => setOverdueOnly(e.target.checked)} />{tx('متأخرة المتابعة')}</label>
         <span className="text-xs text-slate-500">{total} {tx('عينة')}</span>
       </div>
       <div className="overflow-auto rounded-xl border border-slate-200 bg-white">
@@ -66,14 +68,14 @@ export const SamplesPage: React.FC = () => {
           <tbody>
             {rows.map((r) => (
               <tr key={r.id} className="cursor-pointer border-t border-slate-100 hover:bg-slate-50" onClick={() => setOpenId(r.id)} data-testid={`sample-row-${r.sample_no}`}>
-                <td className="px-2 py-1.5 font-mono font-bold">{r.sample_no}<div className="text-[10px] text-slate-400">{r.barcode}</div></td>
+                <td className="px-2 py-1.5 font-mono font-bold">{r.sample_no}<div className="text-[10px] text-slate-400">{r.barcode}</div>{r.follow_up_overdue && <div className="mt-0.5 rounded bg-rose-100 px-1 text-[10px] font-bold text-rose-700">{tx('متابعة متأخرة')} {fmtDate(r.follow_up_date)}</div>}</td>
                 <td className="px-2 py-1.5">{r.party_name ?? '—'}<div className="text-[10px] text-slate-400">{SOURCE_LABELS[r.source_kind]}</div></td>
                 <td className="px-2 py-1.5">{r.material_name || '—'}</td>
                 <td className="px-2 py-1.5 text-xs">{r.purposes.map((p) => PURPOSE_LABELS[p]).join('، ') || '—'}</td>
                 <td className="px-2 py-1.5"><span className={`rounded-full px-2 py-0.5 text-xs font-bold ${STATUS_TONE[r.status] ?? 'bg-sky-100 text-sky-800'}`}>{STATUS_LABELS[r.status]}</span></td>
                 <td className="px-2 py-1.5">V{r.current_version}{r.approved_version ? <span className="mr-1 text-xs text-emerald-700">{tx('(معتمد V')}{r.approved_version})</span> : null}</td>
                 <td className="px-2 py-1.5">{r.follow_up_name ?? '—'}</td>
-                <td className="px-2 py-1.5">{r.expected_date ?? '—'}</td>
+                <td className="px-2 py-1.5">{r.expected_date?fmtDate(r.expected_date):'—'}</td>
                 <td className="px-2 py-1.5">{r.storage_location ?? '—'}</td>
                 <td className="px-2 py-1.5 text-indigo-700">{tx('فتح')}</td>
               </tr>
@@ -160,7 +162,7 @@ const DetailDrawer: React.FC<{ id: string; canManage: boolean; onClose: () => vo
   const { showToast } = useToast();
   const navigate = useNavigate();
   const [d, setD] = useState<SampleDetail | null>(null);
-  const [tab, setTab] = useState<'file' | 'flow' | 'custody' | 'history'>('file');
+  const [tab, setTab] = useState<'file' | 'flow' | 'contacts' | 'custody' | 'history'>('file');
   const reload = useCallback(async () => { try { setD(await getSample(id)); } catch (e) { showToast({ type: 'error', message: msg(e) }); } }, [id, showToast]);
   useEffect(() => { void reload(); }, [reload]);
   const act = async (fn: () => Promise<unknown>, ok: string) => { try { await fn(); showToast({ type: 'success', message: ok }); await reload(); } catch (e) { showToast({ type: 'error', message: msg(e) }); } };
@@ -176,10 +178,11 @@ const DetailDrawer: React.FC<{ id: string; canManage: boolean; onClose: () => vo
           <option value="">{tx('طباعة…')}</option>{(Object.keys(SAMPLE_DOC_LABELS) as SampleDoc[]).map((k) => <option key={k} value={k}>{SAMPLE_DOC_LABELS[k]}</option>)}</select>
         {d.orders.map((o) => <button key={o.id} type="button" className="text-indigo-700 underline" onClick={() => navigate(`/orders?order=${o.id}`)}>طلبية {o.order_no}</button>)}
       </div>
-      <div className="mb-3 flex gap-2 border-b">{([['file', tx('الملف الفني والإصدارات')], ['flow', tx('دورة العمل')], ['custody', tx('العهدة والمكان')], ['history', tx('السجل')]] as const).map(([k, l]) => (
+      <div className="mb-3 flex gap-2 border-b">{([['file', tx('الملف الفني والإصدارات')], ['flow', tx('دورة العمل')], ['contacts', tx('التواصل والمتابعة')], ['custody', tx('العهدة والمكان')], ['history', tx('السجل')]] as const).map(([k, l]) => (
         <button key={k} type="button" onClick={() => setTab(k)} className={`px-3 py-2 text-sm font-bold ${tab === k ? 'border-b-2 border-indigo-600 text-indigo-700' : 'text-slate-500'}`}>{l}</button>))}</div>
       {tab === 'file' && <VersionPanel d={d} editable={editable} act={act} id={id} />}
       {tab === 'flow' && <FlowPanel d={d} canManage={canManage} closed={closed} act={act} id={id} onOrder={(oid) => navigate(`/orders?order=${oid}`)} />}
+      {tab === 'contacts' && <ContactsPanel d={d} canManage={canManage} closed={closed} act={act} id={id} />}
       {tab === 'custody' && <CustodyPanel d={d} canManage={canManage} act={act} id={id} />}
       {tab === 'history' && (
         <ul className="space-y-1 text-sm">{d.events.map((e) => (
@@ -270,6 +273,57 @@ const FlowPanel: React.FC<{ d: SampleDetail; canManage: boolean; closed: boolean
           تحويل إلى طلبية (مسودة)</button>)}
       {['APPROVED'].includes(s.status) && !s.customer_id && <div className="text-xs text-amber-700">{tx('لا يمكن التحويل: العينة لعميل محتمل غير مسجّل — سجّله كعميل ثم اربطه بالعينة.')}</div>}
       <p className="text-xs text-slate-500">{tx('الاعتماد الفني لا يعني موافقة العميل على الشراء؛ الطلبية تُنشأ كمسودة وتُرسل للمرش بعد إضافة الكميات والمواعيد.')}</p>
+    </div>
+  );
+};
+
+const OUTCOME_LABELS: Record<string, string> = lazyLabels({ APPROVED: 'موافقة', REJECTED: 'رفض', REVISION: 'طلب تعديل', NO_RESPONSE: 'لا رد', INQUIRY: 'استفسار', OTHER: 'أخرى' });
+const CHANNEL_LABELS: Record<string, string> = lazyLabels({ PHONE: 'هاتف', WHATSAPP: 'واتساب', VISIT: 'زيارة', EMAIL: 'بريد', OTHER: 'أخرى' });
+
+const ContactsPanel: React.FC<{ d: SampleDetail; canManage: boolean; closed: boolean; act: Act; id: string }> = ({ d, canManage, closed, act, id }) => {
+  const s = d.sample;
+  const today = new Date().toISOString().slice(0, 10);
+  const [on, setOn] = useState(today); const [channel, setChannel] = useState('PHONE'); const [outcome, setOutcome] = useState('NO_RESPONSE');
+  const [note, setNote] = useState(''); const [next, setNext] = useState(''); const [ver, setVer] = useState('');
+  const [rs, setRs] = useState(''); const [why, setWhy] = useState('');
+  const overdue = Boolean(s.follow_up_date) && String(s.follow_up_date).slice(0, 10) < today && !closed;
+  return (
+    <div className="space-y-3 text-sm" data-testid="contacts-panel">
+      <div className={`rounded-lg p-2 ${overdue ? 'bg-rose-50 text-rose-800' : 'bg-slate-50'}`}>
+        {tx('موعد المتابعة القادم:')} <b>{s.follow_up_date ? fmtDate(s.follow_up_date) : '—'}</b>{overdue && <span className="mr-2 font-bold">{tx('(متأخر)')}</span>}
+        {' · '}{tx('المسؤول:')} <b>{s.follow_up_name ?? '—'}</b>
+        {s.converted_order_no && <span className="mr-2">{tx('· الطلبية الناتجة:')} <b>{s.converted_order_no}</b></span>}
+      </div>
+      {canManage && !closed && (
+        <div className="space-y-2 rounded-lg border border-slate-200 p-2">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <label>{tx('تاريخ التواصل')}<DateInput className={inputCls} value={on} max={today} onChange={(e) => setOn(e.target.value)} /></label>
+            <label>{tx('الوسيلة')}<select className={inputCls} value={channel} onChange={(e) => setChannel(e.target.value)}>{Object.entries(CHANNEL_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+            <label>{tx('النتيجة')}<select data-testid="contact-outcome" className={inputCls} value={outcome} onChange={(e) => setOutcome(e.target.value)}>{Object.entries(OUTCOME_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+            <label>{tx('موعد المتابعة القادم')}<DateInput className={inputCls} value={next} min={on} onChange={(e) => setNext(e.target.value)} /></label>
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <label className="sm:col-span-2">{tx('ملاحظات')}<input className={inputCls} value={note} onChange={(e) => setNote(e.target.value)} /></label>
+            <label>{tx('عرض السعر / الإصدار')}<select className={inputCls} value={ver} onChange={(e) => setVer(e.target.value)}><option value="">{tx('— بدون —')}</option>{d.versions.map((v) => <option key={v.id} value={v.id}>V{v.version_no}</option>)}</select></label>
+          </div>
+          <button type="button" data-testid="contact-save" className="rounded-lg bg-indigo-600 px-3 py-1.5 text-white"
+            onClick={() => void act(async () => { await addSampleContact(id, { contactedOn: on, channel, outcome, note: note.trim() || null, nextFollowUpDate: next || null, versionId: ver || null }); setNote(''); setNext(''); }, tx('سُجّل التواصل'))}>{tx('تسجيل تواصل')}</button>
+          <div className="flex flex-wrap items-end gap-2 border-t pt-2">
+            <label>{tx('إعادة جدولة المتابعة إلى')}<DateInput className={inputCls} value={rs} onChange={(e) => setRs(e.target.value)} /></label>
+            <label className="flex-1">{tx('السبب (إلزامي)')}<input className={inputCls} value={why} onChange={(e) => setWhy(e.target.value)} /></label>
+            <button type="button" data-testid="contact-reschedule" disabled={!rs || !why.trim()} className="rounded-lg border px-3 py-1.5 disabled:opacity-50"
+              onClick={() => void act(async () => { await rescheduleSampleFollowUp(id, { nextFollowUpDate: rs, reason: why.trim() }); setRs(''); setWhy(''); }, tx('أُعيدت جدولة المتابعة'))}>{tx('إعادة جدولة')}</button>
+          </div>
+        </div>)}
+      <ul className="space-y-1">{d.contacts.map((c: SampleContact) => (
+        <li key={c.id} className={`rounded border p-2 ${c.kind === 'RESCHEDULE' ? 'border-amber-200 bg-amber-50' : 'border-slate-200'}`}>
+          {c.kind === 'RESCHEDULE'
+            ? <span><b>{tx('إعادة جدولة')}</b> {c.previousFollowUpDate ? fmtDate(c.previousFollowUpDate) : '—'} ← {fmtDate(c.nextFollowUpDate)}</span>
+            : <span><b>{OUTCOME_LABELS[c.outcome ?? ''] ?? c.outcome}</b> · {fmtDate(c.contactedOn)}{c.channel ? ` · ${CHANNEL_LABELS[c.channel] ?? c.channel}` : ''}{c.versionNo ? ` · ${tx('عرض/إصدار')} V${c.versionNo}` : ''}{c.nextFollowUpDate ? ` · ${tx('المتابعة القادمة')} ${fmtDate(c.nextFollowUpDate)}` : ''}</span>}
+          {c.note && <div className="text-slate-700">{c.note}</div>}
+          <div className="text-xs text-slate-500">{c.contactUserName ?? ''} · {fmtDateTime(new Date(c.createdAt))}</div>
+        </li>))}
+        {d.contacts.length === 0 && <li className="text-slate-500">{tx('لا يوجد تواصل مسجّل بعد.')}</li>}</ul>
     </div>
   );
 };

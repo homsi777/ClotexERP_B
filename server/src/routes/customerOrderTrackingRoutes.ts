@@ -185,9 +185,9 @@ export const customerOrderTrackingRoutes: FastifyPluginAsync = async (app) => {
   });
   app.post('/tracking/orders/:orderId/share-links', async (req, reply) => {
     const { orderId } = req.params as { orderId: string };
-    const b = z.object({ days: z.number().int().min(1).max(30).optional() }).safeParse(req.body ?? {});
+    const b = z.object({ days: z.number().int().min(1).max(30).optional(), fields: z.object({ customerName: z.boolean(), orderNo: z.boolean(), items: z.boolean(), quantities: z.boolean(), status: z.boolean(), expectedDate: z.boolean(), prices: z.boolean() }).partial().strict().optional() }).safeParse(req.body ?? {});
     if (!b.success || !z.string().uuid().safeParse(orderId).success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
-    return guarded(reply, (db) => createShareLink(db, req.user!, orderId, b.data.days ?? 14), true);
+    return guarded(reply, (db) => createShareLink(db, req.user!, orderId, b.data.days ?? 14, b.data.fields), true);
   });
   app.post('/tracking/share-links/:id/revoke', async (req, reply) => {
     const { id } = req.params as { id: string };

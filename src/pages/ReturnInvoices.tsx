@@ -1,4 +1,5 @@
 import { displayImportedColorCode, displayImportedColorName, displayItemCode } from '../lib/importDisplay';
+import { fmtDate } from '../lib/dateFormat';
 import { fmtDateTime } from '../lib/dateFormat';
 import { EntryTotals } from '../components/inventory/EntryTotals';
 import { DateInput } from '../components/common/DateInput';
@@ -785,7 +786,7 @@ export const ReturnInvoices = () => {
                 rows.map((invoice) => (
                   <tr key={invoice.id} className="hover:bg-slate-50 bg-white">
                     <td className="px-4 py-3 font-mono font-medium text-rose-600">{invoice.return_no}</td>
-                    <td className="px-4 py-3 text-slate-600">{invoice.return_date}</td>
+                    <td className="px-4 py-3 text-slate-600">{fmtDate(invoice.return_date)}</td>
                     <td className="px-4 py-3">{labelReturnType(invoice.return_type)}</td>
                     <td className="px-4 py-3 font-mono text-slate-700">{originalInvoiceLabel(invoice)}</td>
                     <td className="px-4 py-3 font-medium text-slate-800">
@@ -1143,7 +1144,7 @@ export const ReturnInvoices = () => {
                   <option value="">{t('formModal.chooseInvoice')}</option>
                   {eligibleSalesOpts.map((o) => (
                     <option key={o.id} value={o.id}>
-                      {o.invoice_no} — {o.invoice_date}
+                      {o.invoice_no} — {fmtDate(o.invoice_date)}
                     </option>
                   ))}
                 </select>
@@ -1162,7 +1163,7 @@ export const ReturnInvoices = () => {
                   <option value="">{t('formModal.chooseInvoice')}</option>
                   {eligiblePurchaseOpts.map((o) => (
                     <option key={o.id} value={o.id}>
-                      {o.invoice_no} — {o.invoice_date}
+                      {o.invoice_no} — {fmtDate(o.invoice_date)}
                     </option>
                   ))}
                 </select>

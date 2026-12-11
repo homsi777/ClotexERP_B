@@ -329,6 +329,10 @@ export async function confirmLineDelivery(db: PoolClient, user: JwtPayload, line
   const row = (await listOrderLineTracking(db, { ...user, role: 'admin' } as JwtPayload, { includeClosed: true, limit: 1000 })).rows.find((r) => r.lineId === lineId);
   if (!row) return fail('البند غير موجود', 'NOT_FOUND');
   const allowed = Math.max(0, (row.ordered as number) - (row.cancelledQty as number)) * (1 + (row.tolerancePct as number) / 100);
+  // قرار بشير (2026-12-11): لا تسليم فعلي قبل اعتماد الفاتورة — التأكيد محصور بالكميات المفوترة والمعتمدة وغير المؤكَّدة بعد
+  const invoicedConfirmed = Number(row.delivered) || 0;
+  const confirmable = Math.max(0, invoicedConfirmed - (row.deliveredConfirmed as number));
+  if (input.qty > confirmable + EPS) fail(confirmable > EPS ? `الكمية المتاحة للتسليم (المفوترة والمعتمدة) ${confirmable} فقط` : 'لا يجوز تأكيد التسليم قبل اعتماد الفاتورة المرتبطة بهذه الكمية', 'CONFLICT');
   if ((row.deliveredConfirmed as number) + input.qty > allowed + EPS) fail('إجمالي التسليم المؤكد يتجاوز المسموح (المطلوب + السماحية)', 'CONFLICT');
   const r = await db.query(`INSERT INTO customer_order_delivery_confirmations(company_id,order_id,line_id,qty,delivered_on,note,confirmed_by_user_id)
       VALUES($1,$2,$3,$4,COALESCE($5::date,current_date),$6,$7) RETURNING id`, [company, line.order_id, lineId, input.qty, input.date ?? null, input.note?.trim() || null, user.sub]);

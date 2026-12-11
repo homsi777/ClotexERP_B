@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { fmtDate } from '../../lib/dateFormat';
 import {
   closeSellBuyApi, createSellBuy, getSellBuy, linkSellBuyDocApi, listSellBuy, unlinkSellBuyDocApi,
   type SellBuyDetail, type SellBuyRow,
@@ -56,7 +57,7 @@ export const ExternalSellBuy = () => {
             </div>
           )}
           <table className="w-full text-sm"><thead><tr className="border-b text-right text-slate-500"><th>النوع</th><th>الفاتورة</th><th>التاريخ</th><th>الطرف</th><th>الإجمالي</th><th /></tr></thead>
-            <tbody>{d.docs.map((x) => <tr key={x.id} className="border-b"><td>{x.doc_type === 'SALES' ? 'بيع مواد' : 'شراء ناتج'}</td><td className="font-mono">{x.invoice_no}{x.document_status === 'VOIDED' && <span className="text-rose-700"> (ملغاة)</span>}</td><td>{x.invoice_date}</td><td>{x.customer_name ?? d.order.supplier_name}</td><td className="font-mono">{nf(x.total_amount)} {x.currency_code}</td>
+            <tbody>{d.docs.map((x) => <tr key={x.id} className="border-b"><td>{x.doc_type === 'SALES' ? 'بيع مواد' : 'شراء ناتج'}</td><td className="font-mono">{x.invoice_no}{x.document_status === 'VOIDED' && <span className="text-rose-700"> (ملغاة)</span>}</td><td>{fmtDate(x.invoice_date)}</td><td>{x.customer_name ?? d.order.supplier_name}</td><td className="font-mono">{nf(x.total_amount)} {x.currency_code}</td>
               <td>{d.order.status === 'OPEN' && <button type="button" className="text-xs text-rose-700" onClick={() => void run(async () => { await unlinkSellBuyDocApi(d.order.id, x.id); await open(d.order.id); await load(); }, 'فُكّ الربط')}>فك الربط</button>}</td></tr>)}</tbody></table>
           <div className="grid gap-3 md:grid-cols-2">
             <div><div className="mb-1 font-bold">المواد المباعة</div>{d.sold.map((x, i) => <div key={i} className="text-sm">{x.name}{x.is_yarn ? ' (خيط)' : ''}: <b className="font-mono">{nf(x.qty, 3)}</b> {x.unit} — {nf(x.amount)}</div>)}<div className="mt-1 text-sm font-black">الإجمالي: {nf(d.totals.soldQty, 3)} — {nf(d.totals.soldAmount)}</div></div>

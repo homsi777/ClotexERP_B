@@ -1,6 +1,7 @@
 import { externalLineReferenceSchema, validateExternalReferences, saveExternalReferences } from './externalJobTraceability.js';
 import {mixedExternalOrigins,registerMixedCost,assertExternalCostUnfrozen} from './mixedExternalCostService.js';
 import type { PoolClient } from 'pg';
+import { reserveRoll, releaseRollReservation, getRollReservation, consumeRollReservation } from './rollReservationService.js';
 import { manufacturingDispatchOrder, linkManufacturingExternal } from './manufacturingCostService.js';
 import { z } from 'zod';
 import { findOrCreateColor } from './purchaseInvoiceService.js';
@@ -156,6 +157,8 @@ export async function createExternalJob(
       [jobId, companyId, ln.rollId],
     );
   }
+  // قرار بشير: المسودة تحجز أتواباً دون إخراجها من المخزون؛ يُحرَّر الحجز عند التأكيد أو الإلغاء
+  for (const ln of input.lines) await reserveRoll(client, companyId, userId, ln.rollId, { type: 'EXTERNAL_JOB_DRAFT', id: jobId, number: jobNo });
 
   await saveExternalReferences(client, companyId, jobId, refs);
   return { id: jobId, jobNo };
@@ -325,6 +328,17 @@ export async function confirmExternalJob(
 
   await validateExternalReferences(client, companyId, lines.rows.map(l => l.roll_id), lines.rows.map(l => ({rollId:l.roll_id,customerOrderId:l.customer_order_id,customerOrderLineId:l.customer_order_line_id})));
 
+  // حجز المسودة نفسها يُحرَّر قبل الإرسال (الحجز لا يخرج الثوب من المخزون)؛ حجز لمرجع آخر يمنع الإرسال كما كان
+  for (const ln of lines.rows) {
+    const own = await getRollReservation(client, companyId, ln.roll_id);
+    if (own && own.reference_type === 'EXTERNAL_JOB_DRAFT' && own.reference_id === jobId) {
+      await consumeRollReservation(client, companyId, userId, ln.roll_id);
+      if (ln.status === 'RESERVED') {
+        await client.query("UPDATE fabric_rolls SET status='AVAILABLE',updated_at=now() WHERE company_id=$1 AND id=$2", [companyId, ln.roll_id]);
+        ln.status = 'AVAILABLE';
+      }
+    }
+  }
   for (const ln of lines.rows) {
     if (ln.status !== 'AVAILABLE') {
       throw Object.assign(
@@ -334,6 +348,11 @@ export async function confirmExternalJob(
     }
   }
 
+  // مسودة مصنعية (PROCESSING): بقية الخطوات تُنفَّذ عند التأكيد بنفس حمولة الإنشاء
+  const rollIdsAll = lines.rows.map((l) => l.roll_id as string);
+  const isProc = job.job_kind === 'PROCESSING';
+  const procMixed = isProc && job.traceability_only ? await mixedExternalOrigins(client, companyId, rollIdsAll) : [];
+  const procOrder = isProc && !job.traceability_only ? await manufacturingDispatchOrder(client, companyId, rollIdsAll) : null;
   for (const ln of lines.rows) {
     await client.query(
       `UPDATE external_job_lines
@@ -345,9 +364,15 @@ export async function confirmExternalJob(
   }
 
   await client.query(
-    `UPDATE external_jobs SET document_status='CONFIRMED', updated_at=now() WHERE id=$1 AND company_id=$2`,
+    `UPDATE external_jobs SET document_status='CONFIRMED', ${isProc ? 'sent_date=current_date, ' : ''}updated_at=now() WHERE id=$1 AND company_id=$2`,
     [jobId, companyId],
   );
+  if (isProc) {
+    if (job.traceability_only) await registerMixedCost(client, companyId, jobId, procMixed);
+    await initializeManufacturing(client, companyId, jobId, job.draft_payload ?? {});
+    if (procOrder) await linkManufacturingExternal(client, companyId, userId!, procOrder, jobId);
+    await insertAuditLog(client, companyId, userId, 'EXTERNAL_JOB_DRAFT_CONFIRMED', jobId, { rolls: rollIdsAll.length });
+  }
 }
 
 export async function receiveExternalJobLine(
@@ -599,6 +624,8 @@ export async function voidExternalJob(
   await assertNoLifecycleReturns(client, companyId, jobId);
 
   if (job.document_status === 'DRAFT') {
+    const dl = await client.query<{ roll_id: string }>('SELECT roll_id FROM external_job_lines WHERE job_id=$1 AND company_id=$2', [jobId, companyId]);
+    for (const r of dl.rows) await releaseRollReservation(client, companyId, userId, r.roll_id, { type: 'EXTERNAL_JOB_DRAFT', id: jobId, number: String(job.job_no) });
     await client.query(`DELETE FROM external_job_lines WHERE job_id=$1 AND company_id=$2`, [jobId, companyId]);
     await client.query(`DELETE FROM external_jobs WHERE id=$1 AND company_id=$2`, [jobId, companyId]);
     return;
@@ -763,6 +790,8 @@ const processingCreateSchema = z.object({
   finishedGsm: z.number().nonnegative().max(100000).nullable().optional(),
   lineReferences: z.array(externalLineReferenceSchema).optional(),
   traceabilityOnly: z.boolean().default(false),
+  /** قرار بشير: حفظ كمسودة (تحجز الأتواب بلا حركة مخزون) أو إرسال مباشر. */
+  saveAsDraft: z.boolean().optional(),
 });
 
 export async function createProcessingExternalJob(
@@ -797,10 +826,12 @@ export async function createProcessingExternalJob(
     const back = await client.query(`SELECT count(DISTINCT result_roll_id)::int AS n FROM external_job_return_lines WHERE company_id=$1 AND job_id=$2 AND result_roll_id = ANY($3::uuid[])`, [companyId, lifecycleInput.previousJobId, ids]);
     if (Number(back.rows[0].n) !== ids.length) throw Object.assign(new Error('كل أتواب إعادة الإرسال يجب أن تكون راجعة من الإرسالية الأصلية'), { code: 'VALIDATION' });
   }
+  const isDraft = input0.saveAsDraft === true;
+  if (isDraft && rework.reworkKind) throw Object.assign(new Error('إعادة الإرسال لا تُحفظ كمسودة — نفّذها بإرسال مباشر'), { code: 'VALIDATION' });
   const rollIds = [...new Set(input.rollIds)];
   const refs = await validateExternalReferences(client, companyId, rollIds, input.lineReferences ?? []);
-  const mixedOrigins=input.traceabilityOnly?await mixedExternalOrigins(client,companyId,rollIds):[];
-  const manufacturingOrder = input.traceabilityOnly ? null : await manufacturingDispatchOrder(client, companyId, rollIds);
+  const mixedOrigins=!isDraft&&input.traceabilityOnly?await mixedExternalOrigins(client,companyId,rollIds):[];
+  const manufacturingOrder = isDraft || input.traceabilityOnly ? null : await manufacturingDispatchOrder(client, companyId, rollIds);
 
   const supplierRow = await client.query<{ is_processing_party: boolean; is_active: boolean }>(
     `SELECT is_processing_party, is_active FROM suppliers WHERE id=$1 AND company_id=$2`,
@@ -908,8 +939,8 @@ export async function createProcessingExternalJob(
        company_id, job_no, supplier_id, sent_date, notes, document_status,
        job_kind, fabric_stage, preparation_type_id, source_warehouse_id,
        supplier_order_no, process_description, created_by_user_id,
-       raw_width_cm, finished_width_cm, raw_gsm, finished_gsm, due_date, qty_unit, expected_shrinkage_percent
-     ) VALUES ($1,$2,$3,current_date,$4,'CONFIRMED','PROCESSING',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+       raw_width_cm, finished_width_cm, raw_gsm, finished_gsm, due_date, qty_unit, expected_shrinkage_percent, draft_payload
+     ) VALUES ($1,$2,$3,current_date,$4,$18,'PROCESSING',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$19::jsonb)
      RETURNING id`,
     [
       companyId,
@@ -929,6 +960,8 @@ export async function createProcessingExternalJob(
       input.dueDate ?? null,
       rollsRes.rows[0]?.entry_basis === 'WEIGHT' ? 'KG' : 'M',
       input.expectedShrinkagePercent ?? null,
+      isDraft ? 'DRAFT' : 'CONFIRMED',
+      isDraft ? JSON.stringify(raw) : null,
     ],
   );
   const jobId = ins.rows[0].id;
@@ -945,12 +978,14 @@ export async function createProcessingExternalJob(
        VALUES ($1,$2,$3,$4,$5,$6,'SENT')`,
       [jobId, companyId, rollId, roll.color_id, roll.length_m, roll.barcode],
     );
-    await sendRollToExternalJob(client, companyId, userId, rollId, jobId, jobNo);
+    if (isDraft) await reserveRoll(client, companyId, userId, rollId, { type: 'EXTERNAL_JOB_DRAFT', id: jobId, number: jobNo });
+    else await sendRollToExternalJob(client, companyId, userId, rollId, jobId, jobNo);
   }
 
   await saveExternalReferences(client, companyId, jobId, refs);
   if (refs.length || input.traceabilityOnly) await insertAuditLog(client, companyId, userId, 'EXTERNAL_JOB_TRACEABILITY', jobId, { refs, traceabilityOnly: input.traceabilityOnly });
   if (input.traceabilityOnly) await client.query('UPDATE external_jobs SET traceability_only=true WHERE company_id=$1 AND id=$2', [companyId, jobId]);
+  if (isDraft) return { id: jobId, jobNo, supplierOrderNo, totalRolls: rollIds.length, totalM: round2(totalM), totalKg: round2(totalKg) };
   if(input.traceabilityOnly)await registerMixedCost(client,companyId,jobId,mixedOrigins);
   await initializeManufacturing(client, companyId, jobId, raw);
   if (rework.reworkKind) {
@@ -1083,4 +1118,37 @@ export async function voidProcessingExternalJob(
     rollIds: linesBefore.rows.map((r) => r.roll_id),
     reason: input.reason ?? null,
   });
+}
+
+
+/** تعديل أتواب مسودة المصنعية: إضافة/إزالة مع حجز المضاف وتحرير المزال. لا تتغير المسودة المؤكدة. */
+export async function updateExternalJobDraftRolls(
+  client: PoolClient,
+  companyId: string,
+  userId: string | null,
+  jobId: string,
+  rollIds: string[],
+): Promise<{ added: number; removed: number }> {
+  const ids = [...new Set(rollIds)];
+  if (!ids.length) throw Object.assign(new Error('يجب أن تبقى في المسودة ثوب واحد على الأقل (أو ألغِ المسودة)'), { code: 'VALIDATION' });
+  const job = (await client.query('SELECT id,job_no,document_status,job_kind FROM external_jobs WHERE id=$1 AND company_id=$2 FOR UPDATE', [jobId, companyId])).rows[0];
+  if (!job) throw Object.assign(new Error('المهمة غير موجودة'), { code: 'NOT_FOUND' });
+  if (job.document_status !== 'DRAFT') throw Object.assign(new Error('لا يُعدَّل إلا المسودة'), { code: 'INVALID_STATE' });
+  const owner = { type: 'EXTERNAL_JOB_DRAFT' as const, id: jobId, number: String(job.job_no) };
+  const cur = (await client.query<{ roll_id: string }>('SELECT roll_id FROM external_job_lines WHERE job_id=$1 AND company_id=$2', [jobId, companyId])).rows.map((r) => r.roll_id);
+  const toAdd = ids.filter((r) => !cur.includes(r));
+  const toRemove = cur.filter((r) => !ids.includes(r));
+  for (const rollId of toAdd) {
+    const r = (await client.query<{ entry_basis: string }>('SELECT entry_basis FROM fabric_rolls WHERE id=$1 AND company_id=$2', [rollId, companyId])).rows[0];
+    if (!r) throw Object.assign(new Error('الثوب غير موجود'), { code: 'NOT_FOUND' });
+    if (r.entry_basis === 'WEIGHT') throw Object.assign(new Error('هذا التوب مُدخل بالوزن (كيلو) — لا يدخل هذا المسار'), { code: 'VALIDATION' });
+    await reserveRoll(client, companyId, userId, rollId, owner);
+    await client.query('INSERT INTO external_job_lines (job_id, company_id, roll_id) VALUES ($1,$2,$3)', [jobId, companyId, rollId]);
+  }
+  for (const rollId of toRemove) {
+    await releaseRollReservation(client, companyId, userId, rollId, owner);
+    await client.query('DELETE FROM external_job_lines WHERE job_id=$1 AND company_id=$2 AND roll_id=$3', [jobId, companyId, rollId]);
+  }
+  await client.query('UPDATE external_jobs SET updated_at=now() WHERE id=$1 AND company_id=$2', [jobId, companyId]);
+  return { added: toAdd.length, removed: toRemove.length };
 }

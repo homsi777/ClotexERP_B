@@ -460,6 +460,30 @@ const TR: Record<string, string> = {
   'منتهٍ': 'Süresi dolmuş',
   'يظهر هذا الرابط مرة واحدة فقط — انسخه الآن.': 'Bu bağlantı yalnızca bir kez gösterilir — şimdi kopyalayın.',
 };
+// ترجمات إضافية (قرارات بشير 2026-12-11): تأكيد التسليم، حقول رابط المشاركة، سجل تواصل العينات
+Object.assign(TR, {
+  'تأكيد التسليم (للكميات المفوترة والمعتمدة فقط) — مؤكد': 'Teslim onayı (yalnızca faturalanmış ve onaylı miktarlar) — onaylı', '· مفوتر معتمد': '· faturalı ve onaylı', 'المتاح للتسليم': 'Teslime uygun',
+  'لا يجوز تأكيد تسليم قبل اعتماد الفاتورة (يُمنع من الخادم). جهّز الكمية واحجزها ثم أنشئ مسودة فاتورة (🧾) واعتمدها، وبعدها أكّد التسليم. التأكيد لا يحرّك مخزوناً ولا قيوداً.':
+    'Fatura onaylanmadan teslim onaylanamaz (sunucuda engellenir). Miktarı hazırlayıp rezerve edin, fatura taslağı (🧾) oluşturup onaylayın, sonra teslimi onaylayın. Onay stok veya kayıt hareketi oluşturmaz.',
+  'المعلومات الظاهرة للعميل': 'Müşteriye görünen bilgiler', 'اسم العميل': 'Müşteri adı', 'رقم الطلبية': 'Sipariş no', 'الخامات والألوان': 'Kumaş ve renkler',
+  'الكميات (المطلوبة والجاهزة والمتبقية)': 'Miktarlar (istenen, hazır, kalan)', 'حالة الطلبية': 'Sipariş durumu', 'موعد التسليم المتوقع': 'Tahmini teslim tarihi', 'أسعار البيع والإجماليات': 'Satış fiyatları ve toplamlar',
+  'بلا صلاحية': 'yetki yok', 'الجاهز': 'Hazır', 'ياردة': 'yarda', 'السعر': 'Fiyat', 'الإجمالي': 'Toplam', 'إجمالي الطلبية': 'Sipariş toplamı',
+  'وفق الحقول التي تختارها أدناه. أسعار التكلفة والهوامش والملاحظات الداخلية ومعلومات العملاء الآخرين لا تظهر أبداً. يمكنك إلغاؤه في أي وقت.': 'Aşağıda seçtiğiniz alanlara göre. Maliyet fiyatları, kâr marjları, iç notlar ve diğer müşteri bilgileri asla gösterilmez. İstediğiniz zaman iptal edebilirsiniz.',
+  'التواصل والمتابعة': 'İletişim ve takip', 'موعد المتابعة القادم:': 'Sonraki takip tarihi:', '(متأخر)': '(gecikmiş)', 'المسؤول:': 'Sorumlu:', '· الطلبية الناتجة:': '· Oluşan sipariş:',
+  'تاريخ التواصل': 'İletişim tarihi', 'الوسيلة': 'Kanal', 'النتيجة': 'Sonuç', 'موعد المتابعة القادم': 'Sonraki takip tarihi', 'ملاحظات': 'Notlar', 'عرض السعر / الإصدار': 'Teklif / sürüm', '— بدون —': '— yok —',
+  'تسجيل تواصل': 'İletişim kaydet', 'سُجّل التواصل': 'İletişim kaydedildi', 'إعادة جدولة المتابعة إلى': 'Takibi şu tarihe ertele', 'السبب (إلزامي)': 'Neden (zorunlu)', 'إعادة جدولة': 'Yeniden planla',
+  'أُعيدت جدولة المتابعة': 'Takip yeniden planlandı', 'عرض/إصدار': 'teklif/sürüm', 'المتابعة القادمة': 'sonraki takip', 'لا يوجد تواصل مسجّل بعد.': 'Henüz kayıtlı iletişim yok.',
+  'متأخرة المتابعة': 'Takibi gecikmiş', 'متابعة متأخرة': 'Takip gecikmiş', 'تاريخ غير صالح': 'Geçersiz tarih',
+  'موافقة': 'Onay', 'رفض': 'Ret', 'طلب تعديل': 'Değişiklik talebi', 'لا رد': 'Yanıt yok', 'استفسار': 'Soru', 'أخرى': 'Diğer', 'هاتف': 'Telefon', 'واتساب': 'WhatsApp', 'زيارة': 'Ziyaret', 'بريد': 'E-posta',
+});
+Object.assign(TR, {
+  'تعذّرت قراءة الملف': 'Dosya okunamadı', 'سيتم تجاهل الأسطر/الطلبيات التي بها أخطاء:': 'Hatalı satırlar/siparişler atlanacak:', 'متابعة الاعتماد؟': 'Onaya devam edilsin mi?', 'تعذر التنفيذ': 'İşlem başarısız',
+  'تم الاستيراد: أُنشئت': 'İçe aktarıldı: oluşturulan', 'طلبية': 'sipariş', 'أسطر الملف:': 'Dosya satırları:', 'أسطر صالحة': 'geçerli satır', 'أخطاء (تُجوهلت)': 'hata (atlandı)', 'مكررة (تُخطّيت)': 'mükerrer (atlandı)', 'بند': 'kalem',
+  'لم يُنشأ أي مخزون أو حجز أو قيد محاسبي أو عميل/خامة جديدة.': 'Stok, rezervasyon, muhasebe kaydı veya yeni müşteri/kumaş oluşturulmadı.', 'إغلاق': 'Kapat', 'أو الصق الأعمدة من Excel:': 'veya Excel sütunlarını yapıştırın:',
+  'التحقق': 'Doğrulama', 'إعادة التحقق': 'Yeniden doğrula', 'معاينة وتحقق': 'Önizle ve doğrula', 'اعتماد الاستيراد': 'İçe aktarmayı onayla',
+  'صحّح الأسطر الحمراء في الجدول ثم أعد المعاينة، أو اعتمد وتُتجاهل الأسطر الخاطئة.': 'Tablodaki kırmızı satırları düzeltip yeniden önizleyin ya da onaylayın; hatalı satırlar atlanır.',
+  'رقم الطلبية الخارجي': 'Harici sipariş no', 'تاريخ الطلبية': 'Sipariş tarihi', 'كود اللون': 'Renk kodu', 'الكمية': 'Miktar', 'المرحلة': 'Aşama', 'موعد التسليم': 'Teslim tarihi', 'الجاهزية المتوقعة': 'Tahmini hazır', 'المسؤول': 'Sorumlu', 'ملاحظات': 'Notlar',
+});
 export const isTr = () => (i18n.language ?? '').startsWith('tr');
 export const tx = (ar: string): string => (isTr() ? (TR[ar] ?? ar) : ar);
 

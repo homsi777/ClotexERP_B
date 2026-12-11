@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { fmtDate } from '../../lib/dateFormat';
 import { useTranslation } from 'react-i18next';
 import { Search, Filter, Plus, Loader2, Trash2, X } from 'lucide-react';
 import { listFabricRolls, type FabricRollDto } from '../../lib/api/fabricRollsApi';
@@ -493,7 +494,7 @@ export const Depreciation = () => {
                 rows.map((record) => (
                   <tr key={record.id} className="hover:bg-slate-50 transition-colors bg-white">
                     <td className="px-6 py-4 font-mono font-medium text-slate-700">{record.waste_no}</td>
-                    <td className="px-6 py-4 font-medium text-slate-600">{record.waste_date}</td>
+                    <td className="px-6 py-4 font-medium text-slate-600">{fmtDate(record.waste_date)}</td>
                     <td className="px-6 py-4 text-indigo-700 font-medium">{record.warehouse_name ?? '—'}</td>
                     <td className="px-6 py-4">{WASTE_TYPE_AR[record.waste_type] ?? record.waste_type}</td>
                     <td className="px-6 py-4 font-bold text-slate-800">

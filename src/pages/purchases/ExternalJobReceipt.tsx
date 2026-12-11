@@ -7,13 +7,14 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams,useSearchParams } from 'react-router-dom';
 import { ArrowRight, CheckCircle2, Loader2, Lock, Pencil, Printer, XCircle } from 'lucide-react';
 import {
-  getExternalJob, receiveExternalJobLine, setExternalJobFee, postExternalJobFee, voidExternalJob,
+  getExternalJob, confirmExternalJob, updateExternalJobDraftRolls, receiveExternalJobLine, setExternalJobFee, postExternalJobFee, voidExternalJob,
   editProcessingExternalJob, voidProcessingExternalJob,
   getExternalJobReceipt, createExternalJobReceipt, approveExternalJobReceiptShortage,
   type ExternalJobDetail, type ExternalJobLine, type ExternalJobReceiptDto,
 } from '../../lib/api/externalJobsApi';
 import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
-import { getNextRollBarcode } from '../../lib/api/fabricRollsApi';
+import { getNextRollBarcode, listFabricRolls } from '../../lib/api/fabricRollsApi';
+import { canMatrix } from '../../lib/api/checkImagesApi';
 import { SUPPORTED_CURRENCIES, getCurrencyName } from '../../lib/currency';
 import { useToast } from '../../components/NonBlockingToast';
 import { PrintRollsBar } from '../../components/inventory/PrintRollsBar';
@@ -65,6 +66,15 @@ export const ExternalJobReceipt = () => {
   const [shortageAmount, setShortageAmount] = useState('');
   const [shortageNotes, setShortageNotes] = useState('');
   const [approvingShortage, setApprovingShortage] = useState(false);
+
+  const [draftBusy, setDraftBusy] = useState(false);
+  const [draftBarcode, setDraftBarcode] = useState('');
+  const runDraft = async (fn: () => Promise<void>) => {
+    setDraftBusy(true);
+    try { await fn(); await load(); }
+    catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : t('toast.loadJobFailed') }); }
+    finally { setDraftBusy(false); }
+  };
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -276,6 +286,44 @@ export const ExternalJobReceipt = () => {
         </div>
       </div>
 
+      {job.document_status === 'DRAFT' && (
+        <div data-testid="draft-panel" className="rounded-xl border border-amber-300 bg-amber-50 p-4 space-y-3">
+          <div className="font-bold text-amber-900">{t('draft.banner')}</div>
+          <ul className="space-y-1 text-sm">
+            {job.lines.map((l) => (
+              <li key={l.id} className="flex items-center justify-between gap-2 rounded bg-white px-3 py-1.5">
+                <span className="font-mono">{l.current_barcode ?? l.sent_barcode ?? l.roll_id.slice(0, 8)} · {l.current_length_m ?? l.sent_length_m ?? ''}</span>
+                <button type="button" disabled={draftBusy || job.lines.length <= 1} className="text-xs font-bold text-rose-700 disabled:opacity-40"
+                  onClick={() => void runDraft(async () => { await updateExternalJobDraftRolls(job.id, job.lines.filter((x) => x.id !== l.id).map((x) => x.roll_id)); })}>{t('draft.remove')}</button>
+              </li>))}
+          </ul>
+          <div className="flex flex-wrap items-end gap-2">
+            <input value={draftBarcode} onChange={(e) => setDraftBarcode(e.target.value)} placeholder={t('draft.addBarcode')} className="rounded border px-2 py-1 text-sm font-mono" />
+            <button type="button" disabled={draftBusy || !draftBarcode.trim()} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold disabled:opacity-50"
+              onClick={() => void runDraft(async () => {
+                const res = await listFabricRolls({ barcode: draftBarcode.trim(), pageSize: 5 });
+                const roll = res.data.find((r) => r.barcode.trim().toLowerCase() === draftBarcode.trim().toLowerCase());
+                if (!roll) throw new Error(t('draft.notFound'));
+                if (roll.status !== 'AVAILABLE') throw new Error(t('draft.notAvailable'));
+                await updateExternalJobDraftRolls(job.id, [...job.lines.map((x) => x.roll_id), roll.id]);
+                setDraftBarcode('');
+              })}>{t('draft.add')}</button>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" data-testid="draft-confirm-btn" disabled={draftBusy || !canMatrix(currentUser, 'external.jobs', 'approve')} title={canMatrix(currentUser, 'external.jobs', 'approve') ? undefined : t('draft.noPerm')}
+              className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+              onClick={() => void runDraft(async () => { await confirmExternalJob(job.id); showToast({ type: 'success', message: t('draft.confirmed') }); })}>{t('draft.confirm')}</button>
+            <button type="button" data-testid="draft-cancel-btn" disabled={draftBusy} className="rounded-lg border border-rose-300 bg-white px-4 py-2 text-sm font-bold text-rose-700"
+              onClick={async () => {
+                const why = window.prompt(t('draft.reason')); if (why === null) return;
+                setDraftBusy(true);
+                try { await voidExternalJob(job.id, why.trim() || null); showToast({ type: 'success', message: t('draft.cancelled') }); navigate(back); }
+                catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : t('toast.loadJobFailed') }); setDraftBusy(false); }
+              }}>{t('draft.cancel')}</button>
+          </div>
+        </div>
+      )}
+
       {job.job_kind === 'PROCESSING' && (
         <div className="bg-white rounded-xl border border-emerald-200 shadow-sm p-5 space-y-3">
           <div className="flex items-center justify-between">
@@ -453,8 +501,8 @@ export const ExternalJobReceipt = () => {
         </div>
       ) : null}
 
-      {job.job_kind === 'PROCESSING' && id && <ExternalManufacturingLifecycle key={id} jobId={id} receiving />}
-      {job.job_kind === 'PROCESSING' && receipt !== null && (
+      {job.job_kind === 'PROCESSING' && job.document_status !== 'DRAFT' && id && <ExternalManufacturingLifecycle key={id} jobId={id} receiving />}
+      {job.job_kind === 'PROCESSING' && job.document_status !== 'DRAFT' && receipt !== null && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
           <h3 className="font-bold text-slate-800">{t('receiptSection.title')}</h3>
 
