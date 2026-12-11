@@ -79,6 +79,9 @@ test('samples: numbering, gates, versions, finance hiding, approve, convert to o
     assert.equal((await wkc('PUT', `${S}/${s1}/versions/${v1}`, { spec: { gsm: 180, weft: [{ yarn: 'قطن', countSystem: 'Ne', count: -1 }] } })).statusCode, 400);
     assert.equal((await wkc('PUT', `${S}/${s1}/versions/${v1}`, { spec: { gsm: 180, composition: '100% قطن', warp: [{ yarn: 'قطن', countSystem: 'Ne', count: 30, density: '120' }], weft: [{ yarn: 'بوليستر', countSystem: 'DENIER', count: 150 }] } })).statusCode, 200);
     assert.equal(((await det(s1)).versions[0].spec.warp as any[])[0].countSystem, 'Ne');
+    assert.equal((await wkc('PUT', `${S}/${s1}/versions/${v1}`, { spec: { gsm: 180, finishing_services: [{ service: '  ' }] } })).statusCode, 400, 'خدمة بلا اسم');
+    assert.equal((await wkc('PUT', `${S}/${s1}/versions/${v1}`, { spec: { gsm: 180, composition: '100% قطن', gsm_raw: '170', finishing_services: [{ service: 'صباغة', notes: 'تفاعلي' }] } })).statusCode, 200);
+    assert.equal(((await det(s1)).versions[0].spec.finishing_services as any[])[0].service, 'صباغة');
     const asSales = (await det(s1)).versions[0], asAdmin = (await det(s1, adm)).versions[0];
     assert.equal('cost_amount' in asSales, false); assert.equal('price_amount' in asSales, false);
     assert.equal(Number(asAdmin.cost_amount), 5); assert.equal(Number(asAdmin.price_amount), 9);

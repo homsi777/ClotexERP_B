@@ -244,6 +244,7 @@ const VersionPanel: React.FC<{ d: SampleDetail; editable: boolean; act: Act; id:
   const canEdit = editable && isCurrent;
   const [spec, setSpec] = useState<Record<string, string>>({});
   const [warp, setWarp] = useState<YarnRow[]>([]); const [weft, setWeft] = useState<YarnRow[]>([]);
+  const [fin, setFin] = useState<Array<{ service: string; notes: string }>>([]);
   const [colors, setColors] = useState('');
   const [qa, setQa] = useState('');
   const [qaNotes, setQaNotes] = useState('');
@@ -251,12 +252,13 @@ const VersionPanel: React.FC<{ d: SampleDetail; editable: boolean; act: Act; id:
   useEffect(() => {
     setSpec(Object.fromEntries(SPEC_FIELDS.map(([k]) => [k, String(v.spec[k] ?? '')])));
     setWarp(toYarnRows(v.spec.warp)); setWeft(toYarnRows(v.spec.weft));
+    setFin(Array.isArray(v.spec.finishing_services) ? (v.spec.finishing_services as Array<Record<string, unknown>>).map((r) => ({ service: String(r.service ?? ''), notes: String(r.notes ?? '') })) : []);
     setColors(v.colors.map((c) => [c.name, c.code ?? '', c.qty ?? ''].join(', ')).join('\n'));
     setQa(v.qa_result ?? ''); setQaNotes(v.qa_notes ?? '');
     setCost(v.cost_amount ?? ''); setPrice(v.price_amount ?? ''); setCur(v.cost_currency ?? v.price_currency ?? 'USD');
   }, [v.id, v.spec, v.colors, v.qa_result, v.qa_notes, v.cost_amount, v.price_amount, v.cost_currency, v.price_currency]);
   const save = () => act(() => updateSampleVersion(id, v.id, {
-    spec: { ...Object.fromEntries(Object.entries(spec).filter(([, x]) => x !== '')), warp: fromYarnRows(warp), weft: fromYarnRows(weft) },
+    spec: { ...Object.fromEntries(Object.entries(spec).filter(([, x]) => x !== '')), warp: fromYarnRows(warp), weft: fromYarnRows(weft), finishing_services: fin.filter((r) => r.service.trim()).map((r) => ({ service: r.service.trim(), notes: r.notes.trim() || undefined })) },
     colors: colors.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const [name, code, qty] = l.split(/[\t,;]/).map((x) => x.trim()); return { name: name ?? '', code: code || undefined, qty: qty ? Number(qty) : undefined }; }),
     qaResult: qa || null, qaNotes: qaNotes || null,
     ...(d.canSeeCost && cost !== '' ? { costAmount: Number(cost), costCurrency: cur } : {}), ...(d.canSeePrice && price !== '' ? { priceAmount: Number(price), priceCurrency: cur } : {}),
@@ -277,6 +279,13 @@ const VersionPanel: React.FC<{ d: SampleDetail; editable: boolean; act: Act; id:
         <YarnTable testId="warp-table" title={tx('السدى (WARP)')} densityLabel={tx('عدد الخيوط/كثافة')} rows={warp} disabled={!canEdit} onChange={setWarp} />
         <YarnTable testId="weft-table" title={tx('اللحمة (WEFT)')} densityLabel={tx('الكثافة (بيكات)')} rows={weft} disabled={!canEdit} onChange={setWeft} />
       </div>
+      <fieldset className="rounded-lg border p-2" data-testid="finishing-services"><legend className="px-1 text-xs font-bold text-slate-600">{tx('خدمات التجهيز')}</legend>
+        {fin.map((r, i) => (<div key={i} className="mb-1 flex gap-2">
+          <input disabled={!canEdit} className={inputCls} placeholder={tx('الخدمة (صباغة، تحضير، كاليندر…)')} value={r.service} onChange={(e) => setFin((p) => p.map((x, j) => (j === i ? { ...x, service: e.target.value } : x)))} />
+          <input disabled={!canEdit} className={inputCls} placeholder={tx('ملاحظات')} value={r.notes} onChange={(e) => setFin((p) => p.map((x, j) => (j === i ? { ...x, notes: e.target.value } : x)))} />
+          {canEdit && <button type="button" className="text-rose-600" onClick={() => setFin((p) => p.filter((_, j) => j !== i))}>✕</button>}</div>))}
+        {canEdit && <button type="button" className="text-xs text-indigo-700" onClick={() => setFin((p) => [...p, { service: '', notes: '' }])}>{tx('+ إضافة خدمة')}</button>}
+      </fieldset>
       <label className="block">الألوان (الاسم، الكود، الكمية)<textarea disabled={!canEdit} rows={4} className={`${inputCls} font-mono text-xs`} value={colors} onChange={(e) => setColors(e.target.value)} /></label>
       <div className="grid grid-cols-3 gap-2">
         <label>{tx('نتيجة الفحص')}<select disabled={!canEdit} className={inputCls} value={qa} onChange={(e) => setQa(e.target.value)}><option value="">—</option><option value="PASS">{tx('ناجح')}</option><option value="CONDITIONAL">{tx('بشرط')}</option><option value="FAIL">{tx('راسب')}</option></select></label>

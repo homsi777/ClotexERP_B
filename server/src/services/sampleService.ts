@@ -255,6 +255,13 @@ function assertYarnTables(spec: Record<string, unknown> | undefined) {
   }
 }
 
+function assertFinishingServices(spec: Record<string, unknown> | undefined) {
+  const rows = spec?.finishing_services;
+  if (rows === undefined) return;
+  if (!Array.isArray(rows) || rows.length > 30) fail('قائمة خدمات التجهيز غير صالحة');
+  for (const r of rows as Array<Record<string, unknown>>) if (!r || typeof r !== 'object' || !String(r.service ?? '').trim()) fail('خدمة تجهيز بلا اسم');
+}
+
 export async function updateVersion(db: PoolClient, u: JwtPayload, id: string, versionId: string, p: VersionPatch) {
   const s = (await db.query('SELECT status FROM sample_requests WHERE company_id=$1 AND id=$2 FOR UPDATE', [u.companyId, id])).rows[0];
   if (!s) return fail('العينة غير موجودة', 'NOT_FOUND');
@@ -268,7 +275,7 @@ export async function updateVersion(db: PoolClient, u: JwtPayload, id: string, v
   if ((p.priceAmount !== undefined || p.priceCurrency !== undefined) && !canSeePrice(u)) fail('لا تملك صلاحية التسعير', 'FORBIDDEN');
   for (const n of [p.costAmount, p.priceAmount]) if (n != null && (!Number.isFinite(n) || n < 0)) fail('مبلغ غير صالح');
   for (const c of p.colors ?? []) if (!c.name?.trim() && !c.code?.trim()) fail('لون بلا اسم أو كود');
-  assertYarnTables(p.spec);
+  assertYarnTables(p.spec); assertFinishingServices(p.spec);
   const pick = <T,>(x: T | undefined, old: T) => (x === undefined ? old : x);
   await db.query(
     `UPDATE sample_versions SET colors=$3::jsonb,spec=$4::jsonb,attachments=$5::jsonb,qa_result=$6,qa_notes=$7,executed_at=$8::date,
