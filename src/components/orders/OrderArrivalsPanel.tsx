@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { tx } from '../../lib/orders/orderI18n';
 import { useToast } from '../NonBlockingToast';
 import { PRIORITY_LABELS, closeReservationRequest, fetchOrderArrivals, fetchReservationRequests, type ArrivalGroup, type ReservationRequestRow, type TrackingPriority } from '../../lib/api/orderTrackingApi';
 
@@ -33,20 +34,20 @@ export const OrderArrivalsPanel: React.FC<{ onOpenOrder: (id: string) => void }>
               <td><button type="button" className="text-indigo-700 underline" onClick={() => onOpenOrder(r.order_id)}>طلبية {r.order_no}</button> · {r.customer_name}</td>
               <td className="font-bold">{r.qty}</td><td className="text-slate-500">{r.requested_by_name}</td>
               <td className="space-x-2 space-x-reverse whitespace-nowrap">
-                <a className="text-emerald-700 underline" href={`/inventory/reservations?order=${r.order_id}`}>حجز الأتواب</a>
-                <button type="button" className="text-slate-700 underline" onClick={async () => { try { await closeReservationRequest(r.id, 'DONE'); loadReqs(); } catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذر' }); } }}>تم الحجز</button>
-                <button type="button" className="text-rose-700 underline" onClick={async () => { const why = window.prompt('سبب الرفض'); if (!why?.trim()) return; try { await closeReservationRequest(r.id, 'REJECT', why.trim()); loadReqs(); } catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذر' }); } }}>رفض</button>
+                <a className="text-emerald-700 underline" href={`/inventory/reservations?order=${r.order_id}`}>{tx('حجز الأتواب')}</a>
+                <button type="button" className="text-slate-700 underline" onClick={async () => { try { await closeReservationRequest(r.id, 'DONE'); loadReqs(); } catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذر' }); } }}>{tx('تم الحجز')}</button>
+                <button type="button" className="text-rose-700 underline" onClick={async () => { const why = window.prompt('سبب الرفض'); if (!why?.trim()) return; try { await closeReservationRequest(r.id, 'REJECT', why.trim()); loadReqs(); } catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذر' }); } }}>{tx('رفض')}</button>
               </td></tr>))}</tbody></table>
         </div>)}
-      {!groups && <div className="text-sm text-slate-500">جارٍ التحميل…</div>}
-      {groups?.length === 0 && <div className="rounded-xl border bg-white p-8 text-center text-slate-400">لا توجد بضاعة جاهزة مطابقة لبنود تحتاج تأميناً</div>}
+      {!groups && <div className="text-sm text-slate-500">{tx('جارٍ التحميل…')}</div>}
+      {groups?.length === 0 && <div className="rounded-xl border bg-white p-8 text-center text-slate-400">{tx('لا توجد بضاعة جاهزة مطابقة لبنود تحتاج تأميناً')}</div>}
       {groups?.map((g) => (
         <div key={g.key} className="rounded-xl border border-slate-200 bg-white p-3">
           <div className="mb-2 flex flex-wrap items-center gap-3">
             <b>{g.materialName}</b><span className="text-slate-500">{g.designCode || '—'}</span><span>{g.colorName} {g.colorCode && <span className="text-xs text-slate-400">({g.colorCode})</span>}</span>
             <span className="mr-auto text-sm">متاح <b>{fmt(g.availableQty)}</b> ({g.availableRolls} توب) · جديد <b className={g.newRolls ? 'text-emerald-700' : ''}>{fmt(g.newQty)}</b> ({g.newRolls}) · مطلوب تأمينه <b>{fmt(g.needQty)}</b></span>
           </div>
-          <table className="w-full text-xs"><thead className="text-slate-500"><tr><th className="text-right">الطلبية</th><th className="text-right">العميل</th><th className="text-right">الأولوية</th><th className="text-right">موعد التسليم</th><th className="text-right">المتبقي للتأمين</th><th className="text-right">المقترح</th></tr></thead>
+          <table className="w-full text-xs"><thead className="text-slate-500"><tr><th className="text-right">{tx('الطلبية')}</th><th className="text-right">{tx('العميل')}</th><th className="text-right">{tx('الأولوية')}</th><th className="text-right">{tx('موعد التسليم')}</th><th className="text-right">{tx('المتبقي للتأمين')}</th><th className="text-right">{tx('المقترح')}</th></tr></thead>
             <tbody>{g.lines.map((l) => (
               <tr key={l.lineId} className="border-t"><td><button type="button" className="text-indigo-700 underline" onClick={() => onOpenOrder(l.orderId)}>{l.orderNo}</button></td><td>{l.customerName}</td>
                 <td>{PRIORITY_LABELS[l.priority as TrackingPriority] ?? l.priority}</td><td>{l.agreedDeliveryDate ?? '—'}</td><td>{fmt(l.remainingSupply)}</td><td className="font-bold">{fmt(l.suggested)}</td></tr>))}</tbody></table>

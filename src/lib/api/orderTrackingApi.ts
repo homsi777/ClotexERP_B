@@ -1,3 +1,4 @@
+import { tx } from '../orders/orderI18n';
 import { apiFetch } from './client';
 
 export const TRACKING_STAGES = ['NONE', 'AWAIT_WEAVING', 'WEAVING', 'AWAIT_FINISHING', 'FINISHING', 'INSPECTION', 'READY_IN_STOCK'] as const;
@@ -5,11 +6,13 @@ export type TrackingStage = (typeof TRACKING_STAGES)[number];
 export const TRACKING_PRIORITIES = ['LOW', 'NORMAL', 'HIGH', 'URGENT'] as const;
 export type TrackingPriority = (typeof TRACKING_PRIORITIES)[number];
 
-export const STAGE_LABELS: Record<TrackingStage, string> = {
+const STAGE_AR: Record<TrackingStage, string> = {
   NONE: 'غير محدد', AWAIT_WEAVING: 'بانتظار النسيج', WEAVING: 'قيد النسيج', AWAIT_FINISHING: 'بانتظار التجهيز',
   FINISHING: 'قيد التجهيز', INSPECTION: 'قيد الفحص', READY_IN_STOCK: 'جاهز بالمخزون',
 };
-export const PRIORITY_LABELS: Record<TrackingPriority, string> = { LOW: 'منخفضة', NORMAL: 'عادية', HIGH: 'مرتفعة', URGENT: 'عاجلة' };
+const PRIORITY_AR: Record<TrackingPriority, string> = { LOW: 'منخفضة', NORMAL: 'عادية', HIGH: 'مرتفعة', URGENT: 'عاجلة' };
+export const STAGE_LABELS = new Proxy(STAGE_AR, { get: (t, k) => tx(t[k as TrackingStage]) });
+export const PRIORITY_LABELS = new Proxy(PRIORITY_AR, { get: (t, k) => tx(t[k as TrackingPriority]) });
 
 export interface TrackingRow {
   orderId: string; orderNo: string; orderDate: string; orderStatus: string;

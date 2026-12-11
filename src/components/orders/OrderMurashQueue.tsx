@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { tx } from '../../lib/orders/orderI18n';
 import { useToast } from '../NonBlockingToast';
 import { PRIORITY_LABELS, fetchMurashOrders, murashOrderAction, type MurashOrderRow, type TrackingPriority } from '../../lib/api/orderTrackingApi';
 
@@ -24,12 +25,12 @@ export const OrderMurashQueue: React.FC<{ canEdit: boolean; onOpenOrder?: (id: s
           <td>{STATE_LABELS[r.murash_state ?? '']}{r.murash_reason ? ` — ${r.murash_reason}` : ''}</td>
           <td>{PRIORITY_LABELS[r.order_priority as TrackingPriority]} · {r.delivery_mode === 'FULL_ONLY' ? 'تسليم كامل فقط' : 'تسليم جزئي مقبول'}</td>
           <td className="space-x-2 space-x-reverse whitespace-nowrap">{canEdit && (<>
-            {r.murash_state === 'AWAITING_REVIEW' && <button type="button" data-testid={`accept-${r.order_no}`} className="text-emerald-700 underline" onClick={() => void act(r.id, { action: 'accept' })}>قبول المراجعة</button>}
-            {r.murash_state === 'ON_HOLD' && <button type="button" className="text-emerald-700 underline" onClick={() => void act(r.id, { action: 'resume' })}>استئناف</button>}
-            <button type="button" className="underline" onClick={() => { const v = window.prompt('نمط التسليم: اكتب 1 للجزئي، 2 للكامل فقط'); if (v === '1' || v === '2') void act(r.id, { action: 'meta', deliveryMode: v === '1' ? 'PARTIAL_OK' : 'FULL_ONLY' }); }}>نمط التسليم</button>
-            <button type="button" className="underline" onClick={() => { const v = window.prompt('سماحية الكمية للطلبية % (فارغ = حسب العميل)'); if (v === null) return; void act(r.id, { action: 'meta', tolerancePct: v.trim() === '' ? null : Number(v) }); }}>السماحية</button>
-            <button type="button" className="text-amber-700 underline" onClick={() => { const why = window.prompt('سبب التعليق'); if (why?.trim()) void act(r.id, { action: 'hold', reason: why.trim() }); }}>تعليق</button>
-            <button type="button" className="text-rose-700 underline" onClick={() => { const why = window.prompt('إغلاق باتفاق: سيُلغى المتبقي غير المسلّم. اكتب السبب'); if (why?.trim() && window.confirm('تأكيد إغلاق الطلبية باتفاق؟')) void act(r.id, { action: 'close_agreed', reason: why.trim() }); }}>إغلاق باتفاق</button>
+            {r.murash_state === 'AWAITING_REVIEW' && <button type="button" data-testid={`accept-${r.order_no}`} className="text-emerald-700 underline" onClick={() => void act(r.id, { action: 'accept' })}>{tx('قبول المراجعة')}</button>}
+            {r.murash_state === 'ON_HOLD' && <button type="button" className="text-emerald-700 underline" onClick={() => void act(r.id, { action: 'resume' })}>{tx('استئناف')}</button>}
+            <button type="button" className="underline" onClick={() => { const v = window.prompt('نمط التسليم: اكتب 1 للجزئي، 2 للكامل فقط'); if (v === '1' || v === '2') void act(r.id, { action: 'meta', deliveryMode: v === '1' ? 'PARTIAL_OK' : 'FULL_ONLY' }); }}>{tx('نمط التسليم')}</button>
+            <button type="button" className="underline" onClick={() => { const v = window.prompt('سماحية الكمية للطلبية % (فارغ = حسب العميل)'); if (v === null) return; void act(r.id, { action: 'meta', tolerancePct: v.trim() === '' ? null : Number(v) }); }}>{tx('السماحية')}</button>
+            <button type="button" className="text-amber-700 underline" onClick={() => { const why = window.prompt('سبب التعليق'); if (why?.trim()) void act(r.id, { action: 'hold', reason: why.trim() }); }}>{tx('تعليق')}</button>
+            <button type="button" className="text-rose-700 underline" onClick={() => { const why = window.prompt('إغلاق باتفاق: سيُلغى المتبقي غير المسلّم. اكتب السبب'); if (why?.trim() && window.confirm('تأكيد إغلاق الطلبية باتفاق؟')) void act(r.id, { action: 'close_agreed', reason: why.trim() }); }}>{tx('إغلاق باتفاق')}</button>
           </>)}</td></tr>))}</tbody></table>
     </div>
   );

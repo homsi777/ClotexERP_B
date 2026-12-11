@@ -1,4 +1,5 @@
 import { DateInput } from '../../components/common/DateInput';
+import { tx } from '../../lib/orders/orderI18n';
 import { murashOrderAction } from '../../lib/api/orderTrackingApi';
 import { listOrderMetadataOptions, type OrderMetadataOptions } from '../../lib/api/customerOrdersApi';
 import { sampleStatusLabels } from '../../lib/customerOrderMetadata';
@@ -331,7 +332,7 @@ export function CustomerOrdersPage() {
             </button>
           ) : null}
           {tab === 'registry' && hasPerm('customers.manage') ? (
-            <button type="button" data-testid="order-import-btn" onClick={() => setImportOpen(true)} className="rounded-lg border border-slate-300 px-4 py-2 font-medium text-slate-700 hover:bg-slate-50">استيراد من Excel</button>
+            <button type="button" data-testid="order-import-btn" onClick={() => setImportOpen(true)} className="rounded-lg border border-slate-300 px-4 py-2 font-medium text-slate-700 hover:bg-slate-50">{tx('استيراد من Excel')}</button>
           ) : tab === 'templates' ? (
             <button
               type="button"
@@ -372,7 +373,7 @@ export function CustomerOrdersPage() {
           }`}
         >
           <ClipboardList className="w-4 h-4" />
-          متابعة المرش
+          {tx('متابعة المرش')}
         </button>
         <button
           type="button"
@@ -385,7 +386,7 @@ export function CustomerOrdersPage() {
           }`}
         >
           <LayoutGrid className="w-4 h-4" />
-          وصول البضاعة
+          {tx('وصول البضاعة')}
         </button>
         <button
           type="button"
@@ -398,7 +399,7 @@ export function CustomerOrdersPage() {
           }`}
         >
           <LayoutGrid className="w-4 h-4" />
-          التقارير
+          {tx('التقارير')}
         </button>
         <button
           type="button"
@@ -426,11 +427,11 @@ export function CustomerOrdersPage() {
 
       {tab === 'registry' && <div className="flex flex-wrap gap-2" dir="rtl">
        {Object.entries({receivedOfficeId:'المكتب المستلم',takenByEmployeeId:'آخذ الطلب',followUpEmployeeId:'موظف المتابعة',followUpUserId:'مستخدم المتابعة',status:'الحالة',sampleStatus:'حالة العينة'}).map(([key,label])=><label key={key} className="text-xs">{label}<select className="block border rounded-lg p-2" value={metadataFilters[key] || ''} onChange={e=>setMetadataFilters({...metadataFilters,[key]:e.target.value})}>
-        <option value="">الكل</option>{filterDirectories[key].map(option=><option key={option.id} value={option.id}>{option.name}</option>)}
+        <option value="">{tx('الكل')}</option>{filterDirectories[key].map(option=><option key={option.id} value={option.id}>{option.name}</option>)}
        </select></label>)}
        {Object.entries({expectedFrom:'موعد التسليم من',expectedTo:'موعد التسليم إلى',material:'الخامة',color:'اللون'}).map(([key,label])=><label key={key} className="text-xs">{label}{key.startsWith('expected') ? <DateInput className="block border rounded-lg p-2" value={metadataFilters[key] || ''} onChange={e=>setMetadataFilters({...metadataFilters,[key]:e.target.value})}/> : <input className="block border rounded-lg p-2" type="text" value={metadataFilters[key] || ''} onChange={e=>setMetadataFilters({...metadataFilters,[key]:e.target.value})}/>}</label>)}
        <label className="text-xs">الترتيب<select className="block border rounded-lg p-2" value={metadataFilters.sort || ''} onChange={e=>setMetadataFilters({...metadataFilters,sort:e.target.value})}><option value="">الأحدث</option><option value="expectedDate">موعد التسليم الأقرب</option></select></label>
-       <button type="button" className="border rounded-lg px-3 text-xs" onClick={()=>{setMetadataFilters({});setSearch('');}}>مسح الفلاتر</button>
+       <button type="button" className="border rounded-lg px-3 text-xs" onClick={()=>{setMetadataFilters({});setSearch('');}}>{tx('مسح الفلاتر')}</button>
       </div>}
       {tab === 'registry' && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
