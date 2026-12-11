@@ -6,6 +6,7 @@ import { OrderRawLinkDialog } from './OrderRawLinkDialog';
 import { OrderMurashQueue } from './OrderMurashQueue';
 import { cancelLineQty } from '../../lib/api/orderTrackingApi';
 import { getStoredToken } from '../../lib/api/client';
+import { ORDER_DOC_LABELS, mailtoUrl, orderDocHtml, orderStatusText, whatsappUrl, type OrderDocKind } from '../../lib/orders/orderDocs';
 import { requestTrialSample } from '../../lib/api/samplesApi';
 import {
   PRIORITY_LABELS, STAGE_LABELS, TRACKING_PRIORITIES, TRACKING_STAGES, fetchOrderLineTrackingLog, fetchOrderTracking,
@@ -241,6 +242,17 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
                 w.document.write(`<html dir="rtl"><head><title>متابعة الطلبيات</title><style>@page{size:landscape}body{font-family:Tahoma,sans-serif;font-size:11px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #999;padding:3px}th{background:#eee}</style></head><body><h3>متابعة الطلبيات — ${new Date().toLocaleDateString('ar')}</h3><table><tr>${use.map((c) => `<th>${esc(c.label)}</th>`).join('')}</tr>${data.map((r) => `<tr>${use.map((c) => `<td>${esc(c.get(r))}</td>`).join('')}</tr>`).join('')}</table></body></html>`);
                 w.document.close(); w.focus(); w.print();
               }}><Printer className="h-4 w-4" />طباعة</button>
+              {(Object.keys(ORDER_DOC_LABELS) as OrderDocKind[]).map((k) => (
+                <button key={k} type="button" data-testid={`doc-${k}`} className="rounded-lg border border-indigo-300 px-3 py-2 text-indigo-700" onClick={() => {
+                  const data = selected.size ? rows.filter((r) => selected.has(r.lineId)) : rows; if (!data.length) return;
+                  const w = window.open('', '_blank'); if (!w) return; w.document.write(orderDocHtml(k, data)); w.document.close(); w.focus(); w.print();
+                }}>{ORDER_DOC_LABELS[k]}</button>))}
+              <button type="button" data-testid="share-copy" className="rounded-lg border px-3 py-2" onClick={async () => {
+                const data = selected.size ? rows.filter((r) => selected.has(r.lineId)) : rows;
+                try { await navigator.clipboard.writeText(orderStatusText(data)); showToast({ type: 'success', message: 'نُسخ نص الحالة' }); } catch { showToast({ type: 'error', message: 'تعذر النسخ' }); }
+              }}>نسخ نص الحالة</button>
+              <button type="button" data-testid="share-wa" className="rounded-lg border border-emerald-400 px-3 py-2 text-emerald-700" onClick={() => window.open(whatsappUrl(orderStatusText(selected.size ? rows.filter((r) => selected.has(r.lineId)) : rows)), '_blank', 'noopener')}>واتساب</button>
+              <button type="button" data-testid="share-mail" className="rounded-lg border px-3 py-2" onClick={() => { window.location.href = mailtoUrl(orderStatusText(selected.size ? rows.filter((r) => selected.has(r.lineId)) : rows)); }}>بريد</button>
             </div>
           </div>
         </Shell>)}
