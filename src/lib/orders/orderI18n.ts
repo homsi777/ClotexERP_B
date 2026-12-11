@@ -311,6 +311,12 @@ const TR: Record<string, string> = {
   'مسؤول المتابعة (المرش) يُحدَّد من حقل «المتابع» أعلاه. الباقي يمكن تعديله لاحقاً من قائمة المرش.': 'Takip sorumlusu yukarıdaki «Takipçi» alanından belirlenir. Diğerleri daha sonra takipçi listesinden değiştirilebilir.',
   'يسمح بالتسليم الجزئي': 'Kısmi teslimata izin ver',
   'يوجد ما يحتاج متابعة': 'Takip gerektiren öğeler var',
+  'عرض سعر العينة (للعميل — السعر فقط بلا تكلفة)': 'Numune fiyat teklifi (müşteri için — yalnızca fiyat, maliyetsiz)',
+  'لا يوجد سعر مسجّل لهذا الإصدار أو لا تملك صلاحية التسعير': 'Bu sürüm için kayıtlı fiyat yok veya fiyatlandırma yetkiniz yok',
+  'عرض سعر عينة': 'Numune fiyat teklifi',
+  'السعر': 'Fiyat',
+  'صالح حتى': 'Geçerlilik tarihi',
+  'السعر لا يشمل الضرائب والشحن ما لم يُذكر خلاف ذلك.': 'Aksi belirtilmedikçe fiyata vergi ve nakliye dahil değildir.',
 };
 export const isTr = () => (i18n.language ?? '').startsWith('tr');
 export const tx = (ar: string): string => (isTr() ? (TR[ar] ?? ar) : ar);

@@ -2,9 +2,9 @@ import QRCode from 'qrcode';
 import { lazyLabels, tx } from '../orders/orderI18n';
 import { PURPOSE_LABELS, SOURCE_LABELS, STATUS_LABELS, type SampleDetail } from '../api/samplesApi';
 
-export type SampleDoc = 'sticker' | 'card' | 'tech' | 'trial';
+export type SampleDoc = 'sticker' | 'card' | 'tech' | 'trial' | 'quote';
 const SAMPLE_DOC_LABELS_AR: Record<SampleDoc, string> = {
-  sticker: 'ستيكر تعريفي (بلا بيانات مالية أو فنية)', card: 'بطاقة العينة (للعميل — بلا أسعار)', tech: 'تقرير التحليل الفني (داخلي)', trial: 'طلب تنفيذ عينة (داخلي)',
+  sticker: 'ستيكر تعريفي (بلا بيانات مالية أو فنية)', card: 'بطاقة العينة (للعميل — بلا أسعار)', tech: 'تقرير التحليل الفني (داخلي)', trial: 'طلب تنفيذ عينة (داخلي)', quote: 'عرض سعر العينة (للعميل — السعر فقط بلا تكلفة)',
 };
 export const SAMPLE_DOC_LABELS: Record<SampleDoc, string> = lazyLabels(SAMPLE_DOC_LABELS_AR);
 const SPEC_LABELS_AR: Record<string, string> = {
@@ -28,6 +28,10 @@ export async function printSampleDocument(d: SampleDetail, kind: SampleDoc): Pro
     page = `${head}<h3>${tx('بطاقة عينة')}</h3><table><tr><td>${tx('الخامة')}</td><td>${esc(s.material_name)}</td></tr><tr><td>${tx('التاريخ')}</td><td>${new Date(s.created_at).toLocaleDateString('ar')}</td></tr><tr><td>${tx('الحالة')}</td><td>${esc(STATUS_LABELS[s.status])}</td></tr></table>${colors ? `<h4>${tx('الألوان')}</h4><table><tr><th>${tx('اللون')}</th><th>${tx('الكود')}</th><th>${tx('الكمية')}</th></tr>${colors}</table>` : ''}`;
   } else if (kind === 'tech') {
     page = `${head}<h3>${tx('تقرير التحليل الفني')}</h3><table><tr><td>${tx('المصدر')}</td><td>${esc(SOURCE_LABELS[s.source_kind])}</td></tr><tr><td>${tx('الأغراض')}</td><td>${esc(s.purposes.map((p: string) => PURPOSE_LABELS[p]).join('، '))}</td></tr><tr><td>${tx('الوصف')}</td><td>${esc(s.description)}</td></tr></table><h4>${tx('المواصفات')}</h4><table>${spec || `<tr><td>${tx('لا مواصفات')}</td></tr>`}</table>${v.qa_result ? `<p>${tx('نتيجة الفحص')}: ${esc(v.qa_result)} ${esc(v.qa_notes)}</p>` : ''}`;
+  } else if (kind === 'quote') {
+    if (v.price_amount == null || v.price_amount === '') { window.alert(tx('لا يوجد سعر مسجّل لهذا الإصدار أو لا تملك صلاحية التسعير')); return; }
+    const valid = new Date(Date.now() + 14 * 86400000).toLocaleDateString('ar');
+    page = `${head}<h3>${tx('عرض سعر عينة')}</h3><table><tr><td>${tx('الخامة')}</td><td>${esc(s.material_name)}</td></tr><tr><td>${tx('السعر')}</td><td><b>${esc(v.price_amount)} ${esc(v.price_currency ?? '')}</b></td></tr><tr><td>${tx('التاريخ')}</td><td>${new Date().toLocaleDateString('ar')}</td></tr><tr><td>${tx('صالح حتى')}</td><td>${valid}</td></tr></table>${colors ? `<h4>${tx('الألوان والكميات')}</h4><table><tr><th>${tx('اللون')}</th><th>${tx('الكود')}</th><th>${tx('الكمية')}</th></tr>${colors}</table>` : ''}<p>${tx('السعر لا يشمل الضرائب والشحن ما لم يُذكر خلاف ذلك.')}</p>`;
   } else {
     page = `${head}<h3>${tx('طلب تنفيذ عينة')}</h3><table><tr><td>${tx('الخامة')}</td><td>${esc(s.material_name)}</td></tr><tr><td>${tx('الإنجاز المتوقع')}</td><td>${esc(s.expected_date)}</td></tr><tr><td>${tx('سبب هذا الإصدار')}</td><td>${esc(v.reason)}</td></tr></table><h4>${tx('المواصفات المطلوبة')}</h4><table>${spec || '<tr><td>—</td></tr>'}</table>${colors ? `<h4>${tx('الألوان والكميات')}</h4><table><tr><th>${tx('اللون')}</th><th>${tx('الكود')}</th><th>${tx('الكمية')}</th></tr>${colors}</table>` : ''}`;
   }
