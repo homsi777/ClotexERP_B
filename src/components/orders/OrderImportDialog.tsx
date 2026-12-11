@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { tx } from '../../lib/orders/orderI18n';
 import { X } from 'lucide-react';
 import { useToast } from '../NonBlockingToast';
 import { commitOrderImport, previewOrderImport, type ImportPreview, type ImportRowIn } from '../../lib/api/orderTrackingApi';
@@ -23,24 +24,24 @@ export const OrderImportDialog: React.FC<{ onClose: () => void; onDone: () => vo
     setBusy(true);
     try {
       if (!commit) setPv(await previewOrderImport(rows));
-      else { const r = await commitOrderImport(rows); showToast({ type: 'success', message: `أُنشئت ${r.created.length} طلبية` }); onDone(); onClose(); }
+      else { const r = await commitOrderImport(rows); showToast({ type: 'success', message: `${tx('أُنشئت')} ${r.created.length} ${tx('طلبية')}` }); onDone(); onClose(); }
     } catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذر التنفيذ' }); } finally { setBusy(false); }
   };
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4" dir="rtl">
       <div className="max-h-[92vh] w-full max-w-4xl overflow-auto rounded-2xl bg-white p-5 shadow-xl" data-testid="order-import">
-        <div className="mb-2 flex items-center justify-between"><h3 className="text-lg font-bold">استيراد طلبيات من Excel</h3><button type="button" onClick={onClose}><X className="h-5 w-5" /></button></div>
-        <p className="mb-1 text-xs text-slate-500">الأعمدة بالترتيب: {COLS.join(' | ')}. التاريخ بصيغة YYYY-MM-DD. الأسطر التي تشترك برقم الطلبية الخارجي تُجمع في طلبية واحدة. العملاء غير الموجودين لا يُنشأون تلقائياً.</p>
+        <div className="mb-2 flex items-center justify-between"><h3 className="text-lg font-bold">{tx('استيراد طلبيات من Excel')}</h3><button type="button" onClick={onClose}><X className="h-5 w-5" /></button></div>
+        <p className="mb-1 text-xs text-slate-500">{tx('الأعمدة بالترتيب:')} {COLS.join(' | ')}{tx('. التاريخ بصيغة YYYY-MM-DD. الأسطر التي تشترك برقم الطلبية الخارجي تُجمع في طلبية واحدة. العملاء غير الموجودين لا يُنشأون تلقائياً.')}</p>
         <textarea value={text} onChange={(e) => { setText(e.target.value); setPv(null); }} rows={7} className="w-full rounded-lg border p-2 font-mono text-xs" data-testid="import-text" />
         {pv && (
           <div className="mt-2 text-sm">
-            <div className="mb-1">طلبيات ستُنشأ: <b>{pv.summary.ordersToCreate}</b> · أسطر صالحة {pv.summary.ok} · أخطاء <b className="text-rose-700">{pv.summary.errors}</b> · مكررة {pv.summary.duplicates}</div>
+            <div className="mb-1">{tx('طلبيات ستُنشأ:')} <b>{pv.summary.ordersToCreate}</b> {tx('· أسطر صالحة')} {pv.summary.ok} {tx('· أخطاء')} <b className="text-rose-700">{pv.summary.errors}</b> {tx('· مكررة')} {pv.summary.duplicates}</div>
             <ul className="max-h-48 space-y-0.5 overflow-auto text-xs">{pv.rows.filter((r) => r.errors.length || r.warnings.length).map((r) => (
-              <li key={r.index} className={r.errors.length ? 'text-rose-700' : 'text-amber-700'}>سطر {r.index + 1}: {[...r.errors, ...r.warnings].join(' · ')}</li>))}</ul>
+              <li key={r.index} className={r.errors.length ? 'text-rose-700' : 'text-amber-700'}>{tx('سطر')} {r.index + 1}: {[...r.errors, ...r.warnings].join(' · ')}</li>))}</ul>
           </div>)}
         <div className="mt-3 flex justify-end gap-2">
-          <button type="button" disabled={busy || !rows.length} onClick={() => void run(false)} className="rounded-lg border px-4 py-2 text-sm">معاينة</button>
-          <button type="button" disabled={busy || !pv || pv.summary.ordersToCreate === 0} data-testid="import-commit" onClick={() => void run(true)} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">اعتماد الاستيراد</button>
+          <button type="button" disabled={busy || !rows.length} onClick={() => void run(false)} className="rounded-lg border px-4 py-2 text-sm">{tx('معاينة')}</button>
+          <button type="button" disabled={busy || !pv || pv.summary.ordersToCreate === 0} data-testid="import-commit" onClick={() => void run(true)} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{tx('اعتماد الاستيراد')}</button>
         </div>
       </div>
     </div>

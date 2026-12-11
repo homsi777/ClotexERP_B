@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { tx } from '../../lib/orders/orderI18n';
 import type { ReactNode } from 'react';
 import * as api from '../../lib/api/managementApi';
 import type { Analytics, BranchMetrics, DashPrefs, LiquidityForecast, Money } from '../../lib/api/managementApi';
@@ -255,16 +256,16 @@ function OrderFollowUpSection() {
   if (hidden) return null;
   const c = rep?.counts;
   const pendingSamples = rep ? Object.entries(rep.samples.byStatus).filter(([k]) => !['APPROVED', 'REJECTED', 'CONVERTED', 'NO_RESPONSE', 'ARCHIVED'].includes(k)).reduce((a, [, n]) => a + n, 0) : 0;
-  return <Section title="متابعة الطلبيات والعينات" badge={c && (c.overdue > 0 || awaiting > 0) ? { text: 'يوجد ما يحتاج متابعة', tone: 'bad' } : undefined}>
-    {!rep ? <p className="cx-muted text-xs">جارٍ التحميل…</p> : <div className="cx-grid">
-      <Tile label="بنود متأخرة" href="/orders" value={c!.overdue} tone={c!.overdue ? 'bad' : 'neutral'} />
-      <Tile label="قد تتأخر" href="/orders" value={c!.atRisk} tone={c!.atRisk ? 'warn' : 'neutral'} />
-      <Tile label="تحتاج تصنيعاً" href="/orders" value={c!.needsManufacture} />
-      <Tile label="جاهزة جزئياً" href="/orders" value={c!.partlyReady} />
-      <Tile label="خارج السماحية" href="/orders" value={c!.outOfTolerance} tone={c!.outOfTolerance ? 'warn' : 'neutral'} />
-      <Tile label="طلبيات بانتظار مراجعة المرش" href="/orders" value={awaiting} tone={awaiting ? 'warn' : 'neutral'} />
-      <Tile label="بانتظار اعتماد عينة" href="/samples" value={c!.awaitingSample} />
-      <Tile label="عينات قيد العمل" href="/samples" value={pendingSamples} />
+  return <Section title={tx('متابعة الطلبيات والعينات')} badge={c && (c.overdue > 0 || awaiting > 0) ? { text: tx('يوجد ما يحتاج متابعة'), tone: 'bad' } : undefined}>
+    {!rep ? <p className="cx-muted text-xs">{tx('جارٍ التحميل…')}</p> : <div className="cx-grid">
+      <Tile label={tx('بنود متأخرة')} href="/orders" value={c!.overdue} tone={c!.overdue ? 'bad' : 'neutral'} />
+      <Tile label={tx('قد تتأخر')} href="/orders" value={c!.atRisk} tone={c!.atRisk ? 'warn' : 'neutral'} />
+      <Tile label={tx('تحتاج تصنيعاً')} href="/orders" value={c!.needsManufacture} />
+      <Tile label={tx('جاهزة جزئياً')} href="/orders" value={c!.partlyReady} />
+      <Tile label={tx('خارج السماحية')} href="/orders" value={c!.outOfTolerance} tone={c!.outOfTolerance ? 'warn' : 'neutral'} />
+      <Tile label={tx('طلبيات بانتظار مراجعة المرش')} href="/orders" value={awaiting} tone={awaiting ? 'warn' : 'neutral'} />
+      <Tile label={tx('بانتظار اعتماد عينة')} href="/samples" value={c!.awaitingSample} />
+      <Tile label={tx('عينات قيد العمل')} href="/samples" value={pendingSamples} />
     </div>}
   </Section>;
 }

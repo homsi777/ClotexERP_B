@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { tx } from '../../lib/orders/orderI18n';
+import { isTr, tx } from '../../lib/orders/orderI18n';
 import * as XLSX from 'xlsx';
 import { useNavigate } from 'react-router-dom';
 import { Download, Printer, Eye, History, Pencil, Search, X } from 'lucide-react';
@@ -28,9 +28,9 @@ const EXPORT_COLS: ExportCol[] = [
 ];
 type TableCol = { key: string; label: string; td: (r: TrackingRow) => React.ReactNode };
 const TABLE_COLS: TableCol[] = [
-  { key: 'order', label: 'الطلبية', td: (r) => (<td className="whitespace-nowrap px-2 py-1.5 font-medium">{r.orderNo}<div className="text-[10px] text-slate-400">بند {r.lineNo} · {r.orderDate}</div></td>) },
+  { key: 'order', label: 'الطلبية', td: (r) => (<td className="whitespace-nowrap px-2 py-1.5 font-medium">{r.orderNo}<div className="text-[10px] text-slate-400">{tx('بند')} {r.lineNo} · {r.orderDate}</div></td>) },
   { key: 'customer', label: 'العميل', td: (r) => (<td className="px-2 py-1.5">{r.customerName}</td>) },
-  { key: 'material', label: 'الخامة', td: (r) => (<td className="px-2 py-1.5">{r.materialName}{r.sampleRef && <div className="text-[10px] text-indigo-600">عينة {r.sampleRef}</div>}{r.awaitingSample && <div className="text-[10px] font-bold text-amber-700">بانتظار اعتماد عينة {r.awaitingSample.sampleNo}</div>}</td>) },
+  { key: 'material', label: 'الخامة', td: (r) => (<td className="px-2 py-1.5">{r.materialName}{r.sampleRef && <div className="text-[10px] text-indigo-600">{tx('عينة')} {r.sampleRef}</div>}{r.awaitingSample && <div className="text-[10px] font-bold text-amber-700">{tx('بانتظار اعتماد عينة')} {r.awaitingSample.sampleNo}</div>}</td>) },
   { key: 'design', label: 'الدسان', td: (r) => (<td className="px-2 py-1.5">{r.designCode || '—'}</td>) },
   { key: 'color', label: 'اللون', td: (r) => (<td className="px-2 py-1.5">{r.colorName || '—'}{r.colorCode ? <span className="mr-1 text-xs text-slate-400">({r.colorCode})</span> : null}</td>) },
   { key: 'ordered', label: 'المطلوب', td: (r) => (<td className="px-2 py-1.5 font-semibold">{fmt(r.ordered)} {unitLabel(r.unit)}</td>) },
@@ -39,7 +39,7 @@ const TABLE_COLS: TableCol[] = [
   { key: 'unassigned', label: 'غير موزّع', td: (r) => (<td className={`px-2 py-1.5 ${r.unassigned > 0.0005 ? 'text-amber-700 font-semibold' : 'text-slate-400'}`}>{fmt(r.unassigned)}</td>) },
   { key: 'reserved', label: 'المحجوز', td: (r) => (<td className={`px-2 py-1.5 ${r.outOfTolerance ? 'font-bold text-rose-700' : ''}`} title={r.outOfTolerance ? 'خارج السماحية — يحتاج اعتماداً' : r.reservedDiff > 0 ? 'زيادة ضمن السماحية' : ''}>{fmt(r.reserved)}{r.rawLinked > 0.0005 && <div className="text-[10px] text-slate-500">خام مربوط {fmt(r.rawLinked)}</div>}{r.reservedDiff > 0.0005 && <span className="mr-1 text-[10px]">(+{fmt(r.reservedDiff)})</span>}</td>) },
   { key: 'delivered', label: 'المسلّم*', td: (r) => (<td className="px-2 py-1.5">{fmt(r.delivered)}</td>) },
-  { key: 'confirmed', label: 'مؤكد التسليم', td: (r) => (<td className="px-2 py-1.5">{fmt(r.deliveredConfirmed)}{r.deliveredNotInvoiced > 0.0005 && <div className="text-[10px] font-bold text-amber-700" title="مسلّم فعلياً ولم يُفوتر بعد">بلا فاتورة {fmt(r.deliveredNotInvoiced)}</div>}</td>) },
+  { key: 'confirmed', label: 'مؤكد التسليم', td: (r) => (<td className="px-2 py-1.5">{fmt(r.deliveredConfirmed)}{r.deliveredNotInvoiced > 0.0005 && <div className="text-[10px] font-bold text-amber-700" title={tx('مسلّم فعلياً ولم يُفوتر بعد')}>{tx('بلا فاتورة')} {fmt(r.deliveredNotInvoiced)}</div>}</td>) },
   { key: 'remDel', label: 'المتبقي للتسليم', td: (r) => (<td className="px-2 py-1.5">{fmt(r.remainingDelivery)}</td>) },
   { key: 'remSup', label: 'المتبقي للتأمين', td: (r) => (<td className="px-2 py-1.5">{fmt(r.remainingSupply)}</td>) },
   { key: 'stage', label: 'المرحلة', td: (r) => (<td className="whitespace-nowrap px-2 py-1.5">{STAGE_LABELS[r.stage]}{r.stage !== 'NONE' && <span className="mr-1 text-[10px] text-slate-400">{r.stageConfirmed ? '(مؤكدة)' : '(يدوية)'}</span>}</td>) },
@@ -68,7 +68,7 @@ const EXPORT_KEY = 'clotex.orderTracking.exportCols.v1';
 const loadCols = (): string[] => { try { const v = JSON.parse(localStorage.getItem(EXPORT_KEY) ?? 'null'); if (Array.isArray(v)) return v; } catch { /* noop */ } return EXPORT_COLS.map((c) => c.key); };
 
 const fmt = (n: number) => (Math.round(n * 100) / 100).toLocaleString('en-US');
-const unitLabel = (u: string) => (u === 'kg' ? 'كغ' : 'م');
+const unitLabel = (u: string) => (u === 'kg' ? tx('كغ') : tx('م'));
 const FIELD_LABELS: Record<string, string> = {
   stage: 'المرحلة', priority: 'الأولوية', stock_qty: 'من المخزون', manufacture_qty: 'للتصنيع',
   agreed_delivery_date: 'موعد التسليم', tolerance_pct: 'السماحية %', closed_remainder: 'إغلاق المتبقي (الملغى)', expected_ready_date: 'الجاهزية المتوقعة',
@@ -122,7 +122,7 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
       const d = await fetchOrderTracking(filters);
       setRows(d.rows); setTotal(d.total);
     } catch (e) {
-      showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذر تحميل المتابعة' });
+      showToast({ type: 'error', message: e instanceof Error ? e.message : tx('تعذر تحميل المتابعة') });
     } finally { setLoading(false); }
   }, [filters, showToast]);
   useEffect(() => { void load(); }, [load]);
@@ -162,7 +162,7 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
           <option value="">{tx('كل الأولويات')}</option>
           {TRACKING_PRIORITIES.map((s) => <option key={s} value={s}>{PRIORITY_LABELS[s]}</option>)}
         </select>
-        <span className="text-xs text-slate-500">{loading ? 'جارٍ التحميل…' : `${total} بند`}</span>
+        <span className="text-xs text-slate-500">{loading ? tx('جارٍ التحميل…') : `${total} ${tx('بند')}`}</span>
         <button type="button" data-testid="cols-btn" onClick={() => setColsOpen((v) => !v)} className="mr-auto flex items-center gap-1 rounded-lg border px-3 py-2 text-sm">{tx('الأعمدة')}</button>
         <button type="button" data-testid="export-btn" onClick={() => setExportOpen(true)} className="flex items-center gap-1 rounded-lg border px-3 py-2 text-sm"><Download className="h-4 w-4" />{tx('تصدير / طباعة')}</button>
       </div>
@@ -187,7 +187,7 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
         {rows.map((r) => (
           <div key={r.lineId} className={`rounded-xl border p-3 text-sm ${r.overdue ? 'border-rose-300 bg-rose-50/60' : r.atRisk ? 'border-amber-300 bg-amber-50/60' : 'border-slate-200 bg-white'}`}>
             <div className="flex items-start justify-between gap-2">
-              <div><div className="font-bold">{r.orderNo} <span className="text-xs font-normal text-slate-400">بند {r.lineNo}</span></div><div className="text-slate-600">{r.customerName}</div></div>
+              <div><div className="font-bold">{r.orderNo} <span className="text-xs font-normal text-slate-400">{tx('بند')} {r.lineNo}</span></div><div className="text-slate-600">{r.customerName}</div></div>
               <div className="text-xs text-slate-500">{tx(STAGE_LABELS[r.stage])}</div>
             </div>
             <div className="mt-1">{r.materialName}{r.designCode ? ` / ${r.designCode}` : ''}{r.colorName ? ` / ${r.colorName}` : ''}</div>
@@ -225,18 +225,18 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
                   <button type="button" title={tx('فتح الطلبية')} onClick={() => onOpenOrder?.(r.orderId)} className="p-1 text-slate-500 hover:text-indigo-700"><Eye className="h-4 w-4" /></button>
                   <button type="button" title={tx('سجل التعديلات')} onClick={() => setLogFor(r)} className="p-1 text-slate-500 hover:text-indigo-700"><History className="h-4 w-4" /></button>
                   {canEdit && r.remainingSupply > 0.0005 && !r.awaitingSample && <button type="button" title={tx('طلب حجز للمخزن')} data-testid={`reserve-req-${r.lineId}`} className="p-1 text-xs text-slate-500 hover:text-indigo-700" onClick={async () => {
-                    const v = window.prompt(`الكمية المطلوب حجزها (المتبقي للتأمين ${fmt(r.remainingSupply)})`, String(Math.round(r.remainingSupply * 100) / 100));
+                    const v = window.prompt(`${tx('الكمية المطلوب حجزها (المتبقي للتأمين')} ${fmt(r.remainingSupply)})`, String(Math.round(r.remainingSupply * 100) / 100));
                     const qn = Number(v); if (!v || !(qn > 0)) return;
-                    try { await createReservationRequest(r.lineId, qn); showToast({ type: 'success', message: 'أُرسل طلب الحجز لمسؤول المخزون' }); }
-                    catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذر الإرسال' }); }
+                    try { await createReservationRequest(r.lineId, qn); showToast({ type: 'success', message: tx('أُرسل طلب الحجز لمسؤول المخزون') }); }
+                    catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : tx('تعذر الإرسال') }); }
                   }}>📦</button>}
                   {canEdit && <button type="button" title={tx('ربط أتواب خام للمتابعة (اختياري)')} data-testid={`raw-${r.lineId}`} className="p-1 text-xs text-slate-500 hover:text-indigo-700" onClick={() => setRawFor(r)}>🧵</button>}
                   {canEdit && !r.awaitingSample && <button type="button" title={tx('طلب عينة تجريبية قبل التصنيع')} data-testid={`trial-${r.lineId}`} className="p-1 text-xs text-slate-500 hover:text-indigo-700" onClick={async () => {
-                    if (!window.confirm('إنشاء ملف عينة تجريبية لهذا البند؟ ستنتظر الكمية اعتماد العينة قبل متابعة التصنيع.')) return;
-                    try { const m = await requestTrialSample(r.lineId); showToast({ type: 'success', message: `أُنشئت العينة ${m.sampleNo}` }); void load(); }
-                    catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذر الإنشاء' }); }
+                    if (!window.confirm(tx('إنشاء ملف عينة تجريبية لهذا البند؟ ستنتظر الكمية اعتماد العينة قبل متابعة التصنيع.'))) return;
+                    try { const m = await requestTrialSample(r.lineId); showToast({ type: 'success', message: `${tx('أُنشئت العينة')} ${m.sampleNo}` }); void load(); }
+                    catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : tx('تعذر الإنشاء') }); }
                   }}>🧪</button>}
-                  {canEdit && <button type="button" title="إنشاء مسودة فاتورة مبيعات لهذه الطلبية" data-testid={`draft-inv-${r.lineId}`} className="p-1 text-xs text-slate-500 hover:text-indigo-700" onClick={() => { navigate(`/invoices/sales/new?fromOrder=${encodeURIComponent(r.orderNo)}`); }}>🧾</button>}
+                  {canEdit && <button type="button" title={tx('إنشاء مسودة فاتورة مبيعات لهذه الطلبية')} data-testid={`draft-inv-${r.lineId}`} className="p-1 text-xs text-slate-500 hover:text-indigo-700" onClick={() => { navigate(`/invoices/sales/new?fromOrder=${encodeURIComponent(r.orderNo)}`); }}>🧾</button>}
                   {canEdit && <button type="button" title={tx('تعديل المتابعة')} data-testid={`edit-${r.lineId}`} onClick={() => setEditing(r)} className="p-1 text-slate-500 hover:text-indigo-700"><Pencil className="h-4 w-4" /></button>}
                 </td>
               </tr>
@@ -252,25 +252,25 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
       {exportOpen && (
         <Shell title={tx('تصدير / طباعة')} onClose={() => setExportOpen(false)}>
           <div className="space-y-3 text-sm">
-            <div>الأعمدة (تُحفظ لكل مستخدم):</div>
+            <div>{tx('الأعمدة (تُحفظ لكل مستخدم):')}</div>
             <div className="grid grid-cols-3 gap-1">{EXPORT_COLS.filter((c) => c.key !== 'price').map((c) => (
               <label key={c.key} className="flex items-center gap-1"><input type="checkbox" checked={cols.includes(c.key)} onChange={(e) => {
                 const next = e.target.checked ? EXPORT_COLS.map((x) => x.key).filter((k) => k === c.key || cols.includes(k)) : cols.filter((k) => k !== c.key);
                 setCols(next); try { localStorage.setItem(EXPORT_KEY, JSON.stringify(next)); } catch { /* noop */ }
-              }} />{c.label}</label>))}</div>
-            <div className="text-xs text-slate-500">النطاق: {selected.size ? `${selected.size} صف محدد` : `كل النتائج المفلترة (${rows.length})`} — الأسعار والتكاليف غير مضمنة.</div>
+              }} />{tx(c.label)}</label>))}</div>
+            <div className="text-xs text-slate-500">النطاق: {selected.size ? `${selected.size} ${tx('صف محدد')}` : `${tx('كل النتائج المفلترة')} (${rows.length})`} — الأسعار والتكاليف غير مضمنة.</div>
             <div className="flex flex-wrap justify-end gap-2">
-              <button type="button" className="rounded-lg border px-3 py-2" onClick={() => setSelected(selected.size ? new Set() : new Set(rows.map((r) => r.lineId)))}>{selected.size ? 'إلغاء التحديد' : 'تحديد الكل'}</button>
+              <button type="button" className="rounded-lg border px-3 py-2" onClick={() => setSelected(selected.size ? new Set() : new Set(rows.map((r) => r.lineId)))}>{selected.size ? tx('إلغاء التحديد') : tx('تحديد الكل')}</button>
               <button type="button" data-testid="export-xlsx" className="rounded-lg bg-emerald-600 px-3 py-2 text-white" onClick={() => {
                 const use = EXPORT_COLS.filter((c) => cols.includes(c.key)); const data = (selected.size ? rows.filter((r) => selected.has(r.lineId)) : rows);
-                const ws = XLSX.utils.aoa_to_sheet([use.map((c) => c.label), ...data.map((r) => use.map((c) => c.get(r)))]);
-                const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'متابعة'); XLSX.writeFile(wb, `order-tracking-${new Date().toISOString().slice(0, 10)}.xlsx`);
+                const ws = XLSX.utils.aoa_to_sheet([use.map((c) => tx(c.label)), ...data.map((r) => use.map((c) => c.get(r)))]);
+                const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, tx('متابعة')); XLSX.writeFile(wb, `order-tracking-${new Date().toISOString().slice(0, 10)}.xlsx`);
               }}>Excel</button>
               <button type="button" className="flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-2 text-white" onClick={() => {
                 const use = EXPORT_COLS.filter((c) => cols.includes(c.key)); const data = (selected.size ? rows.filter((r) => selected.has(r.lineId)) : rows);
                 const w = window.open('', '_blank'); if (!w) return;
                 const esc = (v: string | number) => String(v).replace(/[&<>]/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[m] as string));
-                w.document.write(`<html dir="rtl"><head><title>{tx('متابعة الطلبيات')}</title><style>@page{size:landscape}body{font-family:Tahoma,sans-serif;font-size:11px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #999;padding:3px}th{background:#eee}</style></head><body><h3>متابعة الطلبيات — ${new Date().toLocaleDateString('ar')}</h3><table><tr>${use.map((c) => `<th>${esc(c.label)}</th>`).join('')}</tr>${data.map((r) => `<tr>${use.map((c) => `<td>${esc(c.get(r))}</td>`).join('')}</tr>`).join('')}</table></body></html>`);
+                w.document.write(`<html dir="${isTr() ? 'ltr' : 'rtl'}"><head><title>${tx('متابعة الطلبيات')}</title><style>@page{size:landscape}body{font-family:Tahoma,sans-serif;font-size:11px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #999;padding:3px}th{background:#eee}</style></head><body><h3>متابعة الطلبيات — ${new Date().toLocaleDateString('ar')}</h3><table><tr>${use.map((c) => `<th>${esc(tx(c.label))}</th>`).join('')}</tr>${data.map((r) => `<tr>${use.map((c) => `<td>${esc(c.get(r))}</td>`).join('')}</tr>`).join('')}</table></body></html>`);
                 w.document.close(); w.focus(); w.print();
               }}><Printer className="h-4 w-4" />{tx('طباعة')}</button>
               {(Object.keys(ORDER_DOC_LABELS) as OrderDocKind[]).map((k) => (
@@ -280,7 +280,7 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
                 }}>{tx(ORDER_DOC_LABELS[k])}</button>))}
               <button type="button" data-testid="share-copy" className="rounded-lg border px-3 py-2" onClick={async () => {
                 const data = selected.size ? rows.filter((r) => selected.has(r.lineId)) : rows;
-                try { await navigator.clipboard.writeText(orderStatusText(data)); showToast({ type: 'success', message: 'نُسخ نص الحالة' }); } catch { showToast({ type: 'error', message: 'تعذر النسخ' }); }
+                try { await navigator.clipboard.writeText(orderStatusText(data)); showToast({ type: 'success', message: tx('نُسخ نص الحالة') }); } catch { showToast({ type: 'error', message: tx('تعذر النسخ') }); }
               }}>{tx('نسخ نص الحالة')}</button>
               <button type="button" data-testid="share-wa" className="rounded-lg border border-emerald-400 px-3 py-2 text-emerald-700" onClick={() => window.open(whatsappUrl(orderStatusText(selected.size ? rows.filter((r) => selected.has(r.lineId)) : rows)), '_blank', 'noopener')}>{tx('واتساب')}</button>
               <button type="button" data-testid="share-mail" className="rounded-lg border px-3 py-2" onClick={() => { window.location.href = mailtoUrl(orderStatusText(selected.size ? rows.filter((r) => selected.has(r.lineId)) : rows)); }}>{tx('بريد')}</button>
@@ -329,17 +329,17 @@ const EditDialog: React.FC<{ row: TrackingRow; onClose: () => void; onSaved: () 
         agreedDeliveryDate: agreed || null, expectedReadyDate: expected || null, note: note.trim() || null, reason: reason.trim() || undefined,
         tolerancePct: tol === '' ? null : Number(tol),
       });
-      showToast({ type: 'success', message: 'تم حفظ المتابعة' });
+      showToast({ type: 'success', message: tx('تم حفظ المتابعة') });
       onSaved();
     } catch (e) {
-      showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذر الحفظ' });
+      showToast({ type: 'error', message: e instanceof Error ? e.message : tx('تعذر الحفظ') });
     } finally { setBusy(false); }
   };
   const fieldCls = 'w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm';
   return (
-    <Shell title={`متابعة: ${row.materialName} ${row.colorName} — طلبية ${row.orderNo}`} onClose={onClose}>
+    <Shell title={`${tx('متابعة')}: ${row.materialName} ${row.colorName} — ${tx('طلبية')} ${row.orderNo}`} onClose={onClose}>
       <div className="space-y-3 text-sm">
-        <div className="rounded-lg bg-slate-50 p-2 text-xs text-slate-600">المطلوب {fmt(row.ordered)} {unitLabel(row.unit)} · المحجوز {fmt(row.reserved)} · المسلّم {fmt(row.delivered)}</div>
+        <div className="rounded-lg bg-slate-50 p-2 text-xs text-slate-600">{tx('المطلوب')} {fmt(row.ordered)} {unitLabel(row.unit)} {tx('· المحجوز')} {fmt(row.reserved)} {tx('· المسلّم')} {fmt(row.delivered)}</div>
         <div className="grid grid-cols-2 gap-2">
           <label>{tx('من المخزون')}<input className={fieldCls} type="number" min="0" value={stock} onChange={(e) => setStock(e.target.value)} /></label>
           <label>{tx('للتصنيع')}<input className={fieldCls} type="number" min="0" value={manu} onChange={(e) => setManu(e.target.value)} /></label>
@@ -355,31 +355,31 @@ const EditDialog: React.FC<{ row: TrackingRow; onClose: () => void; onSaved: () 
         </div>
         {needsReason && <label className="block">{tx('سبب تعديل الموعد (إلزامي)')}<input className={fieldCls} value={reason} onChange={(e) => setReason(e.target.value)} /></label>}
         <div className="flex items-end gap-2">
-          <label className="w-40">السماحية % (فارغ = حسب العميل/الطلبية: {fmt(row.tolerancePct)})<input className={fieldCls} type="number" min="0" max="50" step="0.5" value={tol} onChange={(e) => setTol(e.target.value)} /></label>
+          <label className="w-40">{tx('السماحية % (فارغ = حسب العميل/الطلبية:')} {fmt(row.tolerancePct)})<input className={fieldCls} type="number" min="0" max="50" step="0.5" value={tol} onChange={(e) => setTol(e.target.value)} /></label>
           {row.remainingDelivery > 0.0005 && row.remainingDelivery <= row.ordered * row.tolerancePct / 100 + 0.0005 && (
             <button type="button" data-testid="close-remainder-btn" className="rounded-lg border border-amber-400 px-3 py-1.5 text-amber-800" onClick={async () => {
-              const why = window.prompt(`إغلاق المتبقي ${fmt(row.remainingDelivery)} ضمن السماحية — اكتب السبب`);
+              const why = window.prompt(`${tx('إغلاق المتبقي')} ${fmt(row.remainingDelivery)} ${tx('ضمن السماحية — اكتب السبب')}`);
               if (!why?.trim()) return;
-              try { await closeLineRemainder(row.lineId, why.trim()); showToast({ type: 'success', message: 'تم إغلاق المتبقي' }); onSaved(); }
-              catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذر الإغلاق' }); }
+              try { await closeLineRemainder(row.lineId, why.trim()); showToast({ type: 'success', message: tx('تم إغلاق المتبقي') }); onSaved(); }
+              catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : tx('تعذر الإغلاق') }); }
             }}>{tx('إغلاق المتبقي بسبب')}</button>
           )}
           {(['cancel', 'restore'] as const).map((k) => (k === 'restore' && row.cancelledQty <= 0 ? null : (
             <button key={k} type="button" data-testid={`${k}-qty-btn`} className="rounded-lg border border-rose-300 px-3 py-1.5 text-rose-700" onClick={async () => {
-              const n = Number(window.prompt(k === 'cancel' ? 'الكمية المراد إلغاؤها' : `الكمية المراد استعادتها (الملغى ${fmt(row.cancelledQty)})`));
+              const n = Number(window.prompt(k === 'cancel' ? tx('الكمية المراد إلغاؤها') : `${tx('الكمية المراد استعادتها (الملغى')} ${fmt(row.cancelledQty)})`));
               if (!(n > 0)) return;
-              const why = window.prompt('السبب (إلزامي)');
+              const why = window.prompt(tx('السبب (إلزامي)'));
               if (!why?.trim()) return;
-              try { await cancelLineQty(row.lineId, n, why.trim(), k === 'restore'); showToast({ type: 'success', message: k === 'cancel' ? 'تم إلغاء الكمية' : 'تمت الاستعادة' }); onSaved(); }
-              catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذر التنفيذ' }); }
-            }}>{k === 'cancel' ? 'إلغاء جزء من الكمية' : 'استعادة كمية ملغاة'}</button>
+              try { await cancelLineQty(row.lineId, n, why.trim(), k === 'restore'); showToast({ type: 'success', message: k === 'cancel' ? tx('تم إلغاء الكمية') : tx('تمت الاستعادة') }); onSaved(); }
+              catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : tx('تعذر التنفيذ') }); }
+            }}>{k === 'cancel' ? tx('إلغاء جزء من الكمية') : tx('استعادة كمية ملغاة')}</button>
           )))}
         </div>
         <DeliverySection row={row} onChanged={() => onRefresh?.()} />
         {ext && ext.rows.length > 0 && (
           <div data-testid="line-external-jobs" className="rounded-lg border border-slate-200 bg-slate-50 p-2 text-xs">
-            <div className="mb-1 font-bold text-slate-700">التصنيع الخارجي المرتبط (للاطلاع فقط) — مرسل {fmt(ext.sentM)} م · مستلم {fmt(ext.receivedM)} م</div>
-            {ext.rows.map((x) => <div key={`${x.jobId}-${x.sentBarcode}`} className="flex flex-wrap gap-x-3"><span>{x.jobNo}</span><span>{x.supplierName ?? '—'}</span><span>{x.sentDate}</span><span>{x.lineStatus === 'SENT' ? 'مرسل' : x.lineStatus === 'RECEIVED' ? 'مستلم' : 'ملغى'}</span><span>{x.sentBarcode ?? ''}</span><span>{fmt(x.sentM ?? 0)} م{x.receivedM != null ? ` ← ${fmt(x.receivedM)} م` : ''}</span></div>)}
+            <div className="mb-1 font-bold text-slate-700">{tx('التصنيع الخارجي المرتبط (للاطلاع فقط) — مرسل')} {fmt(ext.sentM)} {tx('م · مستلم')} {fmt(ext.receivedM)} {tx('م')}</div>
+            {ext.rows.map((x) => <div key={`${x.jobId}-${x.sentBarcode}`} className="flex flex-wrap gap-x-3"><span>{x.jobNo}</span><span>{x.supplierName ?? '—'}</span><span>{x.sentDate}</span><span>{x.lineStatus === 'SENT' ? tx('مرسل') : x.lineStatus === 'RECEIVED' ? tx('مستلم') : tx('ملغى')}</span><span>{x.sentBarcode ?? ''}</span><span>{fmt(x.sentM ?? 0)} م{x.receivedM != null ? ` ← ${fmt(x.receivedM)} ${tx('م')}` : ''}</span></div>)}
           </div>)}
         <label className="block">{tx('ملاحظة')}<input className={fieldCls} value={note} onChange={(e) => setNote(e.target.value)} /></label>
         <div className="flex justify-end gap-2">
@@ -406,28 +406,28 @@ const DeliverySection: React.FC<{ row: TrackingRow; onChanged: () => void }> = (
   const add = async () => {
     const n = Number(qty); if (!(n > 0)) return;
     setBusy(true);
-    try { await confirmLineDelivery(row.lineId, n, date, note); setQty(''); setNote(''); reload(); showToast({ type: 'success', message: 'سُجّل إثبات التسليم' }); onChanged(); }
+    try { await confirmLineDelivery(row.lineId, n, date, note); setQty(''); setNote(''); reload(); showToast({ type: 'success', message: tx('سُجّل إثبات التسليم') }); onChanged(); }
     catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذر التسجيل' }); } finally { setBusy(false); }
   };
   return (
     <div data-testid="delivery-section" className="rounded-lg border border-slate-200 p-2 text-xs">
-      <div className="mb-1 font-bold text-slate-700">إثبات التسليم (مستقل عن الفاتورة) — مؤكد {fmt(confirmed)} · مفوتر {fmt(row.delivered)}{notInvoiced > 0.0005 && <span className="mr-2 text-amber-700">بلا فاتورة {fmt(notInvoiced)}</span>}</div>
+      <div className="mb-1 font-bold text-slate-700">{tx('إثبات التسليم (مستقل عن الفاتورة) — مؤكد')} {fmt(confirmed)} {tx('· مفوتر')} {fmt(row.delivered)}{notInvoiced > 0.0005 && <span className="mr-2 text-amber-700">{tx('بلا فاتورة')} {fmt(notInvoiced)}</span>}</div>
       <div className="flex flex-wrap items-end gap-2">
-        <label>الكمية ({unitLabel(row.unit)})<input className="block w-24 rounded border px-2 py-1" type="number" min="0" step="0.01" value={qty} onChange={(e) => setQty(e.target.value)} /></label>
-        <label>التاريخ<input className="block rounded border px-2 py-1" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>
-        <label className="flex-1">ملاحظة<input className="block w-full rounded border px-2 py-1" value={note} onChange={(e) => setNote(e.target.value)} /></label>
-        <button type="button" data-testid="confirm-delivery-btn" disabled={busy || !(Number(qty) > 0)} onClick={() => void add()} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-white disabled:opacity-50">تسجيل تسليم</button>
+        <label>{tx('الكمية (')}{unitLabel(row.unit)})<input className="block w-24 rounded border px-2 py-1" type="number" min="0" step="0.01" value={qty} onChange={(e) => setQty(e.target.value)} /></label>
+        <label>{tx('التاريخ')}<input className="block rounded border px-2 py-1" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>
+        <label className="flex-1">{tx('ملاحظة')}<input className="block w-full rounded border px-2 py-1" value={note} onChange={(e) => setNote(e.target.value)} /></label>
+        <button type="button" data-testid="confirm-delivery-btn" disabled={busy || !(Number(qty) > 0)} onClick={() => void add()} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-white disabled:opacity-50">{tx('تسجيل تسليم')}</button>
       </div>
       {list.map((d) => (
         <div key={d.id} className={`mt-1 flex flex-wrap items-center gap-3 ${d.voided ? 'text-slate-400 line-through' : ''}`}>
           <span>{d.deliveredOn}</span><span>{fmt(d.qty)} {unitLabel(row.unit)}</span><span>{d.by ?? ''}</span><span>{d.note ?? ''}</span>
-          {d.voided ? <span>ملغى: {d.voidReason}</span> : (
+          {d.voided ? <span>{tx('ملغى:')} {d.voidReason}</span> : (
             <button type="button" className="text-rose-700" onClick={async () => {
-              const why = window.prompt('سبب إلغاء الإثبات'); if (!why?.trim()) return;
-              try { await voidLineDelivery(d.id, why.trim()); reload(); onChanged(); } catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذر الإلغاء' }); }
-            }}>إلغاء</button>)}
+              const why = window.prompt(tx('سبب إلغاء الإثبات')); if (!why?.trim()) return;
+              try { await voidLineDelivery(d.id, why.trim()); reload(); onChanged(); } catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : tx('تعذر الإلغاء') }); }
+            }}>{tx('إلغاء')}</button>)}
         </div>))}
-      <p className="mt-1 text-[11px] text-slate-500">لا يحرّك مخزوناً ولا قيوداً؛ «المسلّم» المحاسبي يبقى من الفواتير المؤكدة. أنشئ مسودة فاتورة (🧾) لما سُلّم ولم يُفوتر.</p>
+      <p className="mt-1 text-[11px] text-slate-500">{tx('لا يحرّك مخزوناً ولا قيوداً؛ «المسلّم» المحاسبي يبقى من الفواتير المؤكدة. أنشئ مسودة فاتورة (🧾) لما سُلّم ولم يُفوتر.')}</p>
     </div>
   );
 };
@@ -436,13 +436,13 @@ const LogDialog: React.FC<{ row: TrackingRow; onClose: () => void }> = ({ row, o
   const [log, setLog] = useState<Awaited<ReturnType<typeof fetchOrderLineTrackingLog>> | null>(null);
   useEffect(() => { void fetchOrderLineTrackingLog(row.lineId).then(setLog).catch(() => setLog([])); }, [row.lineId]);
   return (
-    <Shell title={`سجل: ${row.materialName} ${row.colorName}`} onClose={onClose}>
+    <Shell title={`${tx('سجل')}: ${row.materialName} ${row.colorName}`} onClose={onClose}>
       {!log ? <div className="text-sm text-slate-500">{tx('جارٍ التحميل…')}</div> : !log.length ? <div className="text-sm text-slate-500">{tx('لا توجد تعديلات مسجّلة')}</div> : (
         <ul className="space-y-2 text-sm">
           {log.map((e, i) => (
             <li key={i} className="rounded-lg border border-slate-200 p-2">
-              <div className="font-medium">{FIELD_LABELS[e.field] ?? e.field}: {prettyValue(e.field, e.old_value)} ← {prettyValue(e.field, e.new_value)}</div>
-              <div className="text-xs text-slate-500">{new Date(e.created_at).toLocaleString('ar')} · {e.user_name ?? '—'}{e.reason ? ` · السبب: ${e.reason}` : ''}</div>
+              <div className="font-medium">{tx(FIELD_LABELS[e.field] ?? e.field)}: {prettyValue(e.field, e.old_value)} ← {prettyValue(e.field, e.new_value)}</div>
+              <div className="text-xs text-slate-500">{new Date(e.created_at).toLocaleString('ar')} · {e.user_name ?? '—'}{e.reason ? ` · ${tx('السبب')}: ${e.reason}` : ''}</div>
             </li>
           ))}
         </ul>

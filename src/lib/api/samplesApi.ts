@@ -1,18 +1,23 @@
 import { apiFetch } from './client';
+import { lazyLabels, tx } from '../orders/orderI18n';
 
-export const SOURCE_LABELS: Record<string, string> = {
+const SOURCE_LABELS_AR: Record<string, string> = {
   CUSTOMER_PHYSICAL: 'عينة فعلية من العميل', VERBAL: 'طلب شفهي', INTERNAL: 'تطوير داخلي', MODIFY_EXISTING: 'تعديل خامة موجودة', TRIAL_FOR_ORDER: 'عينة تجريبية لطلبية',
 };
-export const PURPOSE_LABELS: Record<string, string> = {
+export const SOURCE_LABELS: Record<string, string> = lazyLabels(SOURCE_LABELS_AR);
+const PURPOSE_LABELS_AR: Record<string, string> = {
   TECH_ANALYSIS: 'تحليل فني', FEASIBILITY: 'دراسة إمكانية التصنيع', COSTING: 'تحديد التكلفة', QUOTE: 'تقديم سعر للعميل',
   TRIAL: 'تنفيذ عينة تجريبية', NEW_DEVELOPMENT: 'تطوير خامة جديدة', MODIFY_SPEC: 'تعديل مواصفات خامة',
 };
-export const STATUS_LABELS: Record<string, string> = {
+export const PURPOSE_LABELS: Record<string, string> = lazyLabels(PURPOSE_LABELS_AR);
+const STATUS_LABELS_AR: Record<string, string> = {
   REGISTERED: 'مسجّلة', TECH_REVIEW: 'التحليل الفني', COSTING: 'التسعير والتكلفة', QUOTED: 'عرض السعر', TRIAL: 'التنفيذ التجريبي', QC: 'فحص الجودة',
   AWAITING_DECISION: 'بانتظار القرار', APPROVED: 'معتمدة', REVISION_REQUESTED: 'طلب تعديل', REJECTED: 'مرفوضة', NO_RESPONSE: 'لا رد من العميل',
   CONVERTED: 'محوّلة لطلبية', ARCHIVED: 'مؤرشفة',
 };
-export const STAGE_LABELS: Record<string, string> = { TECH_REVIEW: 'التحليل الفني', COSTING: 'التسعير والتكلفة', TRIAL: 'التنفيذ التجريبي', QC: 'فحص الجودة' };
+export const STATUS_LABELS: Record<string, string> = lazyLabels(STATUS_LABELS_AR);
+const STAGE_LABELS_AR: Record<string, string> = { TECH_REVIEW: 'التحليل الفني', COSTING: 'التسعير والتكلفة', TRIAL: 'التنفيذ التجريبي', QC: 'فحص الجودة' };
+export const STAGE_LABELS: Record<string, string> = lazyLabels(STAGE_LABELS_AR);
 
 export interface SampleRow {
   id: string; sample_no: string; barcode: string; source_kind: string; status: string; purposes: string[]; material_name: string;
