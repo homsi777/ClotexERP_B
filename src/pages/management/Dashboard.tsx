@@ -3,6 +3,8 @@ import type { ReactNode } from 'react';
 import * as api from '../../lib/api/managementApi';
 import type { Analytics, BranchMetrics, DashPrefs, LiquidityForecast, Money } from '../../lib/api/managementApi';
 import { ChartCard, CurrencyTabs, HBars, LineChart, PALETTE } from './charts';
+import { fetchMurashOrders, fetchOrderReport } from '../../lib/api/orderTrackingApi';
+import type { OrderReportSummary } from '../../lib/api/orderTrackingApi';
 import { ExternalMfgPanel } from './ExternalMfgPanel';
 import { LinkCtx, MoneyLines, Section, Tile, deltaOf, nf, when } from './kit';
 import type { Tone } from './kit';
@@ -147,6 +149,7 @@ export function MetricsDashboard({ m, linked, prefs, attention, analytics, liqui
         {sec.id === 'external' && m.external.settlementsInPeriod.length > 0 && <p className="cx-muted mt-2 text-xs">تسويات الفترة: {m.external.settlementsInPeriod.map((s) => `${s.category} ${nf(s.meters, 1)} م`).join(' · ')}</p>}
       </Section>;
     })}
+    {scope === 'branch' && <OrderFollowUpSection />}
     <StatementHistoryPanel scope={scope} branchId={branchId} from={m.period.from} to={m.period.to} />
     {m.unavailable.length > 0 && <details className="cx-card p-3 text-xs"><summary className="cursor-pointer font-bold">مؤشرات غير متاحة حالياً ({m.unavailable.length}) — السبب والمتطلب الناقص، ولا نعرض أرقاماً بديلة</summary>
       <ul className="mt-2 list-disc space-y-1 pe-5 cx-muted">{m.unavailable.map((u) => <li key={u.key}><b>{u.label}:</b> {u.reason}</li>)}</ul></details>}
@@ -235,4 +238,33 @@ export function useDashExtras(scope: api.Scope, period: api.PeriodQuery, branchI
     return () => { live = false; };
   }, [scope, branchId, enabled]);
   return { analytics, liquidity, attention };
+}
+
+/** مؤشرات متابعة الطلبيات والمرش والعينات — تُخفى إن لم تتوفر صلاحية العملاء. */
+function OrderFollowUpSection() {
+  const [rep, setRep] = useState<OrderReportSummary | null>(null);
+  const [awaiting, setAwaiting] = useState(0);
+  const [hidden, setHidden] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void Promise.all([fetchOrderReport(), fetchMurashOrders('AWAITING_REVIEW')])
+      .then(([r, m]) => { if (live) { setRep(r); setAwaiting(m.length); } })
+      .catch(() => { if (live) setHidden(true); });
+    return () => { live = false; };
+  }, []);
+  if (hidden) return null;
+  const c = rep?.counts;
+  const pendingSamples = rep ? Object.entries(rep.samples.byStatus).filter(([k]) => !['APPROVED', 'REJECTED', 'CONVERTED', 'NO_RESPONSE', 'ARCHIVED'].includes(k)).reduce((a, [, n]) => a + n, 0) : 0;
+  return <Section title="متابعة الطلبيات والعينات" badge={c && (c.overdue > 0 || awaiting > 0) ? { text: 'يوجد ما يحتاج متابعة', tone: 'bad' } : undefined}>
+    {!rep ? <p className="cx-muted text-xs">جارٍ التحميل…</p> : <div className="cx-grid">
+      <Tile label="بنود متأخرة" href="/orders" value={c!.overdue} tone={c!.overdue ? 'bad' : 'neutral'} />
+      <Tile label="قد تتأخر" href="/orders" value={c!.atRisk} tone={c!.atRisk ? 'warn' : 'neutral'} />
+      <Tile label="تحتاج تصنيعاً" href="/orders" value={c!.needsManufacture} />
+      <Tile label="جاهزة جزئياً" href="/orders" value={c!.partlyReady} />
+      <Tile label="خارج السماحية" href="/orders" value={c!.outOfTolerance} tone={c!.outOfTolerance ? 'warn' : 'neutral'} />
+      <Tile label="طلبيات بانتظار مراجعة المرش" href="/orders" value={awaiting} tone={awaiting ? 'warn' : 'neutral'} />
+      <Tile label="بانتظار اعتماد عينة" href="/samples" value={c!.awaitingSample} />
+      <Tile label="عينات قيد العمل" href="/samples" value={pendingSamples} />
+    </div>}
+  </Section>;
 }

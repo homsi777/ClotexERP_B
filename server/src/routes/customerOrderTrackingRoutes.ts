@@ -155,6 +155,14 @@ export const customerOrderTrackingRoutes: FastifyPluginAsync = async (app) => {
     if (!b.success || !z.string().uuid().safeParse(lineId).success) return sendError(reply, 400, 'الكمية والسبب إلزاميان', 'VALIDATION');
     return guarded(reply, (db) => adjustLineCancelledQty(db, req.user!, lineId, b.data), true);
   });
+  app.get('/customer-tolerance/:customerId', async (req, reply) => {
+    const { customerId } = req.params as { customerId: string };
+    if (!z.string().uuid().safeParse(customerId).success) return sendError(reply, 400, 'معرّف غير صالح', 'VALIDATION');
+    return guarded(reply, async (db) => {
+      const r = await db.query('SELECT order_tolerance_pct FROM customers WHERE company_id=$1 AND id=$2', [req.user!.companyId, customerId]);
+      return { pct: r.rows[0]?.order_tolerance_pct == null ? null : Number(r.rows[0].order_tolerance_pct) };
+    }, false);
+  });
   app.post('/customer-tolerance/:customerId', async (req, reply) => {
     const { customerId } = req.params as { customerId: string };
     const b = z.object({ pct: z.number().min(0).max(50).nullable() }).safeParse(req.body ?? {});

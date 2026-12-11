@@ -97,3 +97,4 @@ export const unlinkRawRoll = (lineId: string, rollId: string) => apiFetch<{ ok: 
 
 export const cancelLineQty = (lineId: string, qty: number, reason: string, restore = false) => apiFetch<{ ok: boolean }>(`/api/customer-orders/tracking/lines/${lineId}/cancel-qty`, { method: 'POST', body: JSON.stringify({ qty, reason, restore }) });
 export const setCustomerOrderTolerance = (customerId: string, pct: number | null) => apiFetch<{ ok: boolean }>(`/api/customer-orders/customer-tolerance/${customerId}`, { method: 'POST', body: JSON.stringify({ pct }) });
+export const fetchCustomerOrderTolerance = (customerId: string) => apiFetch<{ ok: boolean; data: { pct: number | null } }>(`/api/customer-orders/customer-tolerance/${customerId}`).then((r) => r.data.pct);

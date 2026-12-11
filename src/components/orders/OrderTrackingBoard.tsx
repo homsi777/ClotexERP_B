@@ -5,6 +5,7 @@ import { useToast } from '../NonBlockingToast';
 import { OrderRawLinkDialog } from './OrderRawLinkDialog';
 import { OrderMurashQueue } from './OrderMurashQueue';
 import { cancelLineQty } from '../../lib/api/orderTrackingApi';
+import { getStoredToken } from '../../lib/api/client';
 import { requestTrialSample } from '../../lib/api/samplesApi';
 import {
   PRIORITY_LABELS, STAGE_LABELS, TRACKING_PRIORITIES, TRACKING_STAGES, fetchOrderLineTrackingLog, fetchOrderTracking,
@@ -22,6 +23,43 @@ const EXPORT_COLS: ExportCol[] = [
   { key: 'agreed', label: 'موعد التسليم', get: (r) => r.agreedDeliveryDate ?? '' }, { key: 'expected', label: 'الجاهزية المتوقعة', get: (r) => r.expectedReadyDate ?? '' },
   { key: 'follow', label: 'المسؤول', get: (r) => r.followUpName ?? '' }, { key: 'note', label: 'ملاحظات', get: (r) => r.note ?? '' },
 ];
+type TableCol = { key: string; label: string; td: (r: TrackingRow) => React.ReactNode };
+const TABLE_COLS: TableCol[] = [
+  { key: 'order', label: 'الطلبية', td: (r) => (<td className="whitespace-nowrap px-2 py-1.5 font-medium">{r.orderNo}<div className="text-[10px] text-slate-400">بند {r.lineNo} · {r.orderDate}</div></td>) },
+  { key: 'customer', label: 'العميل', td: (r) => (<td className="px-2 py-1.5">{r.customerName}</td>) },
+  { key: 'material', label: 'الخامة', td: (r) => (<td className="px-2 py-1.5">{r.materialName}{r.sampleRef && <div className="text-[10px] text-indigo-600">عينة {r.sampleRef}</div>}{r.awaitingSample && <div className="text-[10px] font-bold text-amber-700">بانتظار اعتماد عينة {r.awaitingSample.sampleNo}</div>}</td>) },
+  { key: 'design', label: 'الدسان', td: (r) => (<td className="px-2 py-1.5">{r.designCode || '—'}</td>) },
+  { key: 'color', label: 'اللون', td: (r) => (<td className="px-2 py-1.5">{r.colorName || '—'}{r.colorCode ? <span className="mr-1 text-xs text-slate-400">({r.colorCode})</span> : null}</td>) },
+  { key: 'ordered', label: 'المطلوب', td: (r) => (<td className="px-2 py-1.5 font-semibold">{fmt(r.ordered)} {unitLabel(r.unit)}</td>) },
+  { key: 'stock', label: 'من المخزون', td: (r) => (<td className="px-2 py-1.5">{fmt(r.stockQty)}</td>) },
+  { key: 'manu', label: 'للتصنيع', td: (r) => (<td className="px-2 py-1.5">{fmt(r.manufactureQty)}</td>) },
+  { key: 'unassigned', label: 'غير موزّع', td: (r) => (<td className={`px-2 py-1.5 ${r.unassigned > 0.0005 ? 'text-amber-700 font-semibold' : 'text-slate-400'}`}>{fmt(r.unassigned)}</td>) },
+  { key: 'reserved', label: 'المحجوز', td: (r) => (<td className={`px-2 py-1.5 ${r.outOfTolerance ? 'font-bold text-rose-700' : ''}`} title={r.outOfTolerance ? 'خارج السماحية — يحتاج اعتماداً' : r.reservedDiff > 0 ? 'زيادة ضمن السماحية' : ''}>{fmt(r.reserved)}{r.rawLinked > 0.0005 && <div className="text-[10px] text-slate-500">خام مربوط {fmt(r.rawLinked)}</div>}{r.reservedDiff > 0.0005 && <span className="mr-1 text-[10px]">(+{fmt(r.reservedDiff)})</span>}</td>) },
+  { key: 'delivered', label: 'المسلّم*', td: (r) => (<td className="px-2 py-1.5">{fmt(r.delivered)}</td>) },
+  { key: 'remDel', label: 'المتبقي للتسليم', td: (r) => (<td className="px-2 py-1.5">{fmt(r.remainingDelivery)}</td>) },
+  { key: 'remSup', label: 'المتبقي للتأمين', td: (r) => (<td className="px-2 py-1.5">{fmt(r.remainingSupply)}</td>) },
+  { key: 'stage', label: 'المرحلة', td: (r) => (<td className="whitespace-nowrap px-2 py-1.5">{STAGE_LABELS[r.stage]}{r.stage !== 'NONE' && <span className="mr-1 text-[10px] text-slate-400">{r.stageConfirmed ? '(مؤكدة)' : '(يدوية)'}</span>}</td>) },
+  { key: 'priority', label: 'الأولوية', td: (r) => (<td className={`px-2 py-1.5 ${r.priority === 'URGENT' ? 'font-bold text-rose-700' : ''}`}>{PRIORITY_LABELS[r.priority]}</td>) },
+  { key: 'agreed', label: 'موعد التسليم', td: (r) => (<td className="whitespace-nowrap px-2 py-1.5">{r.agreedDeliveryDate ?? '—'}{r.overdue && <span className="mr-1 text-rose-700">متأخرة</span>}</td>) },
+  { key: 'expected', label: 'الجاهزية المتوقعة', td: (r) => (<td className="whitespace-nowrap px-2 py-1.5">{r.expectedReadyDate ?? '—'}{r.atRisk && <span className="mr-1 text-amber-700">قد تتأخر</span>}</td>) },
+  { key: 'follow', label: 'المسؤول', td: (r) => (<td className="px-2 py-1.5">{r.followUpName ?? '—'}</td>) },
+];
+const decodeUid = (): string => { try { const t = getStoredToken(); return t ? String(JSON.parse(atob(t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub ?? 'anon') : 'anon'; } catch { return 'anon'; } };
+const TABLE_KEY = () => `clotex.orderTracking.tableCols.v1.${decodeUid()}`;
+/** ترتيب/إخفاء أعمدة الجدول لكل مستخدم (محفوظ في هذا المتصفح باسم المستخدم). */
+const loadTableCols = (): Array<{ key: string; on: boolean }> => {
+  const base = TABLE_COLS.map((c) => ({ key: c.key, on: true }));
+  try {
+    const v = JSON.parse(localStorage.getItem(TABLE_KEY()) ?? 'null');
+    if (Array.isArray(v)) {
+      const seen = new Set<string>(); const out: Array<{ key: string; on: boolean }> = [];
+      for (const x of v) if (x && TABLE_COLS.some((c) => c.key === x.key) && !seen.has(x.key)) { seen.add(x.key); out.push({ key: x.key, on: x.on !== false }); }
+      for (const b of base) if (!seen.has(b.key)) out.push(b);
+      return out;
+    }
+  } catch { /* noop */ }
+  return base;
+};
 const EXPORT_KEY = 'clotex.orderTracking.exportCols.v1';
 const loadCols = (): string[] => { try { const v = JSON.parse(localStorage.getItem(EXPORT_KEY) ?? 'null'); if (Array.isArray(v)) return v; } catch { /* noop */ } return EXPORT_COLS.map((c) => c.key); };
 
@@ -62,6 +100,10 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
   const [exportOpen, setExportOpen] = useState(false);
   const [rawFor, setRawFor] = useState<TrackingRow | null>(null);
   const [cols, setCols] = useState<string[]>(loadCols);
+  const [allCols, setAllCols] = useState(loadTableCols);
+  const [colsOpen, setColsOpen] = useState(false);
+  const tableCols = useMemo(() => allCols.filter((c) => c.on), [allCols]);
+  const saveAllCols = (next: Array<{ key: string; on: boolean }>) => { setAllCols(next); try { localStorage.setItem(TABLE_KEY(), JSON.stringify(next)); } catch { /* noop */ } };
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
   const filters = useMemo<TrackingFilters>(() => ({
@@ -116,39 +158,38 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
           {TRACKING_PRIORITIES.map((s) => <option key={s} value={s}>{PRIORITY_LABELS[s]}</option>)}
         </select>
         <span className="text-xs text-slate-500">{loading ? 'جارٍ التحميل…' : `${total} بند`}</span>
-        <button type="button" data-testid="export-btn" onClick={() => setExportOpen(true)} className="mr-auto flex items-center gap-1 rounded-lg border px-3 py-2 text-sm"><Download className="h-4 w-4" />تصدير / طباعة</button>
+        <button type="button" data-testid="cols-btn" onClick={() => setColsOpen((v) => !v)} className="mr-auto flex items-center gap-1 rounded-lg border px-3 py-2 text-sm">الأعمدة</button>
+        <button type="button" data-testid="export-btn" onClick={() => setExportOpen(true)} className="flex items-center gap-1 rounded-lg border px-3 py-2 text-sm"><Download className="h-4 w-4" />تصدير / طباعة</button>
       </div>
 
+      {colsOpen && (
+        <div data-testid="cols-panel" className="rounded-xl border border-slate-200 bg-white p-3 text-sm">
+          <div className="mb-2 flex items-center justify-between"><b>أعمدة الجدول (يُحفظ لحسابك)</b>
+            <button type="button" className="text-xs text-indigo-700" onClick={() => saveAllCols(TABLE_COLS.map((c) => ({ key: c.key, on: true })))}>استعادة الافتراضي</button></div>
+          <div className="grid grid-cols-2 gap-1 md:grid-cols-3">
+            {allCols.map((c, i) => (
+              <div key={c.key} className="flex items-center gap-1 rounded border border-slate-100 px-2 py-1">
+                <input type="checkbox" checked={c.on} onChange={(e) => saveAllCols(allCols.map((x) => (x.key === c.key ? { ...x, on: e.target.checked } : x)))} />
+                <span className="flex-1">{TABLE_COLS.find((t) => t.key === c.key)!.label}</span>
+                <button type="button" disabled={i === 0} className="px-1 disabled:opacity-30" onClick={() => { const n = [...allCols]; [n[i - 1], n[i]] = [n[i], n[i - 1]]; saveAllCols(n); }}>▲</button>
+                <button type="button" disabled={i === allCols.length - 1} className="px-1 disabled:opacity-30" onClick={() => { const n = [...allCols]; [n[i + 1], n[i]] = [n[i], n[i + 1]]; saveAllCols(n); }}>▼</button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="overflow-auto rounded-xl border border-slate-200 bg-white">
         <table className="min-w-[1500px] w-full text-sm">
           <thead className="sticky top-0 bg-slate-50 text-xs text-slate-600">
             <tr>
-              {['الطلبية', 'العميل', 'الخامة', 'الدسان', 'اللون', 'المطلوب', 'من المخزون', 'للتصنيع', 'غير موزّع', 'المحجوز', 'المسلّم*', 'المتبقي للتسليم', 'المتبقي للتأمين', 'المرحلة', 'الأولوية', 'موعد التسليم', 'الجاهزية المتوقعة', 'المسؤول', ''].map((h) => (
-                <th key={h} className="whitespace-nowrap px-2 py-2 text-right font-semibold">{h}</th>
-              ))}
+              {tableCols.map((c) => <th key={c.key} className="whitespace-nowrap px-2 py-2 text-right font-semibold">{TABLE_COLS.find((t) => t.key === c.key)!.label}</th>)}
+              <th className="px-2 py-2" />
             </tr>
           </thead>
           <tbody>
             {rows.map((r) => (
               <tr key={r.lineId} className={`border-t border-slate-100 ${r.overdue ? 'bg-rose-50/60' : r.atRisk ? 'bg-amber-50/60' : ''}`}>
-                <td className="whitespace-nowrap px-2 py-1.5 font-medium">{r.orderNo}<div className="text-[10px] text-slate-400">بند {r.lineNo} · {r.orderDate}</div></td>
-                <td className="px-2 py-1.5">{r.customerName}</td>
-                <td className="px-2 py-1.5">{r.materialName}{r.sampleRef && <div className="text-[10px] text-indigo-600">عينة {r.sampleRef}</div>}{r.awaitingSample && <div className="text-[10px] font-bold text-amber-700">بانتظار اعتماد عينة {r.awaitingSample.sampleNo}</div>}</td>
-                <td className="px-2 py-1.5">{r.designCode || '—'}</td>
-                <td className="px-2 py-1.5">{r.colorName || '—'}{r.colorCode ? <span className="mr-1 text-xs text-slate-400">({r.colorCode})</span> : null}</td>
-                <td className="px-2 py-1.5 font-semibold">{fmt(r.ordered)} {unitLabel(r.unit)}</td>
-                <td className="px-2 py-1.5">{fmt(r.stockQty)}</td>
-                <td className="px-2 py-1.5">{fmt(r.manufactureQty)}</td>
-                <td className={`px-2 py-1.5 ${r.unassigned > 0.0005 ? 'text-amber-700 font-semibold' : 'text-slate-400'}`}>{fmt(r.unassigned)}</td>
-                <td className={`px-2 py-1.5 ${r.outOfTolerance ? 'font-bold text-rose-700' : ''}`} title={r.outOfTolerance ? 'خارج السماحية — يحتاج اعتماداً' : r.reservedDiff > 0 ? 'زيادة ضمن السماحية' : ''}>{fmt(r.reserved)}{r.rawLinked > 0.0005 && <div className="text-[10px] text-slate-500">خام مربوط {fmt(r.rawLinked)}</div>}{r.reservedDiff > 0.0005 && <span className="mr-1 text-[10px]">(+{fmt(r.reservedDiff)})</span>}</td>
-                <td className="px-2 py-1.5">{fmt(r.delivered)}</td>
-                <td className="px-2 py-1.5">{fmt(r.remainingDelivery)}</td>
-                <td className="px-2 py-1.5">{fmt(r.remainingSupply)}</td>
-                <td className="whitespace-nowrap px-2 py-1.5">{STAGE_LABELS[r.stage]}{r.stage !== 'NONE' && <span className="mr-1 text-[10px] text-slate-400">{r.stageConfirmed ? '(مؤكدة)' : '(يدوية)'}</span>}</td>
-                <td className={`px-2 py-1.5 ${r.priority === 'URGENT' ? 'font-bold text-rose-700' : ''}`}>{PRIORITY_LABELS[r.priority]}</td>
-                <td className="whitespace-nowrap px-2 py-1.5">{r.agreedDeliveryDate ?? '—'}{r.overdue && <span className="mr-1 text-rose-700">متأخرة</span>}</td>
-                <td className="whitespace-nowrap px-2 py-1.5">{r.expectedReadyDate ?? '—'}{r.atRisk && <span className="mr-1 text-amber-700">قد تتأخر</span>}</td>
-                <td className="px-2 py-1.5">{r.followUpName ?? '—'}</td>
+                {tableCols.map((c) => <React.Fragment key={c.key}>{TABLE_COLS.find((t) => t.key === c.key)!.td(r)}</React.Fragment>)}
                 <td className="whitespace-nowrap px-2 py-1.5">
                   <button type="button" title="فتح الطلبية" onClick={() => onOpenOrder?.(r.orderId)} className="p-1 text-slate-500 hover:text-indigo-700"><Eye className="h-4 w-4" /></button>
                   <button type="button" title="سجل التعديلات" onClick={() => setLogFor(r)} className="p-1 text-slate-500 hover:text-indigo-700"><History className="h-4 w-4" /></button>
@@ -168,7 +209,7 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
                 </td>
               </tr>
             ))}
-            {!rows.length && !loading && <tr><td colSpan={19} className="px-3 py-8 text-center text-slate-400">لا توجد بنود مطابقة</td></tr>}
+            {!rows.length && !loading && <tr><td colSpan={tableCols.length + 1} className="px-3 py-8 text-center text-slate-400">لا توجد بنود مطابقة</td></tr>}
           </tbody>
         </table>
       </div>

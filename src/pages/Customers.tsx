@@ -45,6 +45,7 @@ import { WhatsAppButton } from '../components/customers/WhatsAppButton';
 import { CustomerCategoriesModal } from '../components/customers/CustomerCategoriesModal';
 import { CustomerBulkClassifyModal } from '../components/customers/CustomerBulkClassifyModal';
 import { CustomerRegisterPrintModal } from '../components/customers/CustomerRegisterPrintModal';
+import { CustomerOrderToleranceField } from '../components/customers/CustomerOrderToleranceField';
 import { CustomerFileModal } from '../components/customers/CustomerFileModal';
 
 const emptyForm = (): CustomerPayload => ({
@@ -1062,6 +1063,7 @@ export const Customers = () => {
                 <textarea rows={2} value={form.notes || ''} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none resize-none" />
               </div>
+              {editTarget && <CustomerOrderToleranceField customerId={editTarget.id} />}
               <div data-testid="form-categories">
                 <label className="block text-sm font-medium text-slate-700 mb-1">التصنيف (واحد أو أكثر — اختياري)</label>
                 <div className="flex flex-wrap gap-2">
