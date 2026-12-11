@@ -8,7 +8,7 @@ import { linkRaw, rawCandidates, unlinkRaw } from '../services/orderRawLinkServi
 import { murashAction, murashOrders } from '../services/orderMurashService.js';
 import { orderReportSummary } from '../services/orderReportService.js';
 import { orderArrivals } from '../services/orderArrivalService.js';
-import { lineExternalJobs, adjustLineCancelledQty, setCustomerTolerance, closeLineRemainder, listOrderLineTracking, orderLineTrackingLog, updateOrderLineTracking, STAGES, PRIORITIES } from '../services/customerOrderTrackingService.js';
+import { confirmLineDelivery, voidLineDelivery, lineDeliveries, lineExternalJobs, adjustLineCancelledQty, setCustomerTolerance, closeLineRemainder, listOrderLineTracking, orderLineTrackingLog, updateOrderLineTracking, STAGES, PRIORITIES } from '../services/customerOrderTrackingService.js';
 
 const bool = z.preprocess((v) => v === 'true' || v === '1' || v === true, z.boolean());
 const querySchema = z.object({
@@ -159,6 +159,23 @@ export const customerOrderTrackingRoutes: FastifyPluginAsync = async (app) => {
     const { lineId } = req.params as { lineId: string };
     if (!z.string().uuid().safeParse(lineId).success) return sendError(reply, 400, 'معرّف غير صالح', 'VALIDATION');
     return guarded(reply, (db) => lineExternalJobs(db, req.user!, lineId), false);
+  });
+  app.get('/tracking/lines/:lineId/deliveries', async (req, reply) => {
+    const { lineId } = req.params as { lineId: string };
+    if (!z.string().uuid().safeParse(lineId).success) return sendError(reply, 400, 'معرّف غير صالح', 'VALIDATION');
+    return guarded(reply, (db) => lineDeliveries(db, req.user!, lineId), false);
+  });
+  app.post('/tracking/lines/:lineId/deliveries', async (req, reply) => {
+    const { lineId } = req.params as { lineId: string };
+    const b = z.object({ qty: z.number().positive(), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), note: z.string().max(500).optional() }).safeParse(req.body ?? {});
+    if (!b.success || !z.string().uuid().safeParse(lineId).success) return sendError(reply, 400, 'الكمية إلزامية', 'VALIDATION');
+    return guarded(reply, (db) => confirmLineDelivery(db, req.user!, lineId, b.data), true);
+  });
+  app.post('/tracking/deliveries/:id/void', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const b = z.object({ reason: z.string().trim().min(3).max(500) }).safeParse(req.body ?? {});
+    if (!b.success || !z.string().uuid().safeParse(id).success) return sendError(reply, 400, 'السبب إلزامي', 'VALIDATION');
+    return guarded(reply, (db) => voidLineDelivery(db, req.user!, id, b.data.reason), true);
   });
   app.get('/customer-tolerance/:customerId', async (req, reply) => {
     const { customerId } = req.params as { customerId: string };

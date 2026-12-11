@@ -136,6 +136,19 @@ test('order line tracking: split, stage, dates log, reserved qty, prices hidden,
     assert.equal(gt.statusCode, 200); assert.equal(gt.json().data.pct, 4);
     const ex = await wkc('GET', `/api/customer-orders/tracking/lines/${l1}/external-jobs`);
     assert.equal(ex.statusCode, 200); assert.deepEqual(ex.json().data.rows, []);
+    // إثبات تسليم مستقل: لا يغيّر المسلّم المحاسبي، ويظهر كفرق بلا فاتورة، ولا يتجاوز المسموح، ويُلغى بسبب
+    const DC = (body: unknown) => wkc('POST', `/api/customer-orders/tracking/lines/${l1}/deliveries`, body);
+    const dRes = await DC({ qty: 300, note: 'استلمها العميل' });
+    assert.equal(dRes.statusCode, 200);
+    assert.equal((await DC({ qty: 5000 })).statusCode, 409, 'يتجاوز المسموح');
+    let d1 = ((await wkc('GET', '/api/customer-orders/tracking')).json().data.rows as any[]).find((r) => r.lineId === l1);
+    assert.equal(d1.deliveredConfirmed, 300); assert.equal(d1.delivered, 0); assert.equal(d1.deliveredNotInvoiced, 300);
+    const dId = dRes.json().data.id as string;
+    assert.equal((await wkc('POST', `/api/customer-orders/tracking/deliveries/${dId}/void`, {})).statusCode, 400, 'السبب إلزامي');
+    assert.equal((await wkc('POST', `/api/customer-orders/tracking/deliveries/${dId}/void`, { reason: 'إدخال خاطئ' })).statusCode, 200);
+    d1 = ((await wkc('GET', '/api/customer-orders/tracking')).json().data.rows as any[]).find((r) => r.lineId === l1);
+    assert.equal(d1.deliveredConfirmed, 0);
+    assert.equal((await wkc('GET', `/api/customer-orders/tracking/lines/${l1}/deliveries`)).json().data.length, 1);
     // إغلاق الطلبية يمنع التعديل
     await q("UPDATE customer_orders SET status='cancelled' WHERE id=$1", [order]);
     assert.equal((await wkc('PUT', `/api/customer-orders/tracking/lines/${l1}`, { priority: 'LOW' })).statusCode, 409);

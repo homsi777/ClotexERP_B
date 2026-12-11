@@ -58,7 +58,8 @@ export async function listOrderLineTracking(db: PoolClient, user: JwtPayload, f:
              sm.sample_no, t.sample_version_no, aw.sample_no AS awaiting_sample_no, aw.status AS awaiting_sample_status,
              rawl.q AS raw_linked,
              res.q AS reserved,
-             del.q AS delivered
+             del.q AS delivered,
+             dc.q AS delivered_confirmed
         FROM customer_order_lines l
         JOIN customer_orders o ON o.id=l.order_id AND o.company_id=l.company_id
         JOIN customers c ON c.id=o.customer_id
@@ -92,6 +93,7 @@ export async function listOrderLineTracking(db: PoolClient, user: JwtPayload, f:
             FROM sales_invoice_lines sil JOIN sales_invoices si ON si.id=sil.invoice_id AND si.company_id=sil.company_id
            WHERE sil.company_id=l.company_id AND sil.customer_order_line_id=l.id AND si.document_status='CONFIRMED'
         ) del ON true
+        LEFT JOIN LATERAL (SELECT COALESCE(SUM(qty),0)::float AS q FROM customer_order_delivery_confirmations d WHERE d.company_id=l.company_id AND d.line_id=l.id AND d.voided_at IS NULL) dc ON true
        WHERE ${where.join(' AND ')}
     ), calc AS (
       SELECT b.*, GREATEST(0, b.ordered-b.cancelled_qty-b.delivered) AS remaining_delivery,
@@ -125,6 +127,8 @@ export async function listOrderLineTracking(db: PoolClient, user: JwtPayload, f:
       outOfTolerance: r.reserved + r.delivered > Math.max(0, r.ordered - r.cancelled_qty) * (1 + r.tolerance_pct / 100) + EPS,
       // الفاتورة المعتمدة هي المصدر الوحيد الحالي للتسليم؛ لا يوجد إثبات تسليم مستقل بعد (يُذكر صراحة في الواجهة)
       invoiced: r.delivered, delivered: r.delivered, deliveredBasis: 'CONFIRMED_INVOICE',
+      // إثبات التسليم المستقل: لا يغيّر «المسلّم» المحاسبي؛ الفرق = مسلّم فعلياً بلا فاتورة بعد
+      deliveredConfirmed: r.delivered_confirmed, deliveredNotInvoiced: Math.max(0, Math.round((r.delivered_confirmed - r.delivered) * 1000) / 1000),
       remainingDelivery: r.remaining_delivery, remainingSupply: r.remaining_supply,
       stage: r.stage, stageConfirmed: r.stage_confirmed, priority: r.priority,
       agreedDeliveryDate: r.agreed_delivery_date, expectedReadyDate: r.expected_ready_date, actualReadyDate: r.actual_ready_date,
@@ -311,4 +315,36 @@ export async function lineExternalJobs(db: PoolClient, user: JwtPayload, lineId:
       ORDER BY j.sent_date DESC, j.job_no DESC, l.created_at`, [user.companyId, lineId]);
   const rows = r.rows;
   return { rows, sentM: rows.filter((x) => x.lineStatus !== 'CANCELLED').reduce((a, x) => a + (x.sentM ?? 0), 0), receivedM: rows.reduce((a, x) => a + (x.receivedM ?? 0), 0) };
+}
+
+/** إثبات تسليم مستقل عن الفاتورة. لا حركة مخزون ولا قيد. الكمية لا تتجاوز المسموح (المطلوب − الملغى + السماحية). */
+export async function confirmLineDelivery(db: PoolClient, user: JwtPayload, lineId: string, input: { qty: number; date?: string; note?: string }) {
+  if (!(input.qty > 0)) fail('الكمية يجب أن تكون أكبر من صفر');
+  const company = user.companyId;
+  const line = (await db.query('SELECT l.id,l.order_id,o.status FROM customer_order_lines l JOIN customer_orders o ON o.id=l.order_id AND o.company_id=l.company_id WHERE l.company_id=$1 AND l.id=$2', [company, lineId])).rows[0];
+  if (!line) return fail('البند غير موجود', 'NOT_FOUND');
+  await db.query('SELECT id FROM customer_orders WHERE company_id=$1 AND id=$2 FOR UPDATE', [company, line.order_id]);
+  if (['draft', 'cancelled'].includes(line.status)) fail('الطلبية غير مفتوحة للتسليم', 'CONFLICT');
+  const row = (await listOrderLineTracking(db, { ...user, role: 'admin' } as JwtPayload, { includeClosed: true, limit: 1000 })).rows.find((r) => r.lineId === lineId);
+  if (!row) return fail('البند غير موجود', 'NOT_FOUND');
+  const allowed = Math.max(0, (row.ordered as number) - (row.cancelledQty as number)) * (1 + (row.tolerancePct as number) / 100);
+  if ((row.deliveredConfirmed as number) + input.qty > allowed + EPS) fail('إجمالي التسليم المؤكد يتجاوز المسموح (المطلوب + السماحية)', 'CONFLICT');
+  const r = await db.query(`INSERT INTO customer_order_delivery_confirmations(company_id,order_id,line_id,qty,delivered_on,note,confirmed_by_user_id)
+      VALUES($1,$2,$3,$4,COALESCE($5::date,current_date),$6,$7) RETURNING id`, [company, line.order_id, lineId, input.qty, input.date ?? null, input.note?.trim() || null, user.sub]);
+  await db.query(`INSERT INTO audit_logs(company_id,user_id,action,entity_type,entity_id,details) VALUES($1,$2,'ORDER_DELIVERY_CONFIRMED','customer_order',$3,$4::jsonb)`,
+    [company, user.sub, line.order_id, JSON.stringify({ lineId, qty: input.qty, date: input.date ?? null })]);
+  return { id: r.rows[0].id as string };
+}
+
+export async function voidLineDelivery(db: PoolClient, user: JwtPayload, id: string, reason: string) {
+  if (!reason?.trim()) fail('سبب الإلغاء إلزامي');
+  const r = await db.query(`UPDATE customer_order_delivery_confirmations SET voided_at=now(),voided_by_user_id=$3,void_reason=$4 WHERE company_id=$1 AND id=$2 AND voided_at IS NULL RETURNING order_id,line_id,qty`, [user.companyId, id, user.sub, reason.trim()]);
+  if (!r.rows.length) return fail('الإثبات غير موجود أو ملغى مسبقاً', 'NOT_FOUND');
+  await db.query(`INSERT INTO audit_logs(company_id,user_id,action,entity_type,entity_id,details) VALUES($1,$2,'ORDER_DELIVERY_VOIDED','customer_order',$3,$4::jsonb)`,
+    [user.companyId, user.sub, r.rows[0].order_id, JSON.stringify({ lineId: r.rows[0].line_id, qty: Number(r.rows[0].qty), reason: reason.trim() })]);
+}
+
+export async function lineDeliveries(db: PoolClient, user: JwtPayload, lineId: string) {
+  return (await db.query(`SELECT d.id,d.qty::float AS qty,d.delivered_on::text AS "deliveredOn",d.note,d.created_at AS "createdAt",COALESCE(u.full_name,u.username) AS "by",d.voided_at IS NOT NULL AS voided,d.void_reason AS "voidReason"
+      FROM customer_order_delivery_confirmations d LEFT JOIN users u ON u.id=d.confirmed_by_user_id WHERE d.company_id=$1 AND d.line_id=$2 ORDER BY d.created_at DESC`, [user.companyId, lineId])).rows;
 }
