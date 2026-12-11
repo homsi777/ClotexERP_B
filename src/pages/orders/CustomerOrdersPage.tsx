@@ -1,4 +1,5 @@
 import { DateInput } from '../../components/common/DateInput';
+import { murashOrderAction } from '../../lib/api/orderTrackingApi';
 import { listOrderMetadataOptions, type OrderMetadataOptions } from '../../lib/api/customerOrdersApi';
 import { sampleStatusLabels } from '../../lib/customerOrderMetadata';
 import {OrderNotificationRouting} from '../../components/orders/OrderNotificationRouting';
@@ -186,6 +187,7 @@ export function CustomerOrdersPage() {
         advancePayment: payload.advancePayment,
       });
       if(payload.status!=='draft')await updateCustomerOrderStatusApi(created.id,'pending_supply');
+      if(payload.status!=='draft'&&payload.followMeta)await murashOrderAction(created.id,{action:'meta',...payload.followMeta}).catch(()=>undefined);
       const saved=payload.status==='draft'?created:await getCustomerOrderApi(created.id);
       setCustomerOrders((rows) => [saved, ...rows]);
       return { cartelaDraftsCreated };
@@ -217,6 +219,7 @@ export function CustomerOrdersPage() {
         ...(payload.orderNumber ? { orderNumber: payload.orderNumber } : {}),
       });
       if(editingOrder.status==='draft'&&payload.status!=='draft')await updateCustomerOrderStatusApi(updated.id,'pending_supply');
+      if(payload.status!=='draft'&&payload.followMeta)await murashOrderAction(updated.id,{action:'meta',...payload.followMeta}).catch(()=>undefined);
       const saved=editingOrder.status==='draft'&&payload.status!=='draft'?await getCustomerOrderApi(updated.id):updated;
       setCustomerOrders((rows) => rows.map((row) => (row.id === saved.id ? saved : row)));
       setDetailOrder((row) => (row?.id === saved.id ? saved : row));

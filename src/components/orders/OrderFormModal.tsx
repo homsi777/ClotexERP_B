@@ -39,7 +39,9 @@ import { useToast } from '../NonBlockingToast';
 import { useDefaultCurrency, savePreferredCurrency } from '../../hooks/useDefaultCurrency';
 import { usePermissions } from '../../hooks/usePermissions';
 
+export interface OrderFollowMeta { deliveryMode?: 'PARTIAL_OK' | 'FULL_ONLY'; priority?: 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT'; tolerancePct?: number | null }
 export interface OrderFormSubmitPayload extends CustomerOrderMetadata {
+  followMeta?: OrderFollowMeta;
   orderNumber?: string;
   date: string;
   customerId: string;
@@ -307,6 +309,9 @@ export function OrderFormModal({
   const [templateId, setTemplateId] = useState<string | undefined>(undefined);
   const [items, setItems] = useState<FormLine[]>([emptyLine()]);
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [fmDelivery, setFmDelivery] = useState('');
+  const [fmPriority, setFmPriority] = useState('');
+  const [fmTol, setFmTol] = useState('');
   const addBulkLines = (rows: BulkLine[]) => {
     const made = rows.map((r) => syncLineQuantities({
       ...emptyLine(), materialName: r.materialName, dsamNumber: r.dsamNumber, fabricCode: r.dsamNumber,
@@ -672,6 +677,7 @@ export function OrderFormModal({
       expectedDate: expectedDate.trim() || undefined,
       templateId: templateId || undefined,
       advancePayment: advancePayment.trim() ? Number(advancePayment) || undefined : undefined,
+      followMeta: (fmDelivery || fmPriority || fmTol.trim()) ? { deliveryMode: (fmDelivery || undefined) as OrderFollowMeta['deliveryMode'], priority: (fmPriority || undefined) as OrderFollowMeta['priority'], ...(fmTol.trim() ? { tolerancePct: Number(fmTol) } : {}) } : undefined,
     };
   };
 
@@ -706,6 +712,7 @@ export function OrderFormModal({
           message: t('toast.cartelaDraftsCreated', { count: draftsCreated }),
         });
       }
+      setFmDelivery(''); setFmPriority(''); setFmTol('');
       onClose();
     } catch (e) {
       showToast({
@@ -976,6 +983,21 @@ export function OrderFormModal({
               </select>
             </div>
           </div>
+
+          <details data-testid="order-follow-meta" className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-sm">
+            <summary className="cursor-pointer font-bold text-slate-700">المتابعة والتسليم (اختياري — يُطبَّق عند الحفظ النهائي)</summary>
+            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <label className="space-y-1"><span className="text-xs font-bold text-slate-700">نمط التسليم</span>
+                <select className="w-full rounded-lg border bg-white px-3 py-2 text-sm" value={fmDelivery} onChange={(e) => setFmDelivery(e.target.value)}>
+                  <option value="">(افتراضي)</option><option value="PARTIAL_OK">يسمح بالتسليم الجزئي</option><option value="FULL_ONLY">تسليم كامل فقط</option></select></label>
+              <label className="space-y-1"><span className="text-xs font-bold text-slate-700">أولوية الطلبية</span>
+                <select className="w-full rounded-lg border bg-white px-3 py-2 text-sm" value={fmPriority} onChange={(e) => setFmPriority(e.target.value)}>
+                  <option value="">(عادية)</option><option value="LOW">منخفضة</option><option value="HIGH">عالية</option><option value="URGENT">عاجلة</option></select></label>
+              <label className="space-y-1"><span className="text-xs font-bold text-slate-700">سماحية الكمية % (± — فارغ = حسب العميل)</span>
+                <input className="w-full rounded-lg border bg-white px-3 py-2 text-sm" type="number" min="0" max="50" step="0.5" value={fmTol} onChange={(e) => setFmTol(e.target.value)} /></label>
+            </div>
+            <p className="mt-2 text-xs text-slate-500">مسؤول المتابعة (المرش) يُحدَّد من حقل «المتابع» أعلاه. الباقي يمكن تعديله لاحقاً من قائمة المرش.</p>
+          </details>
 
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
