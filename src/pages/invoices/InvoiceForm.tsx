@@ -2128,8 +2128,8 @@ export const InvoiceForm = () => {
       ? t('validation.kgPriceRequired')
       : t('validation.meterPriceRequired');
 
-  const handleImportCustomerOrder = async () => {
-    const orderNo = importOrderInput.trim();
+  const handleImportCustomerOrder = async (override?: string) => {
+    const orderNo = (override ?? importOrderInput).trim();
     if (!orderNo) {
       showToast({ type: 'warning', message: t('orderImport.emptyInput') });
       return;
@@ -2194,6 +2194,18 @@ export const InvoiceForm = () => {
       setImportOrderBusy(false);
     }
   };
+
+  // فتح مسودة فاتورة مبيعات من شاشة الطلبيات: /invoices/sales/new?fromOrder=<رقم الطلبية> (يستورد بنود المتبقي؛ يبقى مسودة حتى الحفظ)
+  const fromOrderDone = useRef(false);
+  useEffect(() => {
+    if (fromOrderDone.current || !isSales || routeInvoiceId) return;
+    const q = new URLSearchParams(location.search).get('fromOrder')?.replace(/\D/g, '');
+    if (!q) return;
+    fromOrderDone.current = true;
+    setImportOrderInput(q);
+    void handleImportCustomerOrder(q);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSales, routeInvoiceId, location.search]);
 
   const blockSalesSaveWithoutMeterPrice = (): boolean => {
     if (!isSales) return false;

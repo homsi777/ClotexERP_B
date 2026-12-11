@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { tx } from '../../lib/orders/orderI18n';
 import * as XLSX from 'xlsx';
+import { useNavigate } from 'react-router-dom';
 import { Download, Printer, Eye, History, Pencil, Search, X } from 'lucide-react';
 import { useToast } from '../NonBlockingToast';
 import { OrderRawLinkDialog } from './OrderRawLinkDialog';
 import { OrderMurashQueue } from './OrderMurashQueue';
-import { cancelLineQty, fetchLineExternalJobs, type LineExternalJob } from '../../lib/api/orderTrackingApi';
+import { cancelLineQty, confirmLineDelivery, fetchLineDeliveries, voidLineDelivery, fetchLineExternalJobs, type LineDelivery, type LineExternalJob } from '../../lib/api/orderTrackingApi';
 import { getStoredToken } from '../../lib/api/client';
 import { ORDER_DOC_LABELS, mailtoUrl, orderDocHtml, orderStatusText, whatsappUrl, type OrderDocKind } from '../../lib/orders/orderDocs';
 import { requestTrialSample } from '../../lib/api/samplesApi';
@@ -38,6 +39,7 @@ const TABLE_COLS: TableCol[] = [
   { key: 'unassigned', label: 'غير موزّع', td: (r) => (<td className={`px-2 py-1.5 ${r.unassigned > 0.0005 ? 'text-amber-700 font-semibold' : 'text-slate-400'}`}>{fmt(r.unassigned)}</td>) },
   { key: 'reserved', label: 'المحجوز', td: (r) => (<td className={`px-2 py-1.5 ${r.outOfTolerance ? 'font-bold text-rose-700' : ''}`} title={r.outOfTolerance ? 'خارج السماحية — يحتاج اعتماداً' : r.reservedDiff > 0 ? 'زيادة ضمن السماحية' : ''}>{fmt(r.reserved)}{r.rawLinked > 0.0005 && <div className="text-[10px] text-slate-500">خام مربوط {fmt(r.rawLinked)}</div>}{r.reservedDiff > 0.0005 && <span className="mr-1 text-[10px]">(+{fmt(r.reservedDiff)})</span>}</td>) },
   { key: 'delivered', label: 'المسلّم*', td: (r) => (<td className="px-2 py-1.5">{fmt(r.delivered)}</td>) },
+  { key: 'confirmed', label: 'مؤكد التسليم', td: (r) => (<td className="px-2 py-1.5">{fmt(r.deliveredConfirmed)}{r.deliveredNotInvoiced > 0.0005 && <div className="text-[10px] font-bold text-amber-700" title="مسلّم فعلياً ولم يُفوتر بعد">بلا فاتورة {fmt(r.deliveredNotInvoiced)}</div>}</td>) },
   { key: 'remDel', label: 'المتبقي للتسليم', td: (r) => (<td className="px-2 py-1.5">{fmt(r.remainingDelivery)}</td>) },
   { key: 'remSup', label: 'المتبقي للتأمين', td: (r) => (<td className="px-2 py-1.5">{fmt(r.remainingSupply)}</td>) },
   { key: 'stage', label: 'المرحلة', td: (r) => (<td className="whitespace-nowrap px-2 py-1.5">{STAGE_LABELS[r.stage]}{r.stage !== 'NONE' && <span className="mr-1 text-[10px] text-slate-400">{r.stageConfirmed ? '(مؤكدة)' : '(يدوية)'}</span>}</td>) },
@@ -89,6 +91,7 @@ const KPIS: KpiDef[] = [
 
 export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (orderId: string) => void; initialKpi?: string }> = ({ canEdit, onOpenOrder, initialKpi = 'all' }) => {
   const { showToast } = useToast();
+  const navigate = useNavigate();
   const [rows, setRows] = useState<TrackingRow[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -233,6 +236,7 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
                     try { const m = await requestTrialSample(r.lineId); showToast({ type: 'success', message: `أُنشئت العينة ${m.sampleNo}` }); void load(); }
                     catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذر الإنشاء' }); }
                   }}>🧪</button>}
+                  {canEdit && <button type="button" title="إنشاء مسودة فاتورة مبيعات لهذه الطلبية" data-testid={`draft-inv-${r.lineId}`} className="p-1 text-xs text-slate-500 hover:text-indigo-700" onClick={() => { navigate(`/invoices/sales/new?fromOrder=${encodeURIComponent(r.orderNo)}`); }}>🧾</button>}
                   {canEdit && <button type="button" title={tx('تعديل المتابعة')} data-testid={`edit-${r.lineId}`} onClick={() => setEditing(r)} className="p-1 text-slate-500 hover:text-indigo-700"><Pencil className="h-4 w-4" /></button>}
                 </td>
               </tr>
@@ -284,7 +288,7 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
           </div>
         </Shell>)}
       {rawFor && <OrderRawLinkDialog row={rawFor} onClose={() => { setRawFor(null); void load(); }} />}
-      {editing && <EditDialog row={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void load(); }} />}
+      {editing && <EditDialog row={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void load(); }} onRefresh={() => void load()} />}
       {logFor && <LogDialog row={logFor} onClose={() => setLogFor(null)} />}
     </div>
   );
@@ -300,7 +304,7 @@ const Shell: React.FC<{ title: string; onClose: () => void; children: React.Reac
   </div>
 );
 
-const EditDialog: React.FC<{ row: TrackingRow; onClose: () => void; onSaved: () => void }> = ({ row, onClose, onSaved }) => {
+const EditDialog: React.FC<{ row: TrackingRow; onClose: () => void; onSaved: () => void; onRefresh?: () => void }> = ({ row, onClose, onSaved, onRefresh }) => {
   const { showToast } = useToast();
   const [stock, setStock] = useState(String(row.stockQty));
   const [manu, setManu] = useState(String(row.manufactureQty));
@@ -371,6 +375,7 @@ const EditDialog: React.FC<{ row: TrackingRow; onClose: () => void; onSaved: () 
             }}>{k === 'cancel' ? 'إلغاء جزء من الكمية' : 'استعادة كمية ملغاة'}</button>
           )))}
         </div>
+        <DeliverySection row={row} onChanged={() => onRefresh?.()} />
         {ext && ext.rows.length > 0 && (
           <div data-testid="line-external-jobs" className="rounded-lg border border-slate-200 bg-slate-50 p-2 text-xs">
             <div className="mb-1 font-bold text-slate-700">التصنيع الخارجي المرتبط (للاطلاع فقط) — مرسل {fmt(ext.sentM)} م · مستلم {fmt(ext.receivedM)} م</div>
@@ -384,6 +389,46 @@ const EditDialog: React.FC<{ row: TrackingRow; onClose: () => void; onSaved: () 
         </div>
       </div>
     </Shell>
+  );
+};
+
+const DeliverySection: React.FC<{ row: TrackingRow; onChanged: () => void }> = ({ row, onChanged }) => {
+  const { showToast } = useToast();
+  const [list, setList] = useState<LineDelivery[]>([]);
+  const [qty, setQty] = useState('');
+  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const reload = useCallback(() => { fetchLineDeliveries(row.lineId).then(setList).catch(() => undefined); }, [row.lineId]);
+  useEffect(() => { reload(); }, [reload]);
+  const confirmed = list.filter((d) => !d.voided).reduce((a, d) => a + d.qty, 0);
+  const notInvoiced = Math.max(0, confirmed - row.delivered);
+  const add = async () => {
+    const n = Number(qty); if (!(n > 0)) return;
+    setBusy(true);
+    try { await confirmLineDelivery(row.lineId, n, date, note); setQty(''); setNote(''); reload(); showToast({ type: 'success', message: 'سُجّل إثبات التسليم' }); onChanged(); }
+    catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذر التسجيل' }); } finally { setBusy(false); }
+  };
+  return (
+    <div data-testid="delivery-section" className="rounded-lg border border-slate-200 p-2 text-xs">
+      <div className="mb-1 font-bold text-slate-700">إثبات التسليم (مستقل عن الفاتورة) — مؤكد {fmt(confirmed)} · مفوتر {fmt(row.delivered)}{notInvoiced > 0.0005 && <span className="mr-2 text-amber-700">بلا فاتورة {fmt(notInvoiced)}</span>}</div>
+      <div className="flex flex-wrap items-end gap-2">
+        <label>الكمية ({unitLabel(row.unit)})<input className="block w-24 rounded border px-2 py-1" type="number" min="0" step="0.01" value={qty} onChange={(e) => setQty(e.target.value)} /></label>
+        <label>التاريخ<input className="block rounded border px-2 py-1" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>
+        <label className="flex-1">ملاحظة<input className="block w-full rounded border px-2 py-1" value={note} onChange={(e) => setNote(e.target.value)} /></label>
+        <button type="button" data-testid="confirm-delivery-btn" disabled={busy || !(Number(qty) > 0)} onClick={() => void add()} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-white disabled:opacity-50">تسجيل تسليم</button>
+      </div>
+      {list.map((d) => (
+        <div key={d.id} className={`mt-1 flex flex-wrap items-center gap-3 ${d.voided ? 'text-slate-400 line-through' : ''}`}>
+          <span>{d.deliveredOn}</span><span>{fmt(d.qty)} {unitLabel(row.unit)}</span><span>{d.by ?? ''}</span><span>{d.note ?? ''}</span>
+          {d.voided ? <span>ملغى: {d.voidReason}</span> : (
+            <button type="button" className="text-rose-700" onClick={async () => {
+              const why = window.prompt('سبب إلغاء الإثبات'); if (!why?.trim()) return;
+              try { await voidLineDelivery(d.id, why.trim()); reload(); onChanged(); } catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذر الإلغاء' }); }
+            }}>إلغاء</button>)}
+        </div>))}
+      <p className="mt-1 text-[11px] text-slate-500">لا يحرّك مخزوناً ولا قيوداً؛ «المسلّم» المحاسبي يبقى من الفواتير المؤكدة. أنشئ مسودة فاتورة (🧾) لما سُلّم ولم يُفوتر.</p>
+    </div>
   );
 };
 

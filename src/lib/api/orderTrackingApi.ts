@@ -20,7 +20,7 @@ export interface TrackingRow {
   lineId: string; lineNo: number; materialName: string; designCode: string; colorCode: string; colorName: string;
   referenceBarcode: string | null; unit: 'meter' | 'kg';
   ordered: number; stockQty: number; manufactureQty: number; cancelledQty: number; unassigned: number;
-  reserved: number; rawLinked: number; invoiced: number; delivered: number; deliveredBasis: string;
+  reserved: number; rawLinked: number; invoiced: number; delivered: number; deliveredBasis: string; deliveredConfirmed: number; deliveredNotInvoiced: number;
   remainingDelivery: number; remainingSupply: number;
   stage: TrackingStage; stageConfirmed: boolean; priority: TrackingPriority;
   agreedDeliveryDate: string | null; expectedReadyDate: string | null; actualReadyDate: string | null;
@@ -103,3 +103,7 @@ export const setCustomerOrderTolerance = (customerId: string, pct: number | null
 export const fetchCustomerOrderTolerance = (customerId: string) => apiFetch<{ ok: boolean; data: { pct: number | null } }>(`/api/customer-orders/customer-tolerance/${customerId}`).then((r) => r.data.pct);
 export interface LineExternalJob { jobId: string; jobNo: string; jobStatus: string; sentDate: string; supplierName: string | null; lineStatus: 'SENT' | 'RECEIVED' | 'CANCELLED'; sentBarcode: string | null; sentM: number | null; receivedM: number | null; receivedAt: string | null }
 export const fetchLineExternalJobs = (lineId: string) => apiFetch<{ ok: boolean; data: { rows: LineExternalJob[]; sentM: number; receivedM: number } }>(`/api/customer-orders/tracking/lines/${lineId}/external-jobs`).then((r) => r.data);
+export interface LineDelivery { id: string; qty: number; deliveredOn: string; note: string | null; createdAt: string; by: string | null; voided: boolean; voidReason: string | null }
+export const fetchLineDeliveries = (lineId: string) => apiFetch<{ ok: boolean; data: LineDelivery[] }>(`/api/customer-orders/tracking/lines/${lineId}/deliveries`).then((r) => r.data);
+export const confirmLineDelivery = (lineId: string, qty: number, date?: string, note?: string) => apiFetch<{ ok: boolean }>(`/api/customer-orders/tracking/lines/${lineId}/deliveries`, { method: 'POST', body: JSON.stringify({ qty, date: date || undefined, note: note || undefined }) });
+export const voidLineDelivery = (id: string, reason: string) => apiFetch<{ ok: boolean }>(`/api/customer-orders/tracking/deliveries/${id}/void`, { method: 'POST', body: JSON.stringify({ reason }) });
