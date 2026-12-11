@@ -9,6 +9,7 @@ export const PERMISSIONS: { code: string; name: string; category: string }[] = [
   { code: 'invoices.price', name: 'تسعير الفواتير والقطع المقصوصة', category: 'invoices' },
   { code: 'orders.price', name: 'تسعير أوردرات العملاء', category: 'orders' },
   { code: 'samples.cost', name: 'عرض تكلفة العينات', category: 'samples' },
+  { code: 'samples.margin', name: 'عرض هامش ربح العينات', category: 'samples' },
   { code: 'suppliers.view', name: 'عرض الموردين', category: 'suppliers' },
   { code: 'suppliers.manage', name: 'إدارة الموردين', category: 'suppliers' },
   { code: 'customers.view', name: 'عرض العملاء', category: 'customers' },

@@ -25,6 +25,7 @@ export function requiredStagesFor(purposes: string[]): string[] {
 }
 
 export const canSeeCost = (u: JwtPayload) => u.role === 'admin' || u.permissions.includes('samples.cost');
+export const canSeeMargin = (u: JwtPayload) => u.role === 'admin' || u.permissions.includes('samples.margin');
 export const canSeePrice = (u: JwtPayload) => u.role === 'admin' || u.permissions.includes('orders.price');
 
 const event = (db: PoolClient, u: JwtPayload, sampleId: string, type: string, o: { from?: string; to?: string; note?: string | null; details?: unknown } = {}) =>
@@ -127,12 +128,19 @@ export async function getSample(db: PoolClient, u: JwtPayload, id: string) {
        LEFT JOIN users hu ON hu.id=s.holder_user_id LEFT JOIN customer_orders o ON o.id=s.converted_order_id
       WHERE s.company_id=$1 AND s.id=$2`, [u.companyId, id])).rows[0];
   if (!s) return fail('العينة غير موجودة', 'NOT_FOUND');
-  const versions = (await db.query('SELECT * FROM sample_versions WHERE sample_id=$1 ORDER BY version_no', [id])).rows.map((v) => stripFinance(v, u));
+  const versions = (await db.query('SELECT * FROM sample_versions WHERE sample_id=$1 ORDER BY version_no', [id])).rows.map((v) => {
+    // الهامش صلاحية مستقلة تتطلب أيضاً رؤية التكلفة والسعر؛ يُحسب بالخادم فقط ولا يُرسل لغير المخوّل
+    const margin = canSeeMargin(u) && canSeeCost(u) && canSeePrice(u) && v.cost_amount != null && v.price_amount != null && Number(v.price_amount) > 0 && (v.cost_currency ?? v.price_currency) === (v.price_currency ?? v.cost_currency)
+      ? { margin_amount: Math.round((Number(v.price_amount) - Number(v.cost_amount)) * 100) / 100, margin_pct: Math.round(((Number(v.price_amount) - Number(v.cost_amount)) / Number(v.price_amount)) * 1000) / 10 } : {};
+    return { ...stripFinance(v, u), ...margin };
+  });
   const events = (await db.query(`SELECT e.*,COALESCE(us.full_name,us.username) AS user_name FROM sample_events e LEFT JOIN users us ON us.id=e.user_id WHERE e.sample_id=$1 ORDER BY e.created_at DESC`, [id])).rows;
   const custody = (await db.query(`SELECT m.*,COALESCE(us.full_name,us.username) AS to_user_name FROM sample_custody_moves m LEFT JOIN users us ON us.id=m.to_user_id WHERE m.sample_id=$1 ORDER BY m.created_at DESC`, [id])).rows;
   const contacts = await listContacts(db, u, id);
+  const branches = (await db.query('SELECT * FROM sample_branches WHERE sample_id=$1 ORDER BY branch_no', [id])).rows;
+  const tasks = (await db.query(`SELECT t.*,COALESCE(a.full_name,a.username) AS assignee_name FROM sample_tasks t LEFT JOIN users a ON a.id=t.assignee_user_id WHERE t.sample_id=$1 ORDER BY t.created_at`, [id])).rows;
   const orders = (await db.query(`SELECT DISTINCT o.id,o.order_no FROM customer_order_line_tracking t JOIN customer_orders o ON o.id=t.order_id WHERE t.sample_id=$1`, [id])).rows;
-  return { sample: s, versions, events, custody, contacts, orders, canSeeCost: canSeeCost(u), canSeePrice: canSeePrice(u) };
+  return { sample: s, versions, events, custody, contacts, branches, tasks, orders, canSeeCost: canSeeCost(u), canSeePrice: canSeePrice(u), canSeeMargin: canSeeMargin(u) };
 }
 
 export async function updateSample(db: PoolClient, u: JwtPayload, id: string, patch: Partial<SampleInput> & { followUpDate?: string | null }) {

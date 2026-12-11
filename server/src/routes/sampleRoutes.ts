@@ -7,6 +7,7 @@ import {
   PURPOSES, SOURCE_KINDS, STATUSES, convertToOrder, createSample, reopenSample, submitSample, createVersion, decideVersion, getSample, listSamples, moveCustody,
   requestTrialFromOrderLine, transitionSample, updateSample, updateVersion,
 } from '../services/sampleService.js';
+import { TASK_STAGES, TASK_STATES, createBranch, createTask, listBranches, listTasks, myTasks, sampleReport, setBranchStatus, setCustomCode, setTaskState } from '../services/sampleWorkService.js';
 import { CONTACT_CHANNELS, CONTACT_OUTCOMES, addContact, listContacts, rescheduleFollowUp } from '../services/sampleContactService.js';
 
 const uuid = z.string().uuid();
@@ -64,6 +65,8 @@ export const sampleRoutes: FastifyPluginAsync = async (app) => {
     if (!q.success) return bad(reply, 'مرشحات غير صالحة');
     return run(reply, (db) => listSamples(db, req.user!, q.data), false);
   });
+  app.get('/report', async (req, reply) => run(reply, (db) => sampleReport(db, req.user!), false));
+  app.get('/my-tasks', async (req, reply) => run(reply, (db) => myTasks(db, req.user!, { all: (req.query as { all?: string }).all === 'true' }), false));
   app.get('/:id', async (req, reply) => (ok(id(req)) ? run(reply, (db) => getSample(db, req.user!, id(req)), false) : bad(reply)));
   app.post('/', async (req, reply) => {
     const b = createSchema.safeParse(req.body ?? {}); if (!b.success) return bad(reply);
@@ -113,6 +116,35 @@ export const sampleRoutes: FastifyPluginAsync = async (app) => {
       idempotencyKey: z.string().min(8).max(100).optional(), notes: z.string().max(1000).nullable().optional(), partial: z.boolean().optional() }).safeParse(req.body ?? {});
     if (!b.success || !ok(id(req))) return bad(reply);
     return run(reply, (db) => convertToOrder(db, req.user!, id(req), b.data));
+  });
+  app.put('/:id/custom-code', async (req, reply) => {
+    const b = z.object({ code: z.string().max(40).nullable() }).strict().safeParse(req.body ?? {});
+    if (!b.success || !ok(id(req))) return bad(reply);
+    return run(reply, (db) => setCustomCode(db, req.user!, id(req), b.data.code));
+  });
+  app.get('/:id/branches', async (req, reply) => (ok(id(req)) ? run(reply, (db) => listBranches(db, req.user!, id(req)), false) : bad(reply)));
+  app.post('/:id/branches', async (req, reply) => {
+    const b = z.object({ name: z.string().trim().min(1).max(120), baseVersionId: uuid.nullable().optional(), colors: z.array(color).max(100).optional(), spec: z.record(z.unknown()).optional(), notes: z.string().max(1000).nullable().optional() }).strict().safeParse(req.body ?? {});
+    if (!b.success || !ok(id(req))) return bad(reply);
+    return run(reply, (db) => createBranch(db, req.user!, id(req), b.data));
+  });
+  app.post('/:id/branches/:bid/status', async (req, reply) => {
+    const { bid } = req.params as { bid: string };
+    const b = z.object({ status: z.enum(['ACTIVE', 'APPROVED', 'DROPPED']) }).strict().safeParse(req.body ?? {});
+    if (!b.success || !ok(id(req)) || !ok(bid)) return bad(reply);
+    return run(reply, (db) => setBranchStatus(db, req.user!, id(req), bid, b.data.status, userCan(req.user, 'samples', 'approve')));
+  });
+  app.get('/:id/tasks', async (req, reply) => (ok(id(req)) ? run(reply, (db) => listTasks(db, req.user!, id(req)), false) : bad(reply)));
+  app.post('/:id/tasks', async (req, reply) => {
+    const b = z.object({ stage: z.enum(TASK_STAGES), title: z.string().max(200).optional(), assigneeUserId: uuid.nullable().optional(), dueDate: date.nullable().optional(), note: z.string().max(1000).nullable().optional() }).strict().safeParse(req.body ?? {});
+    if (!b.success || !ok(id(req))) return bad(reply);
+    return run(reply, (db) => createTask(db, req.user!, id(req), b.data));
+  });
+  app.post('/:id/tasks/:tid/state', async (req, reply) => {
+    const { tid } = req.params as { tid: string };
+    const b = z.object({ state: z.enum(TASK_STATES), note: z.string().max(1000).optional() }).strict().safeParse(req.body ?? {});
+    if (!b.success || !ok(id(req)) || !ok(tid)) return bad(reply);
+    return run(reply, (db) => setTaskState(db, req.user!, id(req), tid, b.data.state, b.data.note, userCan(req.user, 'samples', 'approve')));
   });
   app.get('/:id/contacts', async (req, reply) => (ok(id(req)) ? run(reply, (db) => listContacts(db, req.user!, id(req)), false) : bad(reply)));
   app.post('/:id/contacts', async (req, reply) => {

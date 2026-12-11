@@ -7,7 +7,7 @@
  * بما ظُلِّل له في المصفوفة فقط (والمدير admin لا يُقيَّد أبداً).
  */
 
-export type ActionKey = 'view' | 'create' | 'edit' | 'delete' | 'approve' | 'print' | 'export' | 'price' | 'costView' | 'disburse' | 'review';
+export type ActionKey = 'view' | 'create' | 'edit' | 'delete' | 'approve' | 'print' | 'export' | 'price' | 'costView' | 'margin' | 'disburse' | 'review';
 
 export const ACTION_LABELS: Record<ActionKey, string> = {
   view: 'عرض',
@@ -19,6 +19,7 @@ export const ACTION_LABELS: Record<ActionKey, string> = {
   export: 'تصدير',
   price: 'تسعير',
   costView: 'رؤية التكلفة / الأمور المالية',
+  margin: 'رؤية هامش الربح',
   disburse: 'صرف',
   review: 'مراجعة',
 };
@@ -76,8 +77,8 @@ export const PERMISSION_MODULES: PermissionModule[] = [
   { code: 'customers.balances', name: 'أرصدة العملاء ومتابعة التحصيل', group: 'sales', financial: true, actions: ['view', 'edit', 'print', 'export'], prefixes: ['/api/party-balances/customers'], needsView: ['customers'] },
   { code: 'orders', name: 'أوردرات العملاء', group: 'sales', actions: ['view', 'create', 'edit', 'delete', 'approve', 'print', 'export', 'price'], prefixes: ['/api/customer-orders'],
     needsView: ['customers', 'inventory.items'], legacy: { price: W('orders.price') } },
-  { code: 'samples', name: 'العينات والتطوير', group: 'sales', actions: ['view', 'create', 'edit', 'delete', 'approve', 'print', 'export', 'price', 'costView'], prefixes: ['/api/samples'],
-    needsView: ['customers'], legacy: { view: W('customers.view'), create: W('customers.manage'), edit: W('customers.manage'), delete: W('customers.manage'), approve: W('customers.manage'), price: W('orders.price'), costView: W('samples.cost') } },
+  { code: 'samples', name: 'العينات والتطوير', group: 'sales', actions: ['view', 'create', 'edit', 'delete', 'approve', 'print', 'export', 'price', 'costView', 'margin'], prefixes: ['/api/samples'],
+    needsView: ['customers'], legacy: { view: W('customers.view'), create: W('customers.manage'), edit: W('customers.manage'), delete: W('customers.manage'), approve: W('customers.manage'), price: W('orders.price'), costView: W('samples.cost'), margin: W('samples.margin') } },
   { code: 'sales.invoices', name: 'فواتير البيع', group: 'sales', financial: true, actions: ['view', 'create', 'edit', 'delete', 'approve', 'print', 'export', 'price'], prefixes: ['/api/sales-invoices', '/api/reports/sales'],
     needsView: ['customers', 'inventory.items', 'inventory.rolls', 'inventory.warehouses'], legacy: { price: W('invoices.price') } },
   { code: 'sales.returns', name: 'مرتجعات البيع', group: 'sales', financial: true, actions: ['view', 'create', 'edit', 'delete', 'approve', 'print'], prefixes: ['/api/returns'], needsView: ['customers', 'sales.invoices'] },
@@ -268,7 +269,7 @@ export function resolveRoutePolicy(routeUrl: string, method: string): RoutePolic
   // تعليم قسط سلفة مدفوعاً = اعتماد (المالك)، لا «تعديل» الموارد البشرية.
   if (m.code === 'hr.advances' && /\/mark-paid(\/|$|\?)/i.test(rest)) action = 'approve';
   // إجراء غير مُعرَّف للوحدة ← أقرب إجراء متاح.
-  const fallback: Partial<Record<ActionKey, ActionKey>> = { approve: 'edit', delete: 'edit', print: 'view', export: 'view', create: 'edit', price: 'edit', costView: 'view', review: 'approve', disburse: 'approve' };
+  const fallback: Partial<Record<ActionKey, ActionKey>> = { approve: 'edit', delete: 'edit', print: 'view', export: 'view', create: 'edit', price: 'edit', costView: 'view', margin: 'view', review: 'approve', disburse: 'approve' };
   let guard = 0;
   while (!m.actions.includes(action) && fallback[action] && guard++ < 4) action = fallback[action]!;
   if (!m.actions.includes(action)) action = 'view';

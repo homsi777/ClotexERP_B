@@ -167,6 +167,43 @@ test('samples: numbering, gates, versions, finance hiding, approve, convert to o
     assert.equal((await wkc('POST', `${S}/${s4}/custody`, { returned: true })).statusCode, 400, 'غير مطلوب إعادتها');
     assert.equal((await det(s4)).sample.holder_department, 'القسم الفني');
 
+    // الهامش: صلاحية مستقلة (المدير يراه، المبيعات لا)
+    const mAdm = (await det(s1, adm)).versions[0], mWk = (await det(s1)).versions[0];
+    assert.equal(mAdm.margin_pct, 44.4); assert.equal(mAdm.margin_amount, 4);
+    assert.equal('margin_pct' in mWk, false);
+
+    // الترميز المرن: رمز مخصص فريد
+    assert.equal((await wkc('PUT', `${S}/${s4}/custom-code`, { code: 'ز/مش-01' })).statusCode, 200);
+    assert.equal((await wkc('PUT', `${S}/${s3}/custom-code`, { code: 'ز/مش-01' })).statusCode, 409, 'رمز مكرر');
+    assert.equal((await wkc('PUT', `${S}/${s3}/custom-code`, { code: '<bad>' })).statusCode, 400);
+
+    // التفرعات: ترميز تلقائي، لا تفرع فارغ يُعتمد
+    const br = await wkc('POST', `${S}/${s4}/branches`, { name: 'تفرع لون كحلي', colors: [{ name: 'كحلي', code: 'N1', qty: 300 }] });
+    assert.equal(br.statusCode, 200, br.body); assert.equal(br.json().data.code, 'ز/مش-01-B1');
+    const br2 = await wkc('POST', `${S}/${s4}/branches`, { name: 'فارغ' });
+    assert.equal(br2.json().data.branchNo, 2);
+    assert.equal((await wkc('POST', `${S}/${s4}/branches/${br2.json().data.id}/status`, { status: 'APPROVED' })).statusCode, 409, 'تفرع فارغ');
+    assert.equal((await wkc('POST', `${S}/${s4}/branches/${br.json().data.id}/status`, { status: 'APPROVED' })).statusCode, 200);
+    assert.equal((await det(s4)).branches.length, 2);
+
+    // المهام: حالات، سبب إلزامي، منع التكرار، صندوق مهامي، والإنجاز لا ينقل العينة
+    const tk = await adm('POST', `${S}/${s4}/tasks`, { stage: 'COSTING', title: 'دراسة التكلفة', assigneeUserId: wk });
+    assert.equal(tk.statusCode, 200, tk.body);
+    assert.equal((await adm('POST', `${S}/${s4}/tasks`, { stage: 'COSTING', assigneeUserId: wk })).statusCode, 409, 'مهمة مفتوحة مكررة');
+    const tid = tk.json().data.id as string;
+    assert.equal(((await wkc('GET', `${S}/my-tasks`)).json().data as any[]).some((t) => t.id === tid && t.state === 'PENDING_RECEIPT'), true);
+    assert.equal((await wkc('POST', `${S}/${s4}/tasks/${tid}/state`, { state: 'ON_HOLD' })).statusCode, 400, 'سبب مطلوب');
+    assert.equal((await wkc('POST', `${S}/${s4}/tasks/${tid}/state`, { state: 'IN_PROGRESS' })).statusCode, 200);
+    const before = (await det(s4)).sample.status;
+    assert.equal((await wkc('POST', `${S}/${s4}/tasks/${tid}/state`, { state: 'COMPLETED' })).statusCode, 200);
+    assert.equal((await det(s4)).sample.status, before, 'إنجاز المهمة لا ينقل العينة');
+    assert.equal((await wkc('POST', `${S}/${s4}/tasks/${tid}/state`, { state: 'IN_PROGRESS' })).statusCode, 409, 'مكتملة');
+    assert.equal(((await wkc('GET', `${S}/my-tasks`)).json().data as any[]).some((t) => t.id === tid), false, 'المكتملة تغادر الصندوق');
+
+    // التقرير
+    const rep = (await wkc('GET', `${S}/report`)).json().data;
+    assert.ok(rep.kpi.total >= 5 && Array.isArray(rep.byStatus) && rep.tasks.some((t: any) => t.state === 'COMPLETED'));
+
     // عينة تجريبية من بند طلبية
     const ord = (await q("INSERT INTO customer_orders(company_id,order_no,customer_id,status) VALUES ($1,'77',$2,'pending_supply') RETURNING id", [co, cust]))[0].id as string;
     const ln = (await q("INSERT INTO customer_order_lines(company_id,order_id,line_no,material_name,color_name,length,unit_type) VALUES ($1,$2,1,'خامة جديدة','أحمر',300,'meter') RETURNING id", [co, ord]))[0].id as string;
