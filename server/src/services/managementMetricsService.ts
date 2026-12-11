@@ -40,6 +40,7 @@ export interface BranchMetrics {
   purchases: { current: Money[]; previous: Money[] };
   inactiveCustomers: { thresholdDays: number; count: number; items: Array<{ id: string; name: string; lastPurchase: string }> };
   orders: { inPreparation: number; awaitingDelivery: number; open: number; late: number };
+  samples: { open: number; overdueFollowUp: number; approvedNotConverted: number; overdueTasks: number };
   balances: { customers: Array<{ currency: string; owedToUs: number; weOwe: number; pendingCheques: number }>; suppliers: Array<{ currency: string; owedToUs: number; weOwe: number }>; customerAlerts: { promiseOverdue: number; limitExceeded: number }; supplierPromiseOverdue: number };
   cash: Money[];
   cheques: { pending: number; overdue: number; pendingByCurrency: Money[] };
@@ -118,6 +119,12 @@ export async function getBranchMetrics(db: Db, companyId: string, period: Period
             count(*) FILTER (WHERE status IN ('pending_supply','partial_ready','ready_pickup') AND expected_date < current_date)::text AS late
        FROM customer_orders WHERE company_id=$1`);
 
+  const samples = await one<{ open: string; od: string; anc: string; ot: string }>(
+    `SELECT (SELECT count(*) FROM sample_requests WHERE company_id=$1 AND status NOT IN ('CONVERTED','ARCHIVED','REJECTED','DRAFT'))::text AS open,
+            (SELECT count(*) FROM sample_requests WHERE company_id=$1 AND follow_up_date < current_date AND status NOT IN ('CONVERTED','ARCHIVED','REJECTED','APPROVED'))::text AS od,
+            (SELECT count(*) FROM sample_requests s WHERE company_id=$1 AND status='APPROVED' AND NOT EXISTS (SELECT 1 FROM customer_order_line_tracking t WHERE t.sample_id=s.id))::text AS anc,
+            (SELECT count(*) FROM sample_tasks WHERE company_id=$1 AND due_date < current_date AND state IN ('PENDING_RECEIPT','IN_PROGRESS'))::text AS ot`);
+
   const [custBal, supBal] = await Promise.all([getPartyBalances(db, companyId, 'CUSTOMER', {}), getPartyBalances(db, companyId, 'SUPPLIER', {})]);
 
   const cash = await q<{ currency: string; total: string }>(
@@ -179,6 +186,7 @@ export async function getBranchMetrics(db: Db, companyId: string, period: Period
     purchases: { current: m(await purchBy(from, to)), previous: m(await purchBy(prevFrom, prevTo)) },
     inactiveCustomers: { thresholdDays: thresholds.inactiveCustomerDays, count: inactive.length, items: inactive.slice(0, 15).map((r) => ({ id: r.id, name: r.name, lastPurchase: r.last })) },
     orders: { inPreparation: Number(orders.prep), awaitingDelivery: Number(orders.deliver), open: Number(orders.open), late: Number(orders.late) },
+    samples: { open: Number(samples.open), overdueFollowUp: Number(samples.od), approvedNotConverted: Number(samples.anc), overdueTasks: Number(samples.ot) },
     balances: {
       customers: custBal.totals.map((t) => ({ currency: t.currency, owedToUs: t.owedToUs, weOwe: t.weOwe, pendingCheques: t.pendingCheques })),
       suppliers: supBal.totals.map((t) => ({ currency: t.currency, owedToUs: t.owedToUs, weOwe: t.weOwe })),

@@ -10,6 +10,7 @@ export interface BranchMetrics{
   purchases:{current:Money[];previous:Money[]};
   inactiveCustomers:{thresholdDays:number;count:number;items:Array<{id:string;name:string;lastPurchase:string}>};
   orders:{inPreparation:number;awaitingDelivery:number;open:number;late:number};
+  samples:{open:number;overdueFollowUp:number;approvedNotConverted:number;overdueTasks:number};
   balances:{customers:Array<{currency:string;owedToUs:number;weOwe:number;pendingCheques:number}>;suppliers:Array<{currency:string;owedToUs:number;weOwe:number}>;customerAlerts:{promiseOverdue:number;limitExceeded:number};supplierPromiseOverdue:number};
   cash:Money[];
   cheques:{pending:number;overdue:number;pendingByCurrency:Money[]};
