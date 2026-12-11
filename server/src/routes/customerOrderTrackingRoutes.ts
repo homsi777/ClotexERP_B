@@ -8,7 +8,7 @@ import { linkRaw, rawCandidates, unlinkRaw } from '../services/orderRawLinkServi
 import { murashAction, murashOrders } from '../services/orderMurashService.js';
 import { orderReportSummary } from '../services/orderReportService.js';
 import { orderArrivals } from '../services/orderArrivalService.js';
-import { closeLineRemainder, listOrderLineTracking, orderLineTrackingLog, updateOrderLineTracking, STAGES, PRIORITIES } from '../services/customerOrderTrackingService.js';
+import { adjustLineCancelledQty, setCustomerTolerance, closeLineRemainder, listOrderLineTracking, orderLineTrackingLog, updateOrderLineTracking, STAGES, PRIORITIES } from '../services/customerOrderTrackingService.js';
 
 const bool = z.preprocess((v) => v === 'true' || v === '1' || v === true, z.boolean());
 const querySchema = z.object({
@@ -148,6 +148,18 @@ export const customerOrderTrackingRoutes: FastifyPluginAsync = async (app) => {
     const b = z.object({ rollId: z.string().uuid() }).safeParse(req.body ?? {});
     if (!b.success || !z.string().uuid().safeParse(lineId).success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
     return guarded(reply, (db) => unlinkRaw(db, req.user!, lineId, b.data.rollId), true);
+  });
+  app.post('/tracking/lines/:lineId/cancel-qty', async (req, reply) => {
+    const { lineId } = req.params as { lineId: string };
+    const b = z.object({ qty: z.number().positive(), reason: z.string().trim().min(3).max(500), restore: z.boolean().optional() }).safeParse(req.body ?? {});
+    if (!b.success || !z.string().uuid().safeParse(lineId).success) return sendError(reply, 400, 'الكمية والسبب إلزاميان', 'VALIDATION');
+    return guarded(reply, (db) => adjustLineCancelledQty(db, req.user!, lineId, b.data), true);
+  });
+  app.post('/customer-tolerance/:customerId', async (req, reply) => {
+    const { customerId } = req.params as { customerId: string };
+    const b = z.object({ pct: z.number().min(0).max(50).nullable() }).safeParse(req.body ?? {});
+    if (!b.success || !z.string().uuid().safeParse(customerId).success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
+    return guarded(reply, (db) => setCustomerTolerance(db, req.user!, customerId, b.data.pct), true);
   });
   const importRow = z.object({
     externalNo: z.string().max(60).optional(), customer: z.string().max(200), date: z.string().max(10).optional(), material: z.string().max(200).default(''), design: z.string().max(60).optional(),

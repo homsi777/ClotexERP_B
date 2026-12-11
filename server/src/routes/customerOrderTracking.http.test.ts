@@ -116,6 +116,21 @@ test('order line tracking: split, stage, dates log, reserved qty, prices hidden,
     const closed = await row3();
     assert.equal(closed.remainingDelivery, 0); assert.equal(closed.cancelledQty, 5); assert.equal(closed.closedRemainderReason, 'اتفاق مع العميل');
     assert.equal((await wkc('POST', `/api/customer-orders/tracking/lines/${l3}/close-remainder`, { reason: 'مرة ثانية' })).statusCode, 409);
+    // إلغاء جزئي لكمية بند: لا يقل عن المحجوز، ويخفّض توزيع التصنيع، ويُستعاد بسبب
+    const CQ = (id: string, body: unknown) => wkc('POST', `/api/customer-orders/tracking/lines/${id}/cancel-qty`, body);
+    assert.equal((await CQ(l1, { qty: 100 })).statusCode, 400, 'السبب إلزامي');
+    assert.equal((await CQ(l1, { qty: 750, reason: 'العميل خفّض الكمية' })).statusCode, 409, 'أقل من المحجوز 300');
+    assert.equal((await CQ(l1, { qty: 200, reason: 'العميل خفّض الكمية' })).statusCode, 200);
+    let c1 = ((await wkc('GET', '/api/customer-orders/tracking')).json().data.rows as any[]).find((r) => r.lineId === l1);
+    assert.equal(c1.cancelledQty, 200); assert.equal(c1.manufactureQty + c1.stockQty <= 800, true); assert.equal(c1.remainingDelivery, 800);
+    assert.equal((await CQ(l1, { qty: 500, reason: 'استعادة', restore: true })).statusCode, 409);
+    assert.equal((await CQ(l1, { qty: 200, reason: 'عاد العميل', restore: true })).statusCode, 200);
+    c1 = ((await wkc('GET', '/api/customer-orders/tracking')).json().data.rows as any[]).find((r) => r.lineId === l1);
+    assert.equal(c1.cancelledQty, 0);
+    // سماحية العميل
+    const TOL = (id: string, pct: number | null) => wkc('POST', `/api/customer-orders/customer-tolerance/${id}`, { pct });
+    assert.equal((await TOL(cust, 4)).statusCode, 200); assert.equal((await TOL(cust, 60)).statusCode, 400);
+    assert.equal(Number((await q('SELECT order_tolerance_pct t FROM customers WHERE id=$1', [cust]))[0].t), 4);
     // إغلاق الطلبية يمنع التعديل
     await q("UPDATE customer_orders SET status='cancelled' WHERE id=$1", [order]);
     assert.equal((await wkc('PUT', `/api/customer-orders/tracking/lines/${l1}`, { priority: 'LOW' })).statusCode, 409);

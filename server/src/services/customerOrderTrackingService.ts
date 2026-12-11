@@ -254,3 +254,47 @@ export async function closeLineRemainder(db: PoolClient, user: JwtPayload, lineI
     [company, user.sub, line.order_id, JSON.stringify({ lineId, remaining, tolerancePct: t.tol, reason: reason.trim() })]);
   return { lineId, closed: remaining };
 }
+
+/** إلغاء جزئي/كلي لكمية بند (أو استعادتها) بسبب مسجّل. لا يمس البضاعة المصنّعة؛ لا يتجاوز المحجوز والمسلّم (يلزم فك الحجز أولاً بنظام الحجوزات). */
+export async function adjustLineCancelledQty(db: PoolClient, user: JwtPayload, lineId: string, input: { qty: number; reason: string; restore?: boolean }) {
+  if (!input.reason?.trim()) fail('سبب الإلغاء إلزامي');
+  if (!(input.qty > 0)) fail('الكمية يجب أن تكون أكبر من صفر');
+  const company = user.companyId;
+  const line = (await db.query(`SELECT l.id,l.order_id,l.unit_type,l.length,o.status FROM customer_order_lines l JOIN customer_orders o ON o.id=l.order_id AND o.company_id=l.company_id WHERE l.company_id=$1 AND l.id=$2`, [company, lineId])).rows[0];
+  if (!line) return fail('البند غير موجود', 'NOT_FOUND');
+  await db.query('SELECT id FROM customer_orders WHERE company_id=$1 AND id=$2 FOR UPDATE', [company, line.order_id]);
+  if (['cancelled', 'completed'].includes(line.status)) fail('الطلبية مغلقة', 'CONFLICT');
+  const row = (await listOrderLineTracking(db, { ...user, role: 'admin' } as JwtPayload, { includeClosed: true, limit: 1000 })).rows.find((r) => r.lineId === lineId);
+  if (!row) return fail('البند غير موجود', 'NOT_FOUND');
+  const cancelled = row.cancelledQty as number, ordered = row.ordered as number, reserved = row.reserved as number, delivered = row.delivered as number;
+  let next: number;
+  if (input.restore) {
+    if (input.qty > cancelled + EPS) fail('الكمية المستعادة أكبر من الملغى', 'CONFLICT');
+    next = cancelled - input.qty;
+  } else {
+    next = cancelled + input.qty;
+    if (next > ordered + EPS) fail('الإلغاء يتجاوز الكمية المطلوبة', 'CONFLICT');
+    if (ordered - next < reserved + delivered - EPS) fail('الكمية المتبقية بعد الإلغاء أقل من المحجوز والمسلّم؛ فُكّ الحجز أولاً من شاشة الحجوزات', 'CONFLICT');
+    // التوزيع (مخزون/تصنيع) لا يتجاوز المتبقي بعد الإلغاء: يُخفَّض التصنيع أولاً ثم المخزون
+    const over = (row.stockQty as number) + (row.manufactureQty as number) - (ordered - next);
+    if (over > EPS) {
+      const m = Math.min(row.manufactureQty as number, over), st = Math.max(0, over - m);
+      await db.query('UPDATE customer_order_line_tracking SET manufacture_qty=manufacture_qty-$2,stock_qty=GREATEST(0,stock_qty-$3) WHERE line_id=$1', [lineId, m, st]);
+    }
+  }
+  await db.query(`INSERT INTO customer_order_line_tracking(line_id,company_id,order_id,cancelled_qty,updated_by_user_id) VALUES($1,$2,$3,$4,$5)
+      ON CONFLICT (line_id) DO UPDATE SET cancelled_qty=$4,updated_by_user_id=$5,updated_at=clock_timestamp()`, [lineId, company, line.order_id, next, user.sub]);
+  await db.query(`INSERT INTO customer_order_line_tracking_log(company_id,order_id,line_id,field,old_value,new_value,reason,user_id) VALUES($1,$2,$3,'cancelled_qty',$4,$5,$6,$7)`,
+    [company, line.order_id, lineId, String(cancelled), String(next), input.reason.trim(), user.sub]);
+  await db.query(`INSERT INTO audit_logs(company_id,user_id,action,entity_type,entity_id,details) VALUES($1,$2,'ORDER_LINE_CANCEL_QTY','customer_order',$3,$4::jsonb)`,
+    [company, user.sub, line.order_id, JSON.stringify({ lineId, before: cancelled, after: next, restore: !!input.restore, reason: input.reason.trim() })]);
+  return { lineId, cancelledQty: next };
+}
+
+/** سماحية العميل الافتراضية للطلبيات. */
+export async function setCustomerTolerance(db: PoolClient, user: JwtPayload, customerId: string, pct: number | null) {
+  if (pct != null && (!Number.isFinite(pct) || pct < 0 || pct > 50)) fail('السماحية بين 0 و50%');
+  const r = await db.query('UPDATE customers SET order_tolerance_pct=$3 WHERE company_id=$1 AND id=$2 RETURNING id', [user.companyId, customerId, pct]);
+  if (!r.rows.length) fail('العميل غير موجود', 'NOT_FOUND');
+  await db.query(`INSERT INTO audit_logs(company_id,user_id,action,entity_type,entity_id,details) VALUES($1,$2,'CUSTOMER_ORDER_TOLERANCE','customer',$3,$4::jsonb)`, [user.companyId, user.sub, customerId, JSON.stringify({ pct })]);
+}
