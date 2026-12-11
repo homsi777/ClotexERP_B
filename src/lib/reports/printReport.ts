@@ -1,4 +1,5 @@
 import type { UnifiedReportPayload } from './types';
+import { fmtDate } from '../dateFormat';
 import i18n from '../../i18n/config';
 
 const t = (key: string, options?: Record<string, unknown>) => i18n.t(key, { ns: 'terminology', ...options });
@@ -139,7 +140,7 @@ export function buildPrintableHtml(report: UnifiedReportPayload): string {
 <body${isInventoryRolls ? ' class="inventory"' : ''}>
   <h1>CLOTEX — ${esc(report.title)}</h1>
   <div class="sub">${t('printReport.systemSubtitle')}</div>
-  <div class="meta">${t('printReport.generatedAt')} ${esc(new Date(report.generatedAt).toLocaleDateString(i18n.language === 'ar' ? 'ar-SY' : 'tr-TR'))}</div>
+  <div class="meta">${t('printReport.generatedAt')} ${esc(fmtDate(new Date(report.generatedAt)))}</div>
   <div class="meta">${t('printReport.filters')} ${esc(filterLine || '—')}</div>
   ${subtitleBlock}
   ${metaNoteBlock}

@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { DateInput } from '../common/DateInput';
+import { fmtDate, fmtDateTime } from '../../lib/dateFormat';
 import { isTr, tx } from '../../lib/orders/orderI18n';
 import * as XLSX from 'xlsx';
 import { useNavigate } from 'react-router-dom';
@@ -17,18 +19,18 @@ import {
 
 type ExportCol = { key: string; label: string; get: (r: TrackingRow) => string | number };
 const EXPORT_COLS: ExportCol[] = [
-  { key: 'order', label: 'الطلبية', get: (r) => r.orderNo }, { key: 'date', label: 'التاريخ', get: (r) => r.orderDate }, { key: 'customer', label: 'العميل', get: (r) => r.customerName },
+  { key: 'order', label: 'الطلبية', get: (r) => r.orderNo }, { key: 'date', label: 'التاريخ', get: (r) => fmtDate(r.orderDate) }, { key: 'customer', label: 'العميل', get: (r) => r.customerName },
   { key: 'sales', label: 'المبيعات', get: (r) => r.salesName ?? '' }, { key: 'material', label: 'الخامة', get: (r) => r.materialName }, { key: 'design', label: 'الدسان', get: (r) => r.designCode },
   { key: 'color', label: 'اللون', get: (r) => r.colorName }, { key: 'colorCode', label: 'كود اللون', get: (r) => r.colorCode }, { key: 'sample', label: 'مرجع العينة', get: (r) => r.sampleRef ?? '' },
   { key: 'ordered', label: 'المطلوب', get: (r) => r.ordered }, { key: 'stock', label: 'من المخزون', get: (r) => r.stockQty }, { key: 'manu', label: 'للتصنيع', get: (r) => r.manufactureQty },
   { key: 'reserved', label: 'المحجوز', get: (r) => r.reserved }, { key: 'delivered', label: 'المسلّم', get: (r) => r.delivered }, { key: 'remDel', label: 'المتبقي للتسليم', get: (r) => r.remainingDelivery },
   { key: 'remSup', label: 'المتبقي للتأمين', get: (r) => r.remainingSupply }, { key: 'stage', label: 'المرحلة', get: (r) => STAGE_LABELS[r.stage] }, { key: 'priority', label: 'الأولوية', get: (r) => PRIORITY_LABELS[r.priority] },
-  { key: 'agreed', label: 'موعد التسليم', get: (r) => r.agreedDeliveryDate ?? '' }, { key: 'expected', label: 'الجاهزية المتوقعة', get: (r) => r.expectedReadyDate ?? '' },
+  { key: 'agreed', label: 'موعد التسليم', get: (r) => fmtDate(r.agreedDeliveryDate) }, { key: 'expected', label: 'الجاهزية المتوقعة', get: (r) => fmtDate(r.expectedReadyDate) },
   { key: 'follow', label: 'المسؤول', get: (r) => r.followUpName ?? '' }, { key: 'note', label: 'ملاحظات', get: (r) => r.note ?? '' },
 ];
 type TableCol = { key: string; label: string; td: (r: TrackingRow) => React.ReactNode };
 const TABLE_COLS: TableCol[] = [
-  { key: 'order', label: 'الطلبية', td: (r) => (<td className="whitespace-nowrap px-2 py-1.5 font-medium">{r.orderNo}<div className="text-[10px] text-slate-400">{tx('بند')} {r.lineNo} · {r.orderDate}</div></td>) },
+  { key: 'order', label: 'الطلبية', td: (r) => (<td className="whitespace-nowrap px-2 py-1.5 font-medium">{r.orderNo}<div className="text-[10px] text-slate-400">{tx('بند')} {r.lineNo} · {fmtDate(r.orderDate)}</div></td>) },
   { key: 'customer', label: 'العميل', td: (r) => (<td className="px-2 py-1.5">{r.customerName}</td>) },
   { key: 'material', label: 'الخامة', td: (r) => (<td className="px-2 py-1.5">{r.materialName}{r.sampleRef && <div className="text-[10px] text-indigo-600">{tx('عينة')} {r.sampleRef}</div>}{r.awaitingSample && <div className="text-[10px] font-bold text-amber-700">{tx('بانتظار اعتماد عينة')} {r.awaitingSample.sampleNo}</div>}</td>) },
   { key: 'design', label: 'الدسان', td: (r) => (<td className="px-2 py-1.5">{r.designCode || '—'}</td>) },
@@ -44,8 +46,8 @@ const TABLE_COLS: TableCol[] = [
   { key: 'remSup', label: 'المتبقي للتأمين', td: (r) => (<td className="px-2 py-1.5">{fmt(r.remainingSupply)}</td>) },
   { key: 'stage', label: 'المرحلة', td: (r) => (<td className="whitespace-nowrap px-2 py-1.5">{STAGE_LABELS[r.stage]}{r.stage !== 'NONE' && <span className="mr-1 text-[10px] text-slate-400">{r.stageConfirmed ? '(مؤكدة)' : '(يدوية)'}</span>}</td>) },
   { key: 'priority', label: 'الأولوية', td: (r) => (<td className={`px-2 py-1.5 ${r.priority === 'URGENT' ? 'font-bold text-rose-700' : ''}`}>{PRIORITY_LABELS[r.priority]}</td>) },
-  { key: 'agreed', label: 'موعد التسليم', td: (r) => (<td className="whitespace-nowrap px-2 py-1.5">{r.agreedDeliveryDate ?? '—'}{r.overdue && <span className="mr-1 text-rose-700">{tx('متأخرة')}</span>}</td>) },
-  { key: 'expected', label: 'الجاهزية المتوقعة', td: (r) => (<td className="whitespace-nowrap px-2 py-1.5">{r.expectedReadyDate ?? '—'}{r.atRisk && <span className="mr-1 text-amber-700">{tx('قد تتأخر')}</span>}</td>) },
+  { key: 'agreed', label: 'موعد التسليم', td: (r) => (<td className="whitespace-nowrap px-2 py-1.5">{r.agreedDeliveryDate ? fmtDate(r.agreedDeliveryDate) : '—'}{r.overdue && <span className="mr-1 text-rose-700">{tx('متأخرة')}</span>}</td>) },
+  { key: 'expected', label: 'الجاهزية المتوقعة', td: (r) => (<td className="whitespace-nowrap px-2 py-1.5">{r.expectedReadyDate ? fmtDate(r.expectedReadyDate) : '—'}{r.atRisk && <span className="mr-1 text-amber-700">{tx('قد تتأخر')}</span>}</td>) },
   { key: 'follow', label: 'المسؤول', td: (r) => (<td className="px-2 py-1.5">{r.followUpName ?? '—'}</td>) },
 ];
 const decodeUid = (): string => { try { const t = getStoredToken(); return t ? String(JSON.parse(atob(t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub ?? 'anon') : 'anon'; } catch { return 'anon'; } };
@@ -198,7 +200,7 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
               <div className="rounded bg-slate-50 p-1">{tx('المتبقي للتسليم')}<div className="font-bold">{fmt(r.remainingDelivery)}</div></div>
             </div>
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-              <span>{tx('موعد التسليم')}: {r.agreedDeliveryDate ?? '—'}{r.overdue && <b className="mr-1 text-rose-700">{tx('متأخرة')}</b>}</span>
+              <span>{tx('موعد التسليم')}: {r.agreedDeliveryDate ? fmtDate(r.agreedDeliveryDate) : '—'}{r.overdue && <b className="mr-1 text-rose-700">{tx('متأخرة')}</b>}</span>
               <span className="flex gap-1">
                 <button type="button" className="rounded border px-2 py-1" onClick={() => onOpenOrder?.(r.orderId)}><Eye className="h-4 w-4" /></button>
                 <button type="button" className="rounded border px-2 py-1" onClick={() => setLogFor(r)}><History className="h-4 w-4" /></button>
@@ -272,7 +274,7 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
                 const use = EXPORT_COLS.filter((c) => cols.includes(c.key)); const data = (selected.size ? rows.filter((r) => selected.has(r.lineId)) : rows);
                 const w = window.open('', '_blank'); if (!w) return;
                 const esc = (v: string | number) => String(v).replace(/[&<>]/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[m] as string));
-                w.document.write(`<html dir="${isTr() ? 'ltr' : 'rtl'}"><head><title>${tx('متابعة الطلبيات')}</title><style>@page{size:landscape}body{font-family:Tahoma,sans-serif;font-size:11px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #999;padding:3px}th{background:#eee}</style></head><body><h3>متابعة الطلبيات — ${new Date().toLocaleDateString('ar')}</h3><table><tr>${use.map((c) => `<th>${esc(tx(c.label))}</th>`).join('')}</tr>${data.map((r) => `<tr>${use.map((c) => `<td>${esc(c.get(r))}</td>`).join('')}</tr>`).join('')}</table></body></html>`);
+                w.document.write(`<html dir="${isTr() ? 'ltr' : 'rtl'}"><head><title>${tx('متابعة الطلبيات')}</title><style>@page{size:landscape}body{font-family:Tahoma,sans-serif;font-size:11px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #999;padding:3px}th{background:#eee}</style></head><body><h3>متابعة الطلبيات — ${fmtDate(new Date())}</h3><table><tr>${use.map((c) => `<th>${esc(tx(c.label))}</th>`).join('')}</tr>${data.map((r) => `<tr>${use.map((c) => `<td>${esc(c.get(r))}</td>`).join('')}</tr>`).join('')}</table></body></html>`);
                 w.document.close(); w.focus(); w.print();
               }}><Printer className="h-4 w-4" />{tx('طباعة')}</button>
               {(Object.keys(ORDER_DOC_LABELS) as OrderDocKind[]).map((k) => (
@@ -353,8 +355,8 @@ const EditDialog: React.FC<{ row: TrackingRow; onClose: () => void; onSaved: () 
             {TRACKING_STAGES.map((s) => <option key={s} value={s}>{STAGE_LABELS[s]}</option>)}</select></label>
           <label>{tx('الأولوية')}<select className={fieldCls} value={priority} onChange={(e) => setPriority(e.target.value as TrackingPriority)}>
             {TRACKING_PRIORITIES.map((s) => <option key={s} value={s}>{PRIORITY_LABELS[s]}</option>)}</select></label>
-          <label>{tx('موعد التسليم')}<input className={fieldCls} type="date" value={agreed} onChange={(e) => setAgreed(e.target.value)} /></label>
-          <label>{tx('الجاهزية المتوقعة')}<input className={fieldCls} type="date" value={expected} onChange={(e) => setExpected(e.target.value)} /></label>
+          <label>{tx('موعد التسليم')}<DateInput className={fieldCls} value={agreed} onChange={(e) => setAgreed(e.target.value)} /></label>
+          <label>{tx('الجاهزية المتوقعة')}<DateInput className={fieldCls} value={expected} onChange={(e) => setExpected(e.target.value)} /></label>
         </div>
         {needsReason && <label className="block">{tx('سبب تعديل الموعد (إلزامي)')}<input className={fieldCls} value={reason} onChange={(e) => setReason(e.target.value)} /></label>}
         <div className="flex items-end gap-2">
@@ -417,7 +419,7 @@ const DeliverySection: React.FC<{ row: TrackingRow; onChanged: () => void }> = (
       <div className="mb-1 font-bold text-slate-700">{tx('إثبات التسليم (مستقل عن الفاتورة) — مؤكد')} {fmt(confirmed)} {tx('· مفوتر')} {fmt(row.delivered)}{notInvoiced > 0.0005 && <span className="mr-2 text-amber-700">{tx('بلا فاتورة')} {fmt(notInvoiced)}</span>}</div>
       <div className="flex flex-wrap items-end gap-2">
         <label>{tx('الكمية (')}{unitLabel(row.unit)})<input className="block w-24 rounded border px-2 py-1" type="number" min="0" step="0.01" value={qty} onChange={(e) => setQty(e.target.value)} /></label>
-        <label>{tx('التاريخ')}<input className="block rounded border px-2 py-1" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>
+        <label>{tx('التاريخ')}<DateInput className="block rounded border px-2 py-1" value={date} onChange={(e) => setDate(e.target.value)} /></label>
         <label className="flex-1">{tx('ملاحظة')}<input className="block w-full rounded border px-2 py-1" value={note} onChange={(e) => setNote(e.target.value)} /></label>
         <button type="button" data-testid="confirm-delivery-btn" disabled={busy || !(Number(qty) > 0)} onClick={() => void add()} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-white disabled:opacity-50">{tx('تسجيل تسليم')}</button>
       </div>
@@ -457,7 +459,7 @@ const ShareLinkDialog: React.FC<{ row: TrackingRow; onClose: () => void }> = ({ 
         {fresh && <div className="rounded-lg border border-emerald-300 bg-emerald-50 p-2 text-xs break-all" dir="ltr">{fresh}<div className="mt-1 text-[11px] text-slate-600" dir="rtl">{tx('يظهر هذا الرابط مرة واحدة فقط — انسخه الآن.')}</div></div>}
         {links.map((l) => (
           <div key={l.id} className={`flex flex-wrap items-center gap-3 text-xs ${l.revoked || l.expired ? 'text-slate-400' : ''}`}>
-            <span>{l.createdAt.slice(0, 10)}</span><span>{tx('حتى')} {l.expiresAt.slice(0, 10)}</span><span>{tx('مشاهدات')} {l.viewCount}</span>
+            <span>{fmtDate(l.createdAt)}</span><span>{tx('حتى')} {fmtDate(l.expiresAt)}</span><span>{tx('مشاهدات')} {l.viewCount}</span>
             <span>{l.revoked ? tx('ملغى') : l.expired ? tx('منتهٍ') : tx('فعّال')}</span>
             {!l.revoked && !l.expired && <button type="button" className="text-rose-700" onClick={async () => { try { await revokeShareLink(l.id); reload(); } catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : tx('تعذر الإلغاء') }); } }}>{tx('إلغاء')}</button>}
           </div>))}
@@ -476,7 +478,7 @@ const LogDialog: React.FC<{ row: TrackingRow; onClose: () => void }> = ({ row, o
           {log.map((e, i) => (
             <li key={i} className="rounded-lg border border-slate-200 p-2">
               <div className="font-medium">{tx(FIELD_LABELS[e.field] ?? e.field)}: {prettyValue(e.field, e.old_value)} ← {prettyValue(e.field, e.new_value)}</div>
-              <div className="text-xs text-slate-500">{new Date(e.created_at).toLocaleString('ar')} · {e.user_name ?? '—'}{e.reason ? ` · ${tx('السبب')}: ${e.reason}` : ''}</div>
+              <div className="text-xs text-slate-500">{fmtDateTime(new Date(e.created_at))} · {e.user_name ?? '—'}{e.reason ? ` · ${tx('السبب')}: ${e.reason}` : ''}</div>
             </li>
           ))}
         </ul>

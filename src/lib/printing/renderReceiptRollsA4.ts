@@ -1,4 +1,5 @@
 import { displayItemCode } from '../importDisplay';
+import { fmtDateTime } from '../dateFormat';
 import { BRAND } from '../../branding';
 import type { RollLabelPreviewDto } from '../api/labelsApi';
 import { documentFooterStyles, renderDocumentFooterHtml } from './renderDocumentFooter';
@@ -33,7 +34,7 @@ export function renderReceiptRollsA4Html(d: ReceiptRollsSlipData): string {
     return `<tr><td>${i + 1}</td><td class="mono">${esc(r.barcode)}</td><td>${esc(r.itemName)}</td><td>${esc(displayItemCode(r.internalCode))}</td><td>${esc(r.colorNameAr || r.colorNameTr)}</td><td class="mono">${esc(r.colorCode)}</td><td class="mono">${q.unit === 'm' ? num(q.value) : ''}</td><td class="mono">${q.unit === 'kg' ? num(q.value) : num(wKg)}</td></tr>`;
   }).join('');
   const sum = [totM > 0 ? `<span class="mono">${num(totM)} m</span>` : '', totKg > 0 ? `<span class="mono">${num(totKg)} kg</span>` : ''].filter(Boolean).join(' &nbsp;+&nbsp; ');
-  const when = d.createdAt ? new Date(d.createdAt).toLocaleString('en-GB') : '';
+  const when = d.createdAt ? fmtDateTime(new Date(d.createdAt)) : '';
   return `<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="UTF-8"><title>إرسالية استلام ${esc(d.receiptNo)}</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}

@@ -1,4 +1,5 @@
 import type { ManufacturingOverview } from '../api/externalManufacturingApi';
+import { fmtDate } from '../dateFormat';
 import { BRAND } from '../../branding';
 import i18n from '../../i18n/config';
 
@@ -54,7 +55,7 @@ td{border:.2mm solid #ccc;padding:1.8mm}.c{text-align:center}.n{font-family:mono
 <div><b>${esc(t('print.dispatchNo'))}:</b> ${esc(job.job_no)}</div>
 <div><b>${esc(t('print.date'))}:</b> ${esc(String(job.sent_date ?? '').slice(0, 10))}</div>
 <div><b>${esc(t('print.party'))}:</b> ${esc(job.supplier_name)}</div>
-<div><b>${esc(t('pricingPrint.printedOn'))}:</b> ${esc(new Date().toLocaleDateString(lang === 'ar' ? 'ar-EG' : 'tr-TR'))}</div>
+<div><b>${esc(t('pricingPrint.printedOn'))}:</b> ${esc(fmtDate(new Date()))}</div>
 </div>
 <h2>${esc(t('pricingPrint.quantities'))}</h2>
 <table><tbody>

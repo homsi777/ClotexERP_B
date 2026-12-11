@@ -31,7 +31,7 @@ export const OrderImportDialog: React.FC<{ onClose: () => void; onDone: () => vo
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4" dir="rtl">
       <div className="max-h-[92vh] w-full max-w-4xl overflow-auto rounded-2xl bg-white p-5 shadow-xl" data-testid="order-import">
         <div className="mb-2 flex items-center justify-between"><h3 className="text-lg font-bold">{tx('استيراد طلبيات من Excel')}</h3><button type="button" onClick={onClose}><X className="h-5 w-5" /></button></div>
-        <p className="mb-1 text-xs text-slate-500">{tx('الأعمدة بالترتيب:')} {COLS.join(' | ')}{tx('. التاريخ بصيغة YYYY-MM-DD. الأسطر التي تشترك برقم الطلبية الخارجي تُجمع في طلبية واحدة. العملاء غير الموجودين لا يُنشأون تلقائياً.')}</p>
+        <p className="mb-1 text-xs text-slate-500">{tx('الأعمدة بالترتيب:')} {COLS.join(' | ')}{tx('. التاريخ بصيغة يوم/شهر/سنة (dd/mm/yyyy). الأسطر التي تشترك برقم الطلبية الخارجي تُجمع في طلبية واحدة. العملاء غير الموجودين لا يُنشأون تلقائياً.')}</p>
         <textarea value={text} onChange={(e) => { setText(e.target.value); setPv(null); }} rows={7} className="w-full rounded-lg border p-2 font-mono text-xs" data-testid="import-text" />
         {pv && (
           <div className="mt-2 text-sm">

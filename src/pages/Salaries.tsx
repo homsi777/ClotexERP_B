@@ -1,4 +1,5 @@
 import { renderEmployeesListA4Html } from '../lib/printing/renderEmployeesListA4';
+import { fmtDateTime } from '../lib/dateFormat';
 import { DateInput } from '../components/common/DateInput';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -847,7 +848,7 @@ export const Salaries = () => {
                   <li key={entry.id} className="rounded-lg border border-slate-100 px-3 py-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-bold text-slate-800">{t(`auditLog.actions.${entry.action}`, entry.action)}</span>
-                      <span className="text-xs text-slate-400">{new Date(entry.created_at).toLocaleString()}</span>
+                      <span className="text-xs text-slate-400">{fmtDateTime(new Date(entry.created_at))}</span>
                     </div>
                     <div className="mt-1 text-xs text-slate-500">
                       {entry.user_name || '—'} — {JSON.stringify(entry.details)}

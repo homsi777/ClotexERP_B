@@ -1,4 +1,5 @@
 import { DateInput } from '../components/common/DateInput';
+import { fmtDate } from '../lib/dateFormat';
 import React, { useMemo, useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Search, Filter, Plus, RefreshCw, X, Trash2 } from 'lucide-react';
@@ -36,7 +37,7 @@ function todayIsoDate(): string {
 
 export const Journal = () => {
   const { t, i18n } = useTranslation('journal');
-  const dateLocale = i18n.language === 'ar' ? 'ar-SA' : 'tr-TR';
+  const dateLocale = i18n.language === 'ar' ? 'ar-u-ca-gregory-nu-latn' : 'tr-TR';
   const formatSourceType = useCallback(
     (st: string | null | undefined): string => {
       if (!st) return t('table.dash');
@@ -304,7 +305,7 @@ export const Journal = () => {
                       }`}
                     >
                       <td className="px-6 py-4 font-mono font-medium text-slate-500">{line.entry_id}</td>
-                      <td className="px-6 py-4 text-slate-600 font-medium">{new Date(line.date).toLocaleDateString(dateLocale)}</td>
+                      <td className="px-6 py-4 text-slate-600 font-medium">{fmtDate(new Date(line.date))}</td>
                       <td className="px-6 py-4 text-slate-700 text-xs">{formatSourceType(line.source_type)}</td>
                       <td className="px-6 py-4 font-bold text-slate-900">
                         <span className="text-indigo-600 font-mono text-xs px-2 py-1 bg-indigo-50 rounded ml-2">

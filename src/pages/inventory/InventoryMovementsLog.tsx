@@ -1,4 +1,5 @@
 import { DateInput } from '../../components/common/DateInput';
+import { fmtDateTime } from '../../lib/dateFormat';
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -302,7 +303,7 @@ export const InventoryMovementsLog: React.FC = () => {
                     onClick={() => openDocumentDetail(doc)}
                     className="border-t border-slate-100 hover:bg-indigo-50/60 cursor-pointer"
                   >
-                    <td className="p-3 text-slate-600 text-xs">{new Date(doc.doc_date).toLocaleString()}</td>
+                    <td className="p-3 text-slate-600 text-xs">{fmtDateTime(new Date(doc.doc_date))}</td>
                     <td className="p-3">
                       <span className={`inline-block rounded px-2 py-0.5 text-xs font-bold ${DOC_KIND_BADGE_COLORS[doc.doc_kind]}`}>
                         {t(`docKind.${doc.doc_kind}`)}
@@ -372,7 +373,7 @@ export const InventoryMovementsLog: React.FC = () => {
                     className="border-t border-slate-100 hover:bg-indigo-50/60 cursor-pointer"
                   >
                     <td className="p-3 font-mono font-bold text-slate-700">#{row.movement_no}</td>
-                    <td className="p-3 text-slate-600 text-xs">{new Date(row.movement_at).toLocaleString()}</td>
+                    <td className="p-3 text-slate-600 text-xs">{fmtDateTime(new Date(row.movement_at))}</td>
                     <td className="p-3">
                       <span className={`inline-block rounded px-2 py-0.5 text-xs font-bold ${KIND_BADGE_COLORS[row.movement_kind]}`}>
                         {t(`kind.${row.movement_kind}`)}

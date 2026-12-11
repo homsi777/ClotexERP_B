@@ -1,4 +1,5 @@
 import {useEffect,useState} from 'react';
+import { fmtDateTime } from '../../lib/dateFormat';
 import {usePermissions} from '../../hooks/usePermissions';
 import {getItemSpecificationHistory,listItemSpecifications,saveItemSpecification,type ItemSpecificationRow,type ItemSpecificationHistory} from '../../lib/api/orderWorkflowApi';
 import {listManufacturingSpecifications,type ManufacturingSpecificationSummary} from '../../lib/api/manufacturingReferenceApi';
@@ -47,7 +48,7 @@ export function ManufacturingItemSpecificationMapping(){
       </select></label>
       <label className="block">سبب التغيير <input className="rounded border p-2" disabled={busy} maxLength={2000} value={reason} onChange={e=>setReason(e.target.value)}/></label>
       <button type="button" className="rounded bg-indigo-600 p-2 text-white" disabled={busy||!reason.trim()||!has('manufacturing.specifications.approve')} onClick={()=>void save()}>حفظ الربط مع سجل تدقيق</button>
-      <details><summary>تاريخ الربط</summary>{history.map(row=><p key={row.id} className="border-t py-2 text-sm">مراجعة {row.revision} — {row.specification_version_id??'إلغاء الربط'} — {row.reason} — {row.username??'—'} — {new Date(row.created_at).toLocaleString()}</p>)}</details>
+      <details><summary>تاريخ الربط</summary>{history.map(row=><p key={row.id} className="border-t py-2 text-sm">مراجعة {row.revision} — {row.specification_version_id??'إلغاء الربط'} — {row.reason} — {row.username??'—'} — {fmtDateTime(new Date(row.created_at))}</p>)}</details>
     </>}
   </fieldset>;
 }

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { fmtDate, fmtDateTime } from '../../lib/dateFormat';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, Download, FileSearch, Loader2, Upload } from 'lucide-react';
 import {
@@ -79,7 +80,7 @@ export default function ImportAudit() {
               <input type="checkbox" checked={selected.has(b.id)}
                 onChange={(e) => setSelected((p) => { const n = new Set(p); if (e.target.checked) n.add(b.id); else n.delete(b.id); return n; })} />
               <span className="font-medium">{b.file_name}</span>
-              <span className="text-gray-500">{new Date(b.created_at).toLocaleString('ar')} · {b.row_count} صف · {b.created_roll_count} توب · {b.status}</span>
+              <span className="text-gray-500">{fmtDateTime(new Date(b.created_at))} · {b.row_count} صف · {b.created_roll_count} توب · {b.status}</span>
             </label>
           ))}
           {batches.length === 0 && <div className="p-3 text-sm text-gray-500">لا توجد دفعات استيراد مخزون.</div>}
@@ -96,7 +97,7 @@ export default function ImportAudit() {
             <select className="border rounded px-1 py-0.5 text-xs" value={f.batchId ?? ''}
               onChange={(e) => setFiles((p) => p.map((x, j) => j === i ? { ...x, batchId: e.target.value || null } : x))}>
               <option value="">ربط تلقائي باسم الملف</option>
-              {batches.map((b) => <option key={b.id} value={b.id}>{b.file_name} · {new Date(b.created_at).toLocaleDateString('ar')}</option>)}
+              {batches.map((b) => <option key={b.id} value={b.id}>{b.file_name} · {fmtDate(new Date(b.created_at))}</option>)}
             </select>
             <button className="text-rose-600 text-xs" onClick={() => setFiles((p) => p.filter((_, j) => j !== i))}>إزالة</button>
           </div>
@@ -137,7 +138,7 @@ export default function ImportAudit() {
                 <thead className="bg-gray-100"><tr>{['الملف', 'التاريخ', 'صفوف', 'مرتبطة بتوب', 'أتواب بلا مصدر', 'التغطية', 'ملاحظة'].map((h) => <th key={h} className="border px-1 text-right">{h}</th>)}</tr></thead>
                 <tbody>{report.coverage.map((c) => (
                   <tr key={c.batchId} className={c.needsUpload ? 'bg-amber-50' : ''}>
-                    <td className="border px-1">{c.fileName}</td><td className="border px-1">{new Date(c.createdAt).toLocaleDateString('ar')}</td>
+                    <td className="border px-1">{c.fileName}</td><td className="border px-1">{fmtDate(new Date(c.createdAt))}</td>
                     <td className="border px-1">{c.rows}</td><td className="border px-1">{c.rowsLinkedToRoll}</td><td className="border px-1">{c.rollsWithoutSourceRow}</td>
                     <td className="border px-1">{c.level}</td><td className="border px-1">{c.note}</td>
                   </tr>))}</tbody>

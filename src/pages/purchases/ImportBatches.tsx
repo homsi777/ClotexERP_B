@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { fmtDate } from '../../lib/dateFormat';
 import {
   FileSpreadsheet, RefreshCw, CheckCircle2, XCircle, Clock,
   Package, ArrowRight, Upload, Eye, Tags,
@@ -54,7 +55,7 @@ const BatchStatusBadge = ({ status }: { status: BatchStatus }) => {
 
 export const ImportBatches = () => {
   const { t, i18n } = useTranslation('importBatches');
-  const dateLocale = i18n.language === 'ar' ? 'ar-SA' : 'tr-TR';
+  const dateLocale = i18n.language === 'ar' ? 'ar-u-ca-gregory-nu-latn' : 'tr-TR';
   const { showToast } = useToast();
   const navigate = useNavigate();
   const [batches, setBatches] = useState<PurchaseImportBatchDto[]>([]);
@@ -188,7 +189,7 @@ export const ImportBatches = () => {
                   <td className="py-3 px-4 text-slate-700">{b.warehouse_name ?? '—'}</td>
                   <td className="py-3 px-4 font-mono text-slate-600">{b.invoice_no ?? '—'}</td>
                   <td className="py-3 px-4 text-xs text-slate-500 whitespace-nowrap">
-                    {b.invoice_date ? new Date(b.invoice_date).toLocaleDateString(dateLocale) : '—'}
+                    {b.invoice_date ? fmtDate(new Date(b.invoice_date)) : '—'}
                   </td>
                   <td className="py-3 px-4"><BatchStatusBadge status={b.status} /></td>
                   <td className="py-3 px-4 font-mono">{b.row_count}</td>
@@ -210,10 +211,10 @@ export const ImportBatches = () => {
                     {parseFloat(b.total_length_m).toFixed(2)}
                   </td>
                   <td className="py-3 px-4 text-xs text-slate-500 whitespace-nowrap">
-                    {new Date(b.created_at).toLocaleDateString(dateLocale)}
+                    {fmtDate(new Date(b.created_at))}
                   </td>
                   <td className="py-3 px-4 text-xs text-slate-500 whitespace-nowrap">
-                    {b.confirmed_at ? new Date(b.confirmed_at).toLocaleDateString(dateLocale) : '—'}
+                    {b.confirmed_at ? fmtDate(new Date(b.confirmed_at)) : '—'}
                   </td>
                   <td className="py-3 px-4">
                     <div className="flex items-center gap-1">

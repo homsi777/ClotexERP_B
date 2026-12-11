@@ -1,4 +1,5 @@
 import { listPartnerAccounts, type PartnerAccount } from '../lib/api/partnerAccountsApi';
+import { fmtDate } from '../lib/dateFormat';
 import { DateInput } from '../components/common/DateInput';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useCurrencyWithBranchDefault } from '../hooks/useDefaultCurrency';
@@ -409,7 +410,7 @@ export const CollectionBonds = () => {
             {t('voucherDataLabel')}{' '}
             <span className="text-emerald-600 font-mono">{voucherNo || (loadingMeta ? '...' : t('voucherNoPending'))}</span>
           </h3>
-          <div className="text-sm text-slate-500">{t('dateLabel')} {new Date().toLocaleDateString(i18n.language === 'ar' ? 'ar-SA' : 'tr-TR')}</div>
+          <div className="text-sm text-slate-500">{t('dateLabel')} {fmtDate(new Date())}</div>
         </div>
 
         <div className="p-6 space-y-6" data-enter-scope>

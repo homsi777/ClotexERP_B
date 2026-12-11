@@ -1,4 +1,5 @@
 import { displayItemCode } from '../../lib/importDisplay';
+import { fmtDateTime } from '../../lib/dateFormat';
 import { ClassificationFilter, classFilterParams, EMPTY_CLASS_FILTER, type ClassFilter } from '../../components/inventory/ClassificationFilter';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -10,7 +11,7 @@ import {
 import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
 
 const nf = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 });
-const when = (s: string) => new Date(s).toLocaleString('en-GB');
+const when = (s: string) => fmtDateTime(new Date(s));
 const RESULT_LABEL: Record<ScanResultKind, { text: string; cls: string }> = {
   COUNTED: { text: 'تم جرده ✓', cls: 'bg-emerald-100 text-emerald-800' },
   DUPLICATE: { text: 'ممسوح سابقاً', cls: 'bg-slate-100 text-slate-700' },

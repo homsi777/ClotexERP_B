@@ -1,4 +1,5 @@
 import {useCallback,useEffect,useMemo,useState} from 'react';
+import { fmtDate } from '../lib/dateFormat';
 import {useSearchParams} from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import {Link} from 'react-router-dom';
@@ -58,7 +59,7 @@ export function PartyBalancesPage({kind}:{kind:BalanceKind}){
     const esc=(v:unknown)=>String(v??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]!));
     const body=rows.flatMap(r=>r.currencies.filter(c=>!currency||c.currency===currency).map(c=>`<tr><td>${esc(r.name)}</td><td>${esc(r.code)}</td><td dir="ltr">${esc(c.currency)}</td><td dir="ltr">${nf(c.balance)}</td><td>${esc(sideLabel(c))}</td><td dir="ltr">${nf(c.pendingCheques)}</td><td dir="ltr">${nf(c.expectedBalance)}</td><td dir="ltr">${nf(c.aging.d0_30)}</td><td dir="ltr">${nf(c.aging.d31_60)}</td><td dir="ltr">${nf(c.aging.d61_90)}</td><td dir="ltr">${nf(c.aging.d90plus)}</td><td>${esc(c.lastPaymentDate??'')}</td></tr>`)).join('');
     const tot=(data?.totals??[]).map(t=>`<p dir="ltr"><b>${esc(t.currency)}</b> — ${esc(L.total1)}: ${nf(t.owedToUs)} · ${esc(L.total2)}: ${nf(t.weOwe)}</p>`).join('');
-    w.document.write(`<!doctype html><html dir="rtl"><head><meta charset="utf-8"><title>${esc(L.title)}</title><style>body{font:12px Tahoma,Arial}table{width:100%;border-collapse:collapse}th,td{border:1px solid #888;padding:4px;text-align:right}@page{size:A4 landscape;margin:10mm}</style></head><body><h2>${esc(L.title)} — ${new Date().toLocaleDateString('en-GB')}</h2>${tot}<table><thead><tr><th>${esc(L.party)}</th><th>الكود</th><th>العملة</th><th>الرصيد</th><th>الجهة</th><th>شيكات معلّقة</th><th>المتوقع</th><th>0-30</th><th>31-60</th><th>61-90</th><th>+90</th><th>آخر دفعة</th></tr></thead><tbody>${body}</tbody></table><p>${esc(data?.note??'')}</p></body></html>`);
+    w.document.write(`<!doctype html><html dir="rtl"><head><meta charset="utf-8"><title>${esc(L.title)}</title><style>body{font:12px Tahoma,Arial}table{width:100%;border-collapse:collapse}th,td{border:1px solid #888;padding:4px;text-align:right}@page{size:A4 landscape;margin:10mm}</style></head><body><h2>${esc(L.title)} — ${fmtDate(new Date())}</h2>${tot}<table><thead><tr><th>${esc(L.party)}</th><th>الكود</th><th>العملة</th><th>الرصيد</th><th>الجهة</th><th>شيكات معلّقة</th><th>المتوقع</th><th>0-30</th><th>31-60</th><th>61-90</th><th>+90</th><th>آخر دفعة</th></tr></thead><tbody>${body}</tbody></table><p>${esc(data?.note??'')}</p></body></html>`);
     w.document.close();w.focus();setTimeout(()=>w.print(),300);
   };
 
@@ -164,7 +165,7 @@ function ShareModal({kind,row,onClose}:{kind:BalanceKind;row:PartyBalanceRow;onC
     void (kind==='customers'?getCustomerStatementByCurrency(row.id,{}):getSupplierStatementByCurrency(row.id,{})).then(r0=>{
       if(!active)return;
       const res=r0.data;
-      const lines:string[]=[`كشف حساب — ${row.name}`,new Date().toLocaleDateString('en-GB'),''];
+      const lines:string[]=[`كشف حساب — ${row.name}`,fmtDate(new Date()),''];
       for(const e of res.byCurrency){
         lines.push(`العملة ${e.currency}`);
         for(const r of e.rows.slice(-8))lines.push(`${r.date} · ${r.typeLabel} ${r.documentNo} · ${r.debit?`مدين ${nf(r.debit)}`:''}${r.credit?`دائن ${nf(r.credit)}`:''} · الرصيد ${nf(r.balance)}`);

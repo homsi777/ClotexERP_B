@@ -1,4 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { DateInput } from '../../components/common/DateInput';
+import { parseDmy } from '../../lib/dateInputFormat';
+import { fmtDateTime } from '../../lib/dateFormat';
 import { tx } from '../../lib/orders/orderI18n';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { FlaskConical, Plus, Search, X } from 'lucide-react';
@@ -135,7 +138,7 @@ const CreateDialog: React.FC<{ onClose: () => void; onCreated: (id: string) => v
             <label key={k} className="flex items-center gap-1"><input type="checkbox" checked={purposes.includes(k)} onChange={(e) => setPurposes((p) => (e.target.checked ? [...p, k] : p.filter((x) => x !== k)))} />{v}</label>))}</div></fieldset>
         <label className="block">الألوان (سطر لكل لون: الاسم، الكود، الكمية — اختياري)<textarea rows={3} className={`${inputCls} font-mono text-xs`} value={colors} onChange={(e) => setColors(e.target.value)} /></label>
         <div className="grid grid-cols-2 gap-2">
-          <label>{tx('الإنجاز المتوقع')}<input type="date" className={inputCls} value={expected} onChange={(e) => setExpected(e.target.value)} /></label>
+          <label>{tx('الإنجاز المتوقع')}<DateInput className={inputCls} value={expected} onChange={(e) => setExpected(e.target.value)} /></label>
           <label>{tx('مكان حفظ العينة')}<input className={inputCls} value={location} onChange={(e) => setLocation(e.target.value)} /></label>
         </div>
         <label className="block">{tx('الوصف والملاحظات')}<textarea rows={2} className={inputCls} value={desc} onChange={(e) => setDesc(e.target.value)} /></label>
@@ -181,7 +184,7 @@ const DetailDrawer: React.FC<{ id: string; canManage: boolean; onClose: () => vo
       {tab === 'history' && (
         <ul className="space-y-1 text-sm">{d.events.map((e) => (
           <li key={e.id} className="rounded border border-slate-200 p-2"><b>{e.event_type}</b>{e.to_status ? ` : ${STATUS_LABELS[e.from_status ?? ''] ?? e.from_status ?? ''} ← ${STATUS_LABELS[e.to_status]}` : ''}
-            {e.note ? ` — ${e.note}` : ''}<div className="text-xs text-slate-500">{new Date(e.created_at).toLocaleString('ar')} · {e.user_name ?? '—'}</div></li>))}</ul>)}
+            {e.note ? ` — ${e.note}` : ''}<div className="text-xs text-slate-500">{fmtDateTime(new Date(e.created_at))} · {e.user_name ?? '—'}</div></li>))}</ul>)}
     </Modal>
   );
 };
@@ -249,7 +252,7 @@ const FlowPanel: React.FC<{ d: SampleDetail; canManage: boolean; closed: boolean
         <div className="space-y-2">
           <div className="flex flex-wrap gap-2">{['TECH_REVIEW', 'COSTING', 'QUOTED', 'TRIAL', 'QC', 'AWAITING_DECISION', 'NO_RESPONSE', 'ARCHIVED'].filter((x) => x !== s.status).map((x) => (
             <button key={x} type="button" className="rounded-lg border px-3 py-1.5 hover:bg-slate-50" data-testid={`move-${x}`} onClick={() => {
-              if (x === 'NO_RESPONSE') { const dt = window.prompt(tx('موعد المتابعة (YYYY-MM-DD)')); if (dt) void move(x, { followUpDate: dt }); } else void move(x);
+              if (x === 'NO_RESPONSE') { const dt = window.prompt(tx('موعد المتابعة (يوم/شهر/سنة)')); const iso = dt ? parseDmy(dt) : null; if (dt && !iso) window.alert(tx('تاريخ غير صالح')); else if (iso) void move(x, { followUpDate: iso }); } else void move(x);
             }}>{STATUS_LABELS[x]}</button>))}</div>
           {missing.length > 0 && <button type="button" className="text-xs text-amber-700 underline" onClick={() => {
             const why = window.prompt(`${tx('تخطي المراحل الإلزامية')} (${missing.map((m: string) => STAGE_LABELS[m]).join('، ')}) — ${tx('اكتب السبب')}`);
@@ -288,7 +291,7 @@ const CustodyPanel: React.FC<{ d: SampleDetail; canManage: boolean; act: Act; id
             {s.must_return && s.return_status !== 'RETURNED' && <button type="button" className="rounded-lg border px-3 py-1.5" onClick={() => void act(() => moveSampleCustody(id, { returned: true, note: note || null }), tx('سُجّلت إعادتها للعميل'))}>{tx('تمت إعادتها للعميل')}</button>}
           </div>
         </div>)}
-      <ul className="space-y-1">{d.custody.map((m) => <li key={m.id} className="rounded border p-2">{m.to_department ?? ''} {m.to_location ?? ''} {m.note ?? ''}<div className="text-xs text-slate-500">{new Date(m.created_at).toLocaleString('ar')}</div></li>)}</ul>
+      <ul className="space-y-1">{d.custody.map((m) => <li key={m.id} className="rounded border p-2">{m.to_department ?? ''} {m.to_location ?? ''} {m.note ?? ''}<div className="text-xs text-slate-500">{fmtDateTime(new Date(m.created_at))}</div></li>)}</ul>
     </div>
   );
 };

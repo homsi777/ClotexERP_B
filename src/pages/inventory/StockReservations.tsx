@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { fmtDate } from '../../lib/dateFormat';
+import { parseDmy } from '../../lib/dateInputFormat';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Bookmark, Plus, Search, Printer, FileDown, FileSpreadsheet, Eye, Pencil, Send, X, RefreshCw, AlertTriangle } from 'lucide-react';
 import { useToast } from '../../components/NonBlockingToast';
@@ -337,7 +339,7 @@ function Preview({ id, legacyKind, onClose, onChanged, onEdit, prefs, branch }: 
             {legacy && h.invoiceId && <Link className={`${btn} bg-white`} to={`/invoices/sales/${h.invoiceId}/edit`}>فتح المسودة</Link>}
             {active && warehouseEditable && <button className={`${btn} bg-white`} onClick={() => onEdit(d)}><Pencil size={13} /> تعديل / أتواب / ربط أوردر</button>}
             {active && warehouseEditable && h.status !== 'DRAFT' && <button disabled={busy} className={`${btn} bg-amber-500 text-white border-amber-500`} onClick={() => void run(() => sendToAccounting(h.id), 'أُرسل للمحاسبة للتسعير والفوترة')}><Send size={13} /> إرسال للمحاسبة للتسعير والفوترة</button>}
-            {active && !['PENDING_PRICING', 'IN_PROCESS'].includes(h.status) && <button disabled={busy} className={`${btn} bg-white`} onClick={() => { const v = window.prompt('تاريخ التمديد الجديد (YYYY-MM-DD)', h.expiresOn ?? ''); if (v) void run(() => extendReservation(h.id, v, 'تمديد'), 'تم التمديد'); }}>تمديد</button>}
+            {active && !['PENDING_PRICING', 'IN_PROCESS'].includes(h.status) && <button disabled={busy} className={`${btn} bg-white`} onClick={() => { const v = window.prompt('تاريخ التمديد الجديد (يوم/شهر/سنة)', fmtDate(h.expiresOn)); const vi = v ? parseDmy(v) : null; if (v && !vi) window.alert('تاريخ غير صالح'); else if (vi) void run(() => extendReservation(h.id, vi, 'تمديد'), 'تم التمديد'); }}>تمديد</button>}
             {h.status === 'PENDING_PRICING' && <button disabled={busy} className={`${btn} bg-sky-600 text-white border-sky-600`} onClick={() => void run(async () => { await startProcessing(h.id); if (h.invoiceId) navigate(`/invoices/sales/${h.invoiceId}/edit`); }, 'بدأت المعالجة')}>بدء المعالجة وفتح الفاتورة</button>}
             {h.status === 'IN_PROCESS' && h.invoiceId && <Link className={`${btn} bg-sky-600 text-white border-sky-600`} to={`/invoices/sales/${h.invoiceId}/edit`}>فتح المسودة للتسعير</Link>}
             {['PENDING_PRICING', 'IN_PROCESS'].includes(h.status) && <button disabled={busy} className={`${btn} bg-white text-rose-700`} onClick={() => { const v = window.prompt('سبب الإعادة للمخزن (تبقى الأتواب محجوزة وتبقى مسودة الفاتورة بأسعارها)'); if (v?.trim()) void run(() => sendBack(h.id, v.trim()), 'أُعيد للمخزن'); }}>إعادة للمخزن</button>}

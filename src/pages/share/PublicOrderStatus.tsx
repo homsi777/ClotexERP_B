@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { fmtDate } from '../../lib/dateFormat';
 import { useParams } from 'react-router-dom';
 import { apiFetch } from '../../lib/api/client';
 import { STAGE_LABELS, type TrackingStage } from '../../lib/api/orderTrackingApi';
@@ -29,7 +30,7 @@ export default function PublicOrderStatus() {
         {!data && !err && <div className="text-slate-500">{tx('جارٍ التحميل…')}</div>}
         {data && (
           <>
-            <div className="text-sm text-slate-500">{data.orderDate} · {tx('الرابط صالح حتى')} {data.expiresAt.slice(0, 10)}</div>
+            <div className="text-sm text-slate-500">{fmtDate(data.orderDate)} · {tx('الرابط صالح حتى')} {fmtDate(data.expiresAt)}</div>
             <div className="space-y-2">
               {data.lines.map((l, i) => (
                 <div key={i} className="rounded-xl border border-slate-200 bg-white p-3 text-sm">
@@ -41,8 +42,8 @@ export default function PublicOrderStatus() {
                   </div>
                   <div className="mt-2 flex flex-wrap gap-x-4 text-xs text-slate-600">
                     <span>{tx('المرحلة')}: {STAGE_LABELS[l.stage]}</span>
-                    {l.agreedDeliveryDate && <span>{tx('موعد التسليم')}: {l.agreedDeliveryDate}</span>}
-                    {l.expectedReadyDate && <span>{tx('الجاهزية المتوقعة')}: {l.expectedReadyDate}</span>}
+                    {l.agreedDeliveryDate && <span>{tx('موعد التسليم')}: {fmtDate(l.agreedDeliveryDate)}</span>}
+                    {l.expectedReadyDate && <span>{tx('الجاهزية المتوقعة')}: {fmtDate(l.expectedReadyDate)}</span>}
                   </div>
                 </div>
               ))}

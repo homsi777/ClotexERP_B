@@ -1,4 +1,5 @@
 import { listPartnerAccounts, type PartnerAccount } from '../lib/api/partnerAccountsApi';
+import { fmtDate } from '../lib/dateFormat';
 import { DateInput } from '../components/common/DateInput';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -48,7 +49,7 @@ const accountKindToPaymentMethod = (kind: CashboxAccountKind): VoucherLinePaymen
 
 export const PaymentBonds = () => {
   const { t, i18n } = useTranslation('paymentBonds');
-  const dateLocale = i18n.language === 'ar' ? 'ar-SA' : 'tr-TR';
+  const dateLocale = i18n.language === 'ar' ? 'ar-u-ca-gregory-nu-latn' : 'tr-TR';
   const { showToast } = useToast();
   const [cashboxes, setCashboxes] = useState<CashboxDto[]>([]);
   const [customers, setCustomers] = useState<ApiCustomer[]>([]);
@@ -485,7 +486,7 @@ export const PaymentBonds = () => {
               {voucherNo || (loadingMeta ? '...' : t('page.generatedAfterSave'))}
             </span>
           </h3>
-          <div className="text-sm text-slate-500">{t('page.dateLabel')} {new Date().toLocaleDateString(dateLocale)}</div>
+          <div className="text-sm text-slate-500">{t('page.dateLabel')} {fmtDate(new Date())}</div>
         </div>
 
         <div className="p-6 space-y-6" data-enter-scope>

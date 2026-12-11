@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { fmtDateTime } from '../../lib/dateFormat';
 import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { ListPlus, Loader2, Printer, Scissors, Search, Trash2 } from 'lucide-react';
@@ -594,7 +595,7 @@ export const RollCut: React.FC = () => {
                   <td className="p-3 font-mono text-violet-700" dir="ltr">{item.cut_barcode}</td>
                   <td className="p-3">{num(Number(item.cut_length_m))} م</td>
                   <td className="p-3">{num(Number(item.original_length_after_m))} م</td>
-                  <td className="p-3 text-xs text-slate-500">{new Date(item.created_at).toLocaleString('ar-SY')}</td>
+                  <td className="p-3 text-xs text-slate-500">{fmtDateTime(new Date(item.created_at))}</td>
                   <td className="p-3">
                     <button type="button" onClick={() => void reprint(item)}
                       className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-white">

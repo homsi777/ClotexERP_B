@@ -1,4 +1,5 @@
 import { DateInput } from '../../components/common/DateInput';
+import { fmtDate } from '../../lib/dateFormat';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AttendanceStatusPanel } from '../../components/hr/AttendanceStatusPanel';
 import { EmployeeAttendanceSummary } from '../../components/hr/EmployeeAttendanceSummary';
@@ -608,7 +609,7 @@ export function Attendance() {
             <tbody>
               {records.map((r) => (
                 <tr key={r.id} className="border-t border-slate-100">
-                  <td className="p-3">{r.attendance_date.slice(0, 10)}</td>
+                  <td className="p-3">{fmtDate(r.attendance_date)}</td>
                   <td className="p-3 font-mono text-xs">{r.employee_code}</td>
                   <td className="p-3 font-bold text-slate-800">{r.full_name}</td>
                   <td className="p-3">{r.check_in_time?.slice(0, 5) || '—'}</td>

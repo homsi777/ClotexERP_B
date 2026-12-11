@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { fmtDate } from '../../lib/dateFormat';
 import { Download, Loader2, Search, X } from 'lucide-react';
 import { listSoldMaterialReport, type SoldMaterialReportRow } from '../../lib/api/soldMaterialsReportApi';
 import { renderSoldMaterialsReportA4Html } from '../../lib/printing/renderSoldMaterialsReportA4';
@@ -112,7 +113,7 @@ export function SoldMaterialsReportModal({ open, onClose }: { open: boolean; onC
                     <td className="px-3 py-3 text-center font-mono">{formatNumber(row.meters, 3)}</td>
                     <td className="px-3 py-3 text-center font-mono">{formatNumber(row.unit_price)} {row.currency_code}</td>
                     <td className="px-3 py-3 text-center font-mono">{row.invoice_no}</td>
-                    <td className="px-3 py-3 text-center font-mono">{String(row.invoice_date).slice(0, 10)}</td>
+                    <td className="px-3 py-3 text-center font-mono">{fmtDate(row.invoice_date)}</td>
                   </tr>
                 ))}
               </tbody>

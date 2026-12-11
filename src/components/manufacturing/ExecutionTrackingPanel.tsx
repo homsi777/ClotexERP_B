@@ -1,4 +1,5 @@
 import { DateInput } from '../common/DateInput';
+import { fmtDate, fmtDateTime } from '../../lib/dateFormat';
 import {useEffect,useRef,useState} from 'react';
 import {getExecutionTracking,saveExecutionTracking,type ExecutionStage,type ExecutionData,type ExecutionOption} from '../../lib/api/manufacturingExecutionApi';
 
@@ -39,6 +40,6 @@ export function ExecutionTrackingPanel({stage,subjectId,canManage,onChanged}:Pro
  {input('ملاحظات / سبب العملية',notes,setNotes)}<button type="button" className="rounded bg-indigo-700 px-4 py-2 text-white" onClick={()=>void save(beam?'HANDOVER':'DAILY_LOG')}>حفظ {beam?'التسليم':'سجل التشغيل'}</button>
  {stage==='WARPING'&&<div className="space-y-2 border-t pt-3"><h4>تجاوز خيط الحاشية التشغيلي</h4><p className="text-sm">تُحفظ المواصفة الأصلية دون تعديل.</p>{input('عدد خيوط الحاشية',threads,setThreads,'number')}{input('وصف خيط الحاشية البديل',yarn,setYarn)}<button type="button" onClick={()=>void save('SELVEDGE_OVERRIDE')}>حفظ تجاوز الحاشية</button>{data.subject.selvedge_override&&<pre className="whitespace-pre-wrap">{JSON.stringify(data.subject.selvedge_override,null,2)}</pre>}</div>}
  </fieldset>}
- <h4 className="font-semibold">سجل العمليات</h4>{data.history.length===0&&<p>لا توجد عمليات مسجلة.</p>}{data.history.map(h=><details key={h.id} className="rounded border p-2"><summary>{h.operation} / {new Date(h.created_at).toLocaleString('ar')} / {h.created_by_user_id}</summary><pre className="overflow-auto whitespace-pre-wrap text-xs">{JSON.stringify(h.details,null,2)}</pre></details>)}
+ <h4 className="font-semibold">سجل العمليات</h4>{data.history.length===0&&<p>لا توجد عمليات مسجلة.</p>}{data.history.map(h=><details key={h.id} className="rounded border p-2"><summary>{h.operation} / {fmtDateTime(new Date(h.created_at))} / {h.created_by_user_id}</summary><pre className="overflow-auto whitespace-pre-wrap text-xs">{JSON.stringify(h.details,null,2)}</pre></details>)}
  </>}</section>;
 }

@@ -1,6 +1,7 @@
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 import { BRAND } from '../branding';
+import { fmtDate } from './dateFormat';
 import type { Invoice } from '../types';
 import { flattenAccountStatementDisplayRows } from './customerStatementInvoiceDetails';
 import { buildCustomerStatementFileName, buildSupplierStatementFileName } from './printing/documentFileNames';
@@ -361,7 +362,7 @@ const renderFabricStatementHtml = (options: {
     <div style="text-align: center; font-size: 11px; color: #94a3b8; margin-top: 20px; padding-top: 15px; border-top: 1px solid #e2e8f0;">
       <p style="margin: 0;font-weight:700;letter-spacing:2px;color:${BRAND.primaryColor};">${BRAND.name} — ${BRAND.tagline}</p>
       <p style="margin: 4px 0 0;">${t('fabricStatement.footerGeneratedBy', { descriptionAr: BRAND.descriptionAr })}</p>
-      <p style="margin: 0; margin-top: 5px;">${new Date().toLocaleDateString(arLocale() === 'ar' ? 'ar-SA' : 'tr-TR', { year: 'numeric', month: 'long', day: 'numeric' })}</p>
+      <p style="margin: 0; margin-top: 5px;">${fmtDate(new Date())}</p>
     </div>
   `;
 };

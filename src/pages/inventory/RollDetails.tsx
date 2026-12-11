@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { fmtDate } from '../../lib/dateFormat';
 import { useTranslation } from 'react-i18next';
 import {
   ArrowRight, RefreshCw, Pencil, MoveRight, ToggleLeft, Printer,
@@ -418,7 +419,7 @@ export const RollDetails = () => {
     loadRoll();
   };
 
-  const dateLocale = i18n.language === 'ar' ? 'ar-SA' : 'tr-TR';
+  const dateLocale = i18n.language === 'ar' ? 'ar-u-ca-gregory-nu-latn' : 'tr-TR';
 
   if (loading) {
     return (
@@ -527,8 +528,8 @@ export const RollDetails = () => {
           <DataRow label={t('page.purchaseInvoiceLabel')} value={roll.purchase_invoice_no} />
           <DataRow label={t('page.supplierRollRefLabel')} value={<span className="font-mono">{roll.supplier_roll_ref}</span>} />
           <DataRow label={t('page.notesLabel')} value={roll.notes} />
-          <DataRow label={t('page.addedDateLabel')} value={new Date(roll.created_at).toLocaleDateString(dateLocale)} />
-          <DataRow label={t('page.lastUpdatedLabel')} value={new Date(roll.updated_at).toLocaleDateString(dateLocale)} />
+          <DataRow label={t('page.addedDateLabel')} value={fmtDate(new Date(roll.created_at))} />
+          <DataRow label={t('page.lastUpdatedLabel')} value={fmtDate(new Date(roll.updated_at))} />
         </div>
       </div>
 
@@ -559,7 +560,7 @@ export const RollDetails = () => {
                 {roll.movements.map(m => (
                   <tr key={m.id} className="border-b border-slate-100 hover:bg-slate-50/50 transition">
                     <td className="py-3 px-4 whitespace-nowrap text-xs text-slate-500">
-                      {new Date(m.created_at).toLocaleDateString(dateLocale)}
+                      {fmtDate(new Date(m.created_at))}
                     </td>
                     <td className="py-3 px-4">
                       <span className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded text-xs font-medium">

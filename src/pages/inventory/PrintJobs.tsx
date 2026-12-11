@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { fmtDate } from '../../lib/dateFormat';
 import { useTranslation } from 'react-i18next';
 import {
   Printer, RefreshCw, ArrowRight, Tags, CheckCircle2, XCircle, Clock,
@@ -16,7 +17,7 @@ const JOB_STATUS_COLOR: Record<string, string> = {
 
 export const PrintJobs: React.FC = () => {
   const { t, i18n } = useTranslation('printJobs');
-  const dateLocale = i18n.language === 'ar' ? 'ar-SA' : 'tr-TR';
+  const dateLocale = i18n.language === 'ar' ? 'ar-u-ca-gregory-nu-latn' : 'tr-TR';
   const JOB_STATUS_LABEL: Record<string, string> = {
     CREATED:   t('status.created'),
     PREVIEWED: t('status.previewed'),
@@ -121,7 +122,7 @@ export const PrintJobs: React.FC = () => {
               {!loading && jobs.map(job => (
                 <tr key={job.id} className="border-b border-slate-100 hover:bg-slate-50/50 transition">
                   <td className="py-3 px-4 text-xs text-slate-500 whitespace-nowrap">
-                    {new Date(job.created_at).toLocaleDateString(dateLocale)}
+                    {fmtDate(new Date(job.created_at))}
                   </td>
                   <td className="py-3 px-4 text-slate-700">{job.job_type}</td>
                   <td className="py-3 px-4 text-slate-600 text-xs">
@@ -139,7 +140,7 @@ export const PrintJobs: React.FC = () => {
                   <td className="py-3 px-4 text-slate-500 text-xs">{job.template_name ?? '—'}</td>
                   <td className="py-3 px-4 text-slate-500 text-xs">{job.page_size ?? '—'}</td>
                   <td className="py-3 px-4 text-xs text-slate-500 whitespace-nowrap">
-                    {job.printed_at ? new Date(job.printed_at).toLocaleDateString(dateLocale) : '—'}
+                    {job.printed_at ? fmtDate(new Date(job.printed_at)) : '—'}
                   </td>
                   <td className="py-3 px-4 text-xs text-slate-400">{job.notes ?? '—'}</td>
                 </tr>

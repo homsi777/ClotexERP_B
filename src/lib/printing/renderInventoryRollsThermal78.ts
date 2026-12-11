@@ -1,4 +1,5 @@
 import { commercialDsanFrom } from '../rolls/rollDisplay';
+import { fmtDate } from '../dateFormat';
 import type { FabricRollDto } from '../api/fabricRollsApi';
 import { displayImportedColorCode, displayImportedColorName } from '../importDisplay';
 import { getRollLengthMeters, summarizeRollAvailability } from '../inventory/rollAvailability';
@@ -119,7 +120,7 @@ ${o.logoSrc ? `<img class="logo" src="${o.logoSrc}" alt="${esc(o.brandName ?? 'C
 <h1>${esc(title)}</h1>
 <div class="meta">
 ${o.searchQuery ? `<div><span>البحث</span><span>${esc(o.searchQuery)}</span></div>` : ''}
-<div><span>التاريخ</span><span style="direction:ltr">${printedAt.toLocaleDateString('en-GB')} ${printedAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</span></div>
+<div><span>التاريخ</span><span style="direction:ltr">${fmtDate(printedAt)} ${printedAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</span></div>
 <div><span>المستودع</span><span>${esc(o.warehouseLabel || 'كل المستودعات')}</span></div>
 </div>
 ${rollsHtml || '<p style="text-align:center;font-size:9pt">لا أتواب.</p>'}

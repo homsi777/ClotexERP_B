@@ -1,4 +1,5 @@
 import { commercialItemCode } from '../../lib/importDisplay';
+import { fmtDateTime } from '../../lib/dateFormat';
 import { CartelaWarehouseFilter } from '../../components/cartela/CartelaWarehouseFilter';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
@@ -1169,7 +1170,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                       )}
                     </td>
                     <td className="p-3 text-slate-500 text-xs">
-                      {new Date(item.updated_at).toLocaleString(i18n.language === 'tr' ? 'tr-TR' : 'ar-SY')}
+                      {fmtDateTime(new Date(item.updated_at))}
                     </td>
                     <td className="p-3">
                       <div className="flex flex-wrap gap-1.5">

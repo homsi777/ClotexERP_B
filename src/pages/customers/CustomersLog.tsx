@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { fmtDate } from '../../lib/dateFormat';
 import { useTranslation } from 'react-i18next';
 import { Search, Filter, User, Loader2 } from 'lucide-react';
 import { listPartyLogs, type PartyActivityRow } from '../../lib/api/partyLogsApi';
@@ -91,7 +92,7 @@ export const CustomersLog = () => {
                   <tr key={log.id} className="hover:bg-slate-50 transition-colors bg-white">
                     <td className="px-6 py-4 font-medium text-slate-500 font-mono text-xs">{log.id.slice(0, 8)}…</td>
                     <td className="px-6 py-4 text-slate-600 font-medium">
-                      {new Date(log.activity_at).toLocaleDateString(i18n.language === 'ar' ? 'ar-SY' : 'tr-TR')}
+                      {fmtDate(new Date(log.activity_at))}
                     </td>
                     <td className="px-6 py-4">
                       <span className="flex items-center gap-2 font-bold text-indigo-600">

@@ -15,6 +15,7 @@
  * No PostgreSQL / DB credentials shown or stored here.
  */
 
+import { fmtDate } from '../../lib/dateFormat';
 import React, { useEffect, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -132,7 +133,7 @@ p { margin: 2mm 0; font-size: 10pt; }
 <h2 style="letter-spacing:3px;">CLOTEX</h2>
 <p style="font-size:9pt;letter-spacing:4px;color:#64748b;margin-top:-2mm;">CLOTHES TEXTILE</p>
 <p>${t('desktop.testPrint.printerLabel', { printer: labelPrinter })}</p>
-<p style="font-size:8pt;color:#64748b">${new Date().toLocaleDateString(i18n.language === 'ar' ? 'ar-SA' : 'tr-TR')}</p>
+<p style="font-size:8pt;color:#64748b">${fmtDate(new Date())}</p>
 </div></body></html>`;
     try {
       const res = await window.fabricApp.printHtml(testHtml, {

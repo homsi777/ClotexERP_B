@@ -1,4 +1,5 @@
 import QRCode from 'qrcode';
+import { fmtDate } from '../dateFormat';
 import { lazyLabels, tx } from '../orders/orderI18n';
 import { PURPOSE_LABELS, SOURCE_LABELS, STATUS_LABELS, type SampleDetail } from '../api/samplesApi';
 
@@ -23,17 +24,17 @@ export async function printSampleDocument(d: SampleDetail, kind: SampleDoc): Pro
   const head = `<div class="h"><div><b>${esc(s.sample_no)}</b> — ${tx('إصدار')} V${v.version_no}<br/>${esc(s.party_name)}</div><img src="${qr}" width="70" height="70"/></div>`;
   let page = '';
   if (kind === 'sticker') {
-    page = `<div class="st"><img src="${qr}" width="90" height="90"/><div><b>${esc(s.sample_no)}</b><div>${esc(s.barcode)}</div><div>${esc(s.material_name)}</div><div>${new Date(s.created_at).toLocaleDateString('ar')}</div></div></div>`;
+    page = `<div class="st"><img src="${qr}" width="90" height="90"/><div><b>${esc(s.sample_no)}</b><div>${esc(s.barcode)}</div><div>${esc(s.material_name)}</div><div>${fmtDate(new Date(s.created_at))}</div></div></div>`;
   } else if (kind === 'card') {
-    page = `${head}<h3>${tx('بطاقة عينة')}</h3><table><tr><td>${tx('الخامة')}</td><td>${esc(s.material_name)}</td></tr><tr><td>${tx('التاريخ')}</td><td>${new Date(s.created_at).toLocaleDateString('ar')}</td></tr><tr><td>${tx('الحالة')}</td><td>${esc(STATUS_LABELS[s.status])}</td></tr></table>${colors ? `<h4>${tx('الألوان')}</h4><table><tr><th>${tx('اللون')}</th><th>${tx('الكود')}</th><th>${tx('الكمية')}</th></tr>${colors}</table>` : ''}`;
+    page = `${head}<h3>${tx('بطاقة عينة')}</h3><table><tr><td>${tx('الخامة')}</td><td>${esc(s.material_name)}</td></tr><tr><td>${tx('التاريخ')}</td><td>${fmtDate(new Date(s.created_at))}</td></tr><tr><td>${tx('الحالة')}</td><td>${esc(STATUS_LABELS[s.status])}</td></tr></table>${colors ? `<h4>${tx('الألوان')}</h4><table><tr><th>${tx('اللون')}</th><th>${tx('الكود')}</th><th>${tx('الكمية')}</th></tr>${colors}</table>` : ''}`;
   } else if (kind === 'tech') {
     page = `${head}<h3>${tx('تقرير التحليل الفني')}</h3><table><tr><td>${tx('المصدر')}</td><td>${esc(SOURCE_LABELS[s.source_kind])}</td></tr><tr><td>${tx('الأغراض')}</td><td>${esc(s.purposes.map((p: string) => PURPOSE_LABELS[p]).join('، '))}</td></tr><tr><td>${tx('الوصف')}</td><td>${esc(s.description)}</td></tr></table><h4>${tx('المواصفات')}</h4><table>${spec || `<tr><td>${tx('لا مواصفات')}</td></tr>`}</table>${v.qa_result ? `<p>${tx('نتيجة الفحص')}: ${esc(v.qa_result)} ${esc(v.qa_notes)}</p>` : ''}`;
   } else if (kind === 'quote') {
     if (v.price_amount == null || v.price_amount === '') { window.alert(tx('لا يوجد سعر مسجّل لهذا الإصدار أو لا تملك صلاحية التسعير')); return; }
-    const valid = new Date(Date.now() + 14 * 86400000).toLocaleDateString('ar');
-    page = `${head}<h3>${tx('عرض سعر عينة')}</h3><table><tr><td>${tx('الخامة')}</td><td>${esc(s.material_name)}</td></tr><tr><td>${tx('السعر')}</td><td><b>${esc(v.price_amount)} ${esc(v.price_currency ?? '')}</b></td></tr><tr><td>${tx('التاريخ')}</td><td>${new Date().toLocaleDateString('ar')}</td></tr><tr><td>${tx('صالح حتى')}</td><td>${valid}</td></tr></table>${colors ? `<h4>${tx('الألوان والكميات')}</h4><table><tr><th>${tx('اللون')}</th><th>${tx('الكود')}</th><th>${tx('الكمية')}</th></tr>${colors}</table>` : ''}<p>${tx('السعر لا يشمل الضرائب والشحن ما لم يُذكر خلاف ذلك.')}</p>`;
+    const valid = fmtDate(new Date(Date.now() + 14 * 86400000));
+    page = `${head}<h3>${tx('عرض سعر عينة')}</h3><table><tr><td>${tx('الخامة')}</td><td>${esc(s.material_name)}</td></tr><tr><td>${tx('السعر')}</td><td><b>${esc(v.price_amount)} ${esc(v.price_currency ?? '')}</b></td></tr><tr><td>${tx('التاريخ')}</td><td>${fmtDate(new Date())}</td></tr><tr><td>${tx('صالح حتى')}</td><td>${valid}</td></tr></table>${colors ? `<h4>${tx('الألوان والكميات')}</h4><table><tr><th>${tx('اللون')}</th><th>${tx('الكود')}</th><th>${tx('الكمية')}</th></tr>${colors}</table>` : ''}<p>${tx('السعر لا يشمل الضرائب والشحن ما لم يُذكر خلاف ذلك.')}</p>`;
   } else {
-    page = `${head}<h3>${tx('طلب تنفيذ عينة')}</h3><table><tr><td>${tx('الخامة')}</td><td>${esc(s.material_name)}</td></tr><tr><td>${tx('الإنجاز المتوقع')}</td><td>${esc(s.expected_date)}</td></tr><tr><td>${tx('سبب هذا الإصدار')}</td><td>${esc(v.reason)}</td></tr></table><h4>${tx('المواصفات المطلوبة')}</h4><table>${spec || '<tr><td>—</td></tr>'}</table>${colors ? `<h4>${tx('الألوان والكميات')}</h4><table><tr><th>${tx('اللون')}</th><th>${tx('الكود')}</th><th>${tx('الكمية')}</th></tr>${colors}</table>` : ''}`;
+    page = `${head}<h3>${tx('طلب تنفيذ عينة')}</h3><table><tr><td>${tx('الخامة')}</td><td>${esc(s.material_name)}</td></tr><tr><td>${tx('الإنجاز المتوقع')}</td><td>${esc(fmtDate(s.expected_date))}</td></tr><tr><td>${tx('سبب هذا الإصدار')}</td><td>${esc(v.reason)}</td></tr></table><h4>${tx('المواصفات المطلوبة')}</h4><table>${spec || '<tr><td>—</td></tr>'}</table>${colors ? `<h4>${tx('الألوان والكميات')}</h4><table><tr><th>${tx('اللون')}</th><th>${tx('الكود')}</th><th>${tx('الكمية')}</th></tr>${colors}</table>` : ''}`;
   }
   const w = window.open('', '_blank'); if (!w) return;
   w.document.write(`<html dir="rtl"><head><title>${esc(s.sample_no)}</title><style>${kind === 'sticker' ? '@page{size:80mm 50mm;margin:2mm}' : '@page{size:A4;margin:12mm}'}body{font-family:Tahoma,sans-serif;font-size:12px}table{border-collapse:collapse;width:100%;margin:6px 0}td,th{border:1px solid #999;padding:4px;text-align:right}.h{display:flex;justify-content:space-between;align-items:center}.st{display:flex;gap:8px;align-items:center;font-size:11px}</style></head><body>${page}</body></html>`);

@@ -1,4 +1,5 @@
 import { DateInput } from '../../components/common/DateInput';
+import { fmtDate } from '../../lib/dateFormat';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Plus, Search, Wallet, ArrowUpRight, ArrowDownRight, Loader2, ArrowLeftRight } from 'lucide-react';
@@ -475,7 +476,7 @@ export const Safes = () => {
                 transfers.map((transfer) => (
                   <tr key={transfer.id} className="hover:bg-slate-50">
                     <td className="px-4 py-3 font-mono text-slate-700">{transfer.transfer_no}</td>
-                    <td className="px-4 py-3 text-slate-600">{String(transfer.transfer_date).slice(0, 10)}</td>
+                    <td className="px-4 py-3 text-slate-600">{fmtDate(transfer.transfer_date)}</td>
                     <td className="px-4 py-3 text-slate-700">{transfer.from_cashbox_name}</td>
                     <td className="px-4 py-3 text-slate-700">{transfer.to_cashbox_name}</td>
                     <td className="px-4 py-3 font-bold text-slate-900">

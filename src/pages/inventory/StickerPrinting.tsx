@@ -13,6 +13,7 @@
  *  - Inline toast result â€” no confirmation dialog for silent prints
  */
 
+import { fmtDate } from '../../lib/dateFormat';
 import React, { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import i18n from '../../i18n/config';
@@ -276,7 +277,7 @@ const RollRow = ({
         {(roll.label_print_count ?? 0) > 0 ? t('status.printedCount', { count: roll.label_print_count }) : t('status.notPrinted')}
       </span>
       {roll.last_label_printed_at && (
-        <div className="text-[11px] text-slate-400 mt-1">{new Date(roll.last_label_printed_at).toLocaleDateString('ar-SA')}</div>
+        <div className="text-[11px] text-slate-400 mt-1">{fmtDate(new Date(roll.last_label_printed_at))}</div>
       )}
     </td>
     <td className="py-2 px-3 font-mono text-xs text-slate-600" dir="ltr" data-testid="sticker-row-lot">{roll.lot_no || '—'}</td>
@@ -1130,7 +1131,7 @@ useEffect(() => {
                   <option value="">{t('batch.chooseConfirmedBatch')}</option>
                   {batches.map(b => (
                     <option key={b.id} value={b.id}>
-                      {t('batch.optionLabel', { fileName: b.file_name, count: b.created_roll_count, date: new Date(b.created_at).toLocaleDateString('ar-SA') })}
+                      {t('batch.optionLabel', { fileName: b.file_name, count: b.created_roll_count, date: fmtDate(new Date(b.created_at)) })}
                     </option>
                   ))}
                 </select>

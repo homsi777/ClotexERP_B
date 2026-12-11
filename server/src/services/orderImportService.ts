@@ -14,9 +14,17 @@ const STAGE_MAP: Record<string, string> = {
   'قيد الفحص': 'INSPECTION', 'الفحص': 'INSPECTION', 'جاهز بالمخزون': 'READY_IN_STOCK', 'جاهز': 'READY_IN_STOCK',
 };
 const norm = (s: string | undefined) => (s ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+// يقبل dd/mm/yyyy (أو dd-mm-yyyy / dd.mm.yyyy) ويحوّله إلى ISO؛ ويترك yyyy-mm-dd كما هو
+const toIsoDate = (s?: string) => {
+  const t = (s ?? '').trim();
+  const m = t.match(/^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})$/);
+  return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : t;
+};
+const normDates = (rows: ImportRow[]): ImportRow[] => rows.map((r) => ({ ...r, date: toIsoDate(r.date), deliveryDate: toIsoDate(r.deliveryDate), readyDate: toIsoDate(r.readyDate), followUp: toIsoDate(r.followUp) }));
 const isDate = (s?: string) => !s || (/^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s)));
 
-export async function previewOrderImport(db: PoolClient, companyId: string, rows: ImportRow[]) {
+export async function previewOrderImport(db: PoolClient, companyId: string, rawRows: ImportRow[]) {
+  const rows = normDates(rawRows);
   const customers = (await db.query('SELECT id,code,name FROM customers WHERE company_id=$1', [companyId])).rows;
   const byName = new Map<string, string[]>();
   for (const c of customers) for (const k of [norm(c.name), norm(c.code)]) if (k) byName.set(k, [...(byName.get(k) ?? []), c.id]);
@@ -52,7 +60,8 @@ export async function previewOrderImport(db: PoolClient, companyId: string, rows
 }
 
 /** الاستيراد ينشئ طلبيات (مفتوحة للمتابعة) وبنودها وتتبعها فقط: لا حجز ولا فاتورة ولا قيد ولا حركة مخزون ولا عميل/خامة/لون جديد. */
-export async function commitOrderImport(db: PoolClient, u: JwtPayload, rows: ImportRow[]) {
+export async function commitOrderImport(db: PoolClient, u: JwtPayload, rawRows: ImportRow[]) {
+  const rows = normDates(rawRows);
   await db.query(`SELECT pg_advisory_xact_lock(hashtext($1), hashtext('ORDER_IMPORT'))`, [u.companyId]);
   const pv = await previewOrderImport(db, u.companyId, rows);
   const bad = new Set(pv.rows.filter((x) => x.status === 'ERROR').map((x) => x.groupKey));

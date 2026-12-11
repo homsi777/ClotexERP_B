@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { fmtDateTime } from '../../lib/dateFormat';
 import { Loader2, PackageMinus, Plus, Warehouse } from 'lucide-react';
 import * as api from '../../lib/api/purchaseCatalogApi';
 
@@ -57,7 +58,7 @@ export function OperatingWarehouses() {
     </section>
 
     {moves.length > 0 && <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><b className="text-sm">آخر الحركات</b>
-      <ul className="mt-2 divide-y text-sm">{moves.slice(0, 40).map((m) => <li key={m.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5"><span><b>{MOVE[m.type] ?? m.type}</b> · {m.itemName} · <span className="font-mono">{nf(m.quantity)}</span> {UNIT[m.unit] ?? m.unit}{m.notes ? ` — ${m.notes}` : ''}</span><span className="text-xs text-slate-500">{m.by ?? ''} · {new Date(m.createdAt).toLocaleString('en-GB')}</span></li>)}</ul></section>}
+      <ul className="mt-2 divide-y text-sm">{moves.slice(0, 40).map((m) => <li key={m.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5"><span><b>{MOVE[m.type] ?? m.type}</b> · {m.itemName} · <span className="font-mono">{nf(m.quantity)}</span> {UNIT[m.unit] ?? m.unit}{m.notes ? ` — ${m.notes}` : ''}</span><span className="text-xs text-slate-500">{m.by ?? ''} · {fmtDateTime(new Date(m.createdAt))}</span></li>)}</ul></section>}
 
     {disp && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3" onClick={() => setDisp(null)}><div className="w-full max-w-md space-y-3 rounded-2xl bg-white p-4 shadow-xl" onClick={(e) => e.stopPropagation()} dir="rtl">
       <b className="text-lg">تصريف: {disp.name}</b><p className="text-xs text-slate-500">الرصيد المتاح {nf(disp.quantity)} {UNIT[disp.unit] ?? disp.unit}</p>

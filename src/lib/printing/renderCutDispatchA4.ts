@@ -1,4 +1,5 @@
 import { BRAND } from '../../branding';
+import { fmtDateTime } from '../dateFormat';
 import type { CutDispatchDetail } from '../api/rollCutApi';
 import { documentFooterStyles, renderDocumentFooterHtml } from './renderDocumentFooter';
 import { renderRollTableBlockHtml } from './rollTableBlock';
@@ -49,7 +50,7 @@ export function renderCutDispatchA4Html(d: CutDispatchDetail): string {
   const groupRows = groups.map((g) => `<tr><td>${esc(g.material)}</td><td class="mono">${esc(g.materialCode)}</td><td>${esc(g.colour)}</td><td class="mono">${esc(g.colourCode)}</td><td class="mono">${g.rolls}</td><td class="mono">${nf(g.meters)}</td>${priced ? `<td class="mono">${g.unitPrice != null ? nf(g.unitPrice) : ''}</td><td class="mono">${g.unitPrice != null ? nf(g.meters * g.unitPrice) : ''}</td>` : ''}</tr>`).join('');
   const rollRows = rollRowsFromCutDispatch(d.lines);
   const originalByPiece = new Map(d.lines.map((l) => [l.cutPieceRollId || l.cutId, l.originalBarcode]));
-  const when = new Date(d.createdAt).toLocaleString('en-GB');
+  const when = fmtDateTime(new Date(d.createdAt));
   return `<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="UTF-8"><title>إرسالية قص ${esc(d.dispatchNo)}</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}

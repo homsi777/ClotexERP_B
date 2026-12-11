@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { fmtDate } from '../../lib/dateFormat';
 import { useTranslation } from 'react-i18next';
 import { Search, Filter, ArrowUpRight, ArrowDownRight, Loader2 } from 'lucide-react';
 import {
@@ -178,7 +179,7 @@ export const TreasuryLog = () => {
                   <tr key={log.id} className="hover:bg-slate-50 transition-colors bg-white">
                     <td className="px-5 py-4 font-medium text-indigo-600 font-mono text-xs">{log.movement_no}</td>
                     <td className="px-5 py-4 text-slate-600 font-medium whitespace-nowrap">
-                      {new Date(log.movement_at).toLocaleDateString(dateLocale)}
+                      {fmtDate(new Date(log.movement_at))}
                     </td>
                     <td className="px-5 py-4">
                       <div className="font-semibold text-slate-900">{log.party_name || '—'}</div>

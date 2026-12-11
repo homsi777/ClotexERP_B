@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { fmtDateTime } from '../../lib/dateFormat';
 import { useTranslation } from 'react-i18next';
 import { Loader2, ShieldCheck, X } from 'lucide-react';
 import {
@@ -272,7 +273,7 @@ export const PermissionMatrixEditor: React.FC<{ user: PermUser; onSaved: (mode: 
                 <summary className="cursor-pointer font-bold">{L.history}</summary>
                 <ul className="mt-2 space-y-1">
                   {data.audit.map((a, i) => (
-                    <li key={i}>{new Date(a.changed_at).toLocaleString(i18n.language)} — {a.changed_by_name ?? '—'} ({L.by}) · {a.mode} · {L.added}: {a.added.length} · {L.removed}: {a.removed.length}</li>
+                    <li key={i}>{fmtDateTime(new Date(a.changed_at))} — {a.changed_by_name ?? '—'} ({L.by}) · {a.mode} · {L.added}: {a.added.length} · {L.removed}: {a.removed.length}</li>
                   ))}
                 </ul>
               </details>

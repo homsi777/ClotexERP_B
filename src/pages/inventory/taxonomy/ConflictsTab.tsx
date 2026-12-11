@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { fmtDateTime } from '../../../lib/dateFormat';
 import { Loader2 } from 'lucide-react';
 import {
   taxonomyApi, type ColorTableData, type ColorTableInput, type ColorTablePreview, type ConflictGroup, type InfoRoll, type ResolvedEntry, type StageFilter,
@@ -235,7 +236,7 @@ export function ConflictsTab({ stage, active, warehouses, onMsg, onChanged }: {
         <table className="w-full text-xs">
           <thead><tr className="border-b text-right text-slate-500"><th>التاريخ</th><th>الخامة</th><th>النوع</th><th>الأتواب</th><th>السبب</th><th>الحالة</th></tr></thead>
           <tbody>{resolved.map((r) => (
-            <tr key={r.id} className="border-b"><td>{new Date(r.created_at).toLocaleString('ar')}</td><td>{r.item_name ?? '—'}</td>
+            <tr key={r.id} className="border-b"><td>{fmtDateTime(new Date(r.created_at))}</td><td>{r.item_name ?? '—'}</td>
               <td>{r.op_type === 'COLOR_TABLE' ? 'جدول تصحيح' : 'قرار تعارض'}</td><td>{r.summary?.rolls ?? ''}</td><td>{r.reason}</td><td>{r.status === 'UNDONE' ? 'متراجَع عنها' : 'منفّذة'}</td></tr>
           ))}</tbody>
         </table>

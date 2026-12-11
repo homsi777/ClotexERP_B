@@ -1,4 +1,5 @@
 import { displayImportedColorCode, displayImportedColorName, displayItemCode } from '../lib/importDisplay';
+import { fmtDateTime } from '../lib/dateFormat';
 import { EntryTotals } from '../components/inventory/EntryTotals';
 import { DateInput } from '../components/common/DateInput';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -935,11 +936,11 @@ export const ReturnInvoices = () => {
                   <dt className="text-slate-500">{t('detail.returnReason')}</dt>
                   <dd>{detail.reason || '—'}</dd>
                   <dt className="text-slate-500">posted_at</dt>
-                  <dd>{detail.posted_at ? new Date(detail.posted_at).toLocaleString() : '—'}</dd>
+                  <dd>{detail.posted_at ? fmtDateTime(new Date(detail.posted_at)) : '—'}</dd>
                   <dt className="text-slate-500">{t('detail.cancel')}</dt>
                   <dd>
                     {detail.cancelled_at
-                      ? `${new Date(detail.cancelled_at).toLocaleString()} — ${detail.cancellation_reason || ''}`
+                      ? `${fmtDateTime(new Date(detail.cancelled_at))} — ${detail.cancellation_reason || ''}`
                       : '—'}
                   </dd>
                   <dt className="text-slate-500">{t('detail.glEntry')}</dt>

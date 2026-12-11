@@ -1,4 +1,5 @@
 import { orderMetadataRows } from './customerOrderMetadata';
+import { fmtDate } from './dateFormat';
 import * as XLSX from 'xlsx';
 import type { Customer, CustomerOrder } from '../types';
 import { exportPrintHtmlToPdf } from './printing/documentPrint';
@@ -154,7 +155,7 @@ function renderTextoriaStyleLogoHtml(): string {
 function formatPdfLocaleDate(dateIso: string): string {
   try {
     const d = new Date(dateIso.includes('T') ? dateIso : `${dateIso}T12:00:00`);
-    return Number.isNaN(d.getTime()) ? dateIso : d.toLocaleDateString('ar-SA');
+    return Number.isNaN(d.getTime()) ? dateIso : fmtDate(d);
   } catch {
     return dateIso;
   }
@@ -348,7 +349,7 @@ export function renderCustomerOrderPdfHtml(order: CustomerOrder, customer: Custo
     <div style="text-align:center;font-size:10px;color:#666;margin-top:14px;padding-top:10px;border-top:1px solid ${PDF_BORDER};font-family:${PDF_FONT};">
       <p style="margin:0;font-weight:700;letter-spacing:2px;color:${BRAND.primaryColor};">${escapeHtml(BRAND.name)} — ${escapeHtml(BRAND.tagline)}</p>
       <p style="margin:2px 0 0;">${escapeHtml(BRAND.descriptionAr)}</p>
-      <p style="margin:4px 0 0;">${escapeHtml(new Date().toLocaleDateString('ar-SA'))}</p>
+      <p style="margin:4px 0 0;">${escapeHtml(fmtDate(new Date()))}</p>
     </div>
   `;
 }

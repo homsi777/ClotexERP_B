@@ -1,4 +1,5 @@
 import { DateInput } from '../../components/common/DateInput';
+import { fmtDate } from '../../lib/dateFormat';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronLeft, ChevronRight, Loader2, Printer, RefreshCw, RotateCcw, TrendingUp } from 'lucide-react';
@@ -645,7 +646,7 @@ export const ProfitDetails = () => {
                     <tbody>
                       {(topCustomer.topInvoices ?? []).map((inv) => (
                         <tr key={inv.invoiceId || inv.invoiceNo} className="border-b border-slate-100 hover:bg-slate-50">
-                          <td className="p-3 font-mono">{String(inv.invoiceDate ?? '').slice(0, 10)}</td>
+                          <td className="p-3 font-mono">{fmtDate(inv.invoiceDate)}</td>
                           <td className="p-3 font-mono text-indigo-700">{dash(inv.invoiceNo)}</td>
                           <td className="p-3 font-mono">{fmtMoney(inv.salesAmount)}</td>
                           <td className="p-3 font-mono">{fmtMeters(inv.soldMeters)}</td>
@@ -763,7 +764,7 @@ const InvoiceTable = ({ rows, loading }: { rows: Record<string, unknown>[]; load
     <tbody>
       {rows.map((row, index) => (
         <tr key={`${row.invoice_no}-${index}`} className="border-b border-slate-100 hover:bg-slate-50">
-          <td className="p-3 font-mono">{String(row.invoice_date ?? '').slice(0, 10)}</td>
+          <td className="p-3 font-mono">{fmtDate(row.invoice_date as string)}</td>
           <td className="p-3 font-mono text-indigo-700">{dash(row.invoice_no)}</td>
           <td className="p-3 font-bold text-slate-900">{dash(row.customer_name)}</td>
           <td className="p-3 font-mono">{fmtMoney(row.sales_amount)}</td>
@@ -820,7 +821,7 @@ const LineTable = ({ rows, loading }: { rows: Record<string, unknown>[]; loading
     <tbody>
       {rows.map((row, index) => (
         <tr key={`${row.line_id ?? row.invoice_no}-${index}`} className="border-b border-slate-100 hover:bg-slate-50">
-          <td className="p-3 font-mono">{String(row.invoice_date ?? '').slice(0, 10)}</td>
+          <td className="p-3 font-mono">{fmtDate(row.invoice_date as string)}</td>
           <td className="p-3 font-mono text-indigo-700">{dash(row.invoice_no)}</td>
           <td className="p-3 font-bold text-slate-900">{dash(row.customer_name)}</td>
           <td className="p-3">{paymentStatusLabel(row.payment_status)}</td>

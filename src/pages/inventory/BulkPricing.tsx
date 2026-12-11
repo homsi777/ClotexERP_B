@@ -1,4 +1,6 @@
 import { displayItemCode } from '../../lib/importDisplay';
+import { fmtDate } from '../../lib/dateFormat';
+import { fmtDateTime } from '../../lib/dateFormat';
 import { useDefaultCurrency } from '../../hooks/useDefaultCurrency';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -354,7 +356,7 @@ export const BulkPricing = () => {
                   <option value="">{t('chooseSpecificInvoiceOption')}</option>
                   {recentInvoices.map((inv) => (
                     <option key={inv.id} value={inv.id}>
-                      {inv.invoice_no} · {inv.invoice_date.slice(0, 10)} · {inv.supplier_name ?? '—'} · {t('rollsCount', { count: inv.roll_count })}
+                      {inv.invoice_no} · {fmtDate(inv.invoice_date)} · {inv.supplier_name ?? '—'} · {t('rollsCount', { count: inv.roll_count })}
                     </option>
                   ))}
                 </select>
@@ -373,7 +375,7 @@ export const BulkPricing = () => {
               <span>{t('currentInvoiceLabel')}</span>
               <span className="font-mono bg-slate-100 px-2 py-0.5 rounded">{activeInvoice.invoice_no}</span>
               <span>·</span>
-              <span>{activeInvoice.invoice_date.slice(0, 10)}</span>
+              <span>{fmtDate(activeInvoice.invoice_date)}</span>
               <span>·</span>
               <span>{activeInvoice.supplier_name ?? t('noSupplier')}</span>
               <span>·</span>
@@ -466,7 +468,7 @@ export const BulkPricing = () => {
                           <span>
                             <span className="font-mono">{group.last_purchase_invoice_no}</span>
                             {group.last_purchase_invoice_date && (
-                              <span className="text-slate-400 block">{group.last_purchase_invoice_date.slice(0, 10)}</span>
+                              <span className="text-slate-400 block">{fmtDate(group.last_purchase_invoice_date)}</span>
                             )}
                           </span>
                         ) : (

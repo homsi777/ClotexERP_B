@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { fmtDateTime } from '../../lib/dateFormat';
 import { useSearchParams } from 'react-router-dom';
 import { displayItemCode } from '../../lib/importDisplay';
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronLeft, Loader2, RotateCcw } from 'lucide-react';
@@ -455,7 +456,7 @@ export default function TaxonomyManager() {
           <tbody>
             {ops.map((o) => (
               <tr key={o.id} className="border-b">
-                <td>{new Date(o.created_at).toLocaleString('ar')}</td><td>{o.op_type}</td><td>{o.reason}</td>
+                <td>{fmtDateTime(new Date(o.created_at))}</td><td>{o.op_type}</td><td>{o.reason}</td>
                 <td>{String((o.summary as { rolls?: number; movedRolls?: number }).rolls ?? (o.summary as { movedRolls?: number }).movedRolls ?? '')}</td>
                 <td>{o.status === 'UNDONE' ? 'متراجَع عنها' : 'منفّذة'}</td>
                 <td>{o.status === 'APPLIED' && <Btn onClick={() => void guard(async () => { await taxonomyApi.undo(o.id); setOps(await taxonomyApi.operations()); await loadTree(); setMsg({ ok: true, text: 'تم التراجع' }); })}><RotateCcw className="inline h-3 w-3" /> تراجع</Btn>}</td>

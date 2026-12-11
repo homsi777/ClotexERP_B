@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { fmtDateTime } from '../../lib/dateFormat';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowRight, Download, FileSpreadsheet, FileText, Loader2, Printer, Scissors, Tag } from 'lucide-react';
 import {
@@ -68,7 +69,7 @@ export const CutDispatchesList = () => {
             {rows.map((r) => (
               <tr key={r.id} className="border-t hover:bg-slate-50/70">
                 <td className="p-3 font-mono font-bold" dir="ltr">{r.dispatchNo}</td>
-                <td className="p-3 text-xs text-slate-500">{new Date(r.createdAt).toLocaleString('en-GB')}</td>
+                <td className="p-3 text-xs text-slate-500">{fmtDateTime(new Date(r.createdAt))}</td>
                 <td className="p-3 font-bold">{r.customerName ?? '—'}</td>
                 <td className="p-3 font-mono">{r.rolls}</td>
                 <td className="p-3 font-mono">{nf(r.totalMeters)} م</td>
@@ -197,7 +198,7 @@ export const CutDispatchDetailPage = () => {
           <button type="button" onClick={() => nav('/inventory/cut-dispatches')} className="rounded-lg border p-2 hover:bg-slate-50" aria-label="رجوع"><ArrowRight className="h-4 w-4" /></button>
           <div>
             <h1 className="text-2xl font-bold text-slate-900">إرسالية قص <span className="font-mono" dir="ltr">{d.dispatchNo}</span></h1>
-            <p className="text-sm text-slate-500">{badge(d.status)} · {new Date(d.createdAt).toLocaleString('en-GB')}</p>
+            <p className="text-sm text-slate-500">{badge(d.status)} · {fmtDateTime(new Date(d.createdAt))}</p>
           </div>
         </div>
         <div className="flex flex-wrap gap-2">

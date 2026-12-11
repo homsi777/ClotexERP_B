@@ -1,4 +1,5 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
+import { fmtDate } from '../../lib/dateFormat';
 import * as XLSX from 'xlsx';
 import {LayoutGrid,Loader2,Pencil,Plus,Printer,Table2,Trash2,FileSpreadsheet,FileDown,ArrowLeft,Upload} from 'lucide-react';
 import {WorkbookSheetGrid,type SheetGrid} from './WorkbookSheetGrid';
@@ -10,7 +11,7 @@ import {exportHtmlDocumentToPdf} from '../../lib/pdfExport';
 type Perms={canCreate:boolean;canEdit:boolean;canDelete:boolean;canPrint:boolean;canExport:boolean};
 type Draft={id:string|null;materialName:string;materialCode:string;fabricItemId:string|null;fabricLabel:string;notes:string;sheets:SheetGrid[];illustrations:SpecIllustration[];sourceFileName:string|null};
 const emptyDraft:Draft={id:null,materialName:'',materialCode:'',fabricItemId:null,fabricLabel:'',notes:'',sheets:[],illustrations:[],sourceFileName:null};
-const fmt=(d:string)=>{try{return new Date(d).toLocaleDateString('en-GB');}catch{return d;}};
+const fmt=(d:string)=>{try{return fmtDate(new Date(d));}catch{return d;}};
 const fileToBase64=(file:File)=>new Promise<string>((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]??'');r.onerror=()=>reject(new Error('تعذر قراءة الملف'));r.readAsDataURL(file);});
 
 /** M-0001 — مكتبة بطاقات المواصفات: مرجع للعرض والتعديل والطباعة والتصدير؛ أرقامها لا تدخل في أي حساب أو حركة مخزون. */

@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { fmtDate } from '../../lib/dateFormat';
 import { Loader2, ArrowUp, ArrowDown } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
@@ -39,7 +40,7 @@ function formatCell(col: ReportColumnDef, value: unknown): string {
   }
   if (col.type === 'date' && value) {
     const d = new Date(String(value));
-    if (!Number.isNaN(d.getTime())) return d.toLocaleDateString('ar-SY');
+    if (!Number.isNaN(d.getTime())) return fmtDate(d);
   }
   if (typeof value === 'object') return JSON.stringify(value);
   return String(value);

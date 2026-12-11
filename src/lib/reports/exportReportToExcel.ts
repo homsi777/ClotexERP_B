@@ -1,4 +1,5 @@
 import * as XLSX from 'xlsx';
+import { fmtDate } from '../dateFormat';
 import i18n from '../../i18n/config';
 import type { UnifiedReportPayload } from './types';
 
@@ -43,7 +44,7 @@ export function exportReportToExcel(report: UnifiedReportPayload, filename: stri
   wsData.push([report.title]);
   if (report.subtitle) wsData.push([t('export.descriptionLabel'), report.subtitle]);
   if (report.meta?.note) wsData.push([t('export.noteLabel'), report.meta.note]);
-  wsData.push([t('export.generatedDateLabel'), new Date(report.generatedAt).toLocaleDateString(i18n.language === 'ar' ? 'ar-SY' : 'tr-TR')]);
+  wsData.push([t('export.generatedDateLabel'), fmtDate(new Date(report.generatedAt))]);
   wsData.push([
     t('export.filtersLabel'),
     Object.entries(report.filtersApplied || {})

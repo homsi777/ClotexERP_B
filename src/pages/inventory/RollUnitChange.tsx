@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { fmtDateTime } from '../../lib/dateFormat';
 import { useSearchParams } from 'react-router-dom';
 import { rollUnitApi, type TargetUnit, type UnitChangePreview, type UnitOperation, type UnitSelection } from '../../lib/api/rollUnitApi';
 import { listFabricItems, getFabricItemColors, type ApiFabricItem, type ApiFabricItemColorOption } from '../../lib/api/fabricItemsApi';
@@ -157,7 +158,7 @@ export function RollUnitChange() {
           <table className="w-full text-xs"><thead><tr className="bg-slate-50 text-right"><th className="p-2">التاريخ</th><th className="p-2">المستخدم</th><th className="p-2">إلى</th><th className="p-2">الأتواب</th><th className="p-2">السبب</th><th className="p-2">الحالة</th><th className="p-2" /></tr></thead>
             <tbody>{ops.map((o) => (
               <tr key={o.id} className="border-t">
-                <td className="p-2">{new Date(o.created_at).toLocaleString('en-GB')}</td><td className="p-2">{o.user_name ?? '—'}</td>
+                <td className="p-2">{fmtDateTime(new Date(o.created_at))}</td><td className="p-2">{o.user_name ?? '—'}</td>
                 <td className="p-2">{o.target_unit === 'KG' ? 'كغ' : 'متر'}</td><td className="p-2">{String((o.summary as { rolls?: number }).rolls ?? '')}</td>
                 <td className="p-2">{o.reason}</td><td className="p-2">{o.status === 'UNDONE' ? 'متراجَع عنها' : 'منفّذة'}</td>
                 <td className="p-2">{o.status === 'APPLIED' && <button type="button" disabled={busy} onClick={() => void undo(o.id)} className="rounded border border-amber-300 px-2 py-1 font-bold text-amber-800">تراجع</button>}</td>

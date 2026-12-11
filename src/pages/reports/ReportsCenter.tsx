@@ -1,4 +1,5 @@
 import { DateInput } from '../../components/common/DateInput';
+import { fmtDate } from '../../lib/dateFormat';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { usePermissions } from '../../hooks/usePermissions';
 import { canSeeReportPath, canViewModule } from '../../lib/permissionNav';
@@ -504,7 +505,7 @@ export const ReportsCenter = () => {
             {sortedReport?.subtitle ? <p className="text-xs text-indigo-700 font-medium mt-0.5">{sortedReport.subtitle}</p> : null}
             <p className="text-xs text-slate-500">
               {sortedReport?.generatedAt
-                ? new Date(sortedReport.generatedAt).toLocaleDateString(i18n.language === 'ar' ? 'ar-SY' : 'tr-TR')
+                ? fmtDate(new Date(sortedReport.generatedAt))
                 : ''}
             </p>
           </div>

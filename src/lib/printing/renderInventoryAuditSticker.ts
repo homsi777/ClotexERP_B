@@ -1,4 +1,5 @@
-const esc = (s: unknown) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+import { fmtDate } from '../dateFormat';const esc = (s: unknown) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const fmt = (n: number) => (Number.isFinite(n) ? n : 0).toLocaleString('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export interface AuditStickerColor { name: string; code: string; meters: number }
@@ -19,7 +20,7 @@ export function variableColorCode(fullCode: string, cartelaCode: string): string
 /** ستيكر الجرد: طوله يتبع عدد الألوان، والأسماء والأكواد والكميات كاملة بخط مقروء (لا قص ولا تصغير). */
 export function renderInventoryAuditSticker(i: AuditStickerInput): { html: string; widthMm: number; heightMm: number } {
   const w = i.widthMm ?? 72;
-  const date = (i.date ?? new Date()).toLocaleDateString('en-GB');
+  const date = fmtDate((i.date ?? new Date()));
   const lineMm = 6.2, headMm = 27;
   const heightMm = Math.ceil(headMm + i.colors.length * lineMm + 5);
   const rows = i.colors.map((c) => `<tr><td class="n">${esc(c.name)}</td><td class="c">${esc(variableColorCode(c.code, i.cartelaCode))}</td><td class="m">${fmt(c.meters)} م</td></tr>`).join('');

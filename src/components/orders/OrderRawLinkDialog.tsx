@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { fmtDate } from '../../lib/dateFormat';
 import { tx } from '../../lib/orders/orderI18n';
 import { X } from 'lucide-react';
 import { useToast } from '../NonBlockingToast';
@@ -23,7 +24,7 @@ export const OrderRawLinkDialog: React.FC<{ row: TrackingRow; onClose: () => voi
           <tbody>{data?.rolls.map((r) => (
             <tr key={r.id} className="border-t">
               <td><input type="checkbox" disabled={!free(r)} checked={pick.has(r.id)} onChange={(e) => setPick((p) => { const n = new Set(p); if (e.target.checked) n.add(r.id); else n.delete(r.id); return n; })} /></td>
-              <td className="font-mono">{r.barcode}</td><td>{r.length_m}</td><td>{r.warehouse_name}</td><td>{new Date(r.created_at).toLocaleDateString('ar')}</td>
+              <td className="font-mono">{r.barcode}</td><td>{r.length_m}</td><td>{r.warehouse_name}</td><td>{fmtDate(new Date(r.created_at))}</td>
               <td>{r.linked_here ? <>مربوط هنا <button type="button" className="text-rose-700 underline" onClick={() => void act(() => unlinkRawRoll(row.lineId, r.id))}>إلغاء</button></> : r.linked_line_id ? `${tx('مربوط بطلبية')} ${r.linked_order_no}` : tx('حر')}</td></tr>))}
             {data && !data.rolls.length && <tr><td colSpan={6} className="py-6 text-center text-slate-400">{tx('لا أتواب خام مطابقة')}</td></tr>}</tbody></table>
         <div className="mt-3 flex justify-end gap-2"><button type="button" onClick={onClose} className="rounded-lg border px-4 py-2 text-sm">{tx('إغلاق')}</button>

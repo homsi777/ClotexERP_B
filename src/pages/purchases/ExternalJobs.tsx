@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { fmtDate } from '../../lib/dateFormat';
 import { useTranslation } from 'react-i18next';
 import { useNavigate,useSearchParams } from 'react-router-dom';
 import { Briefcase, Loader2, Scissors, Search } from 'lucide-react';
@@ -137,7 +138,7 @@ export const ExternalJobs = ({embedded=false}:{embedded?:boolean}) => {
                       <span className="block text-[11px] text-slate-400 mt-0.5 font-mono">#{job.supplier_order_no}</span>
                     )}
                   </td>
-                  <td className="px-4 py-3 text-slate-600">{job.sent_date.slice(0,10)}</td>
+                  <td className="px-4 py-3 text-slate-600">{fmtDate(job.sent_date)}</td>
                   <td className="px-4 py-3 font-medium text-slate-800">{job.supplier_name}</td>
                   <td className="px-4 py-3 text-slate-600">
                     {t('table.linesProgress', { received: job.received_count ?? 0, total: job.line_count ?? 0 })}

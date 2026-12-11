@@ -1,4 +1,6 @@
 import { useDefaultCurrency } from '../../hooks/useDefaultCurrency';
+import { fmtDate } from '../../lib/dateFormat';
+import { fmtDateTime } from '../../lib/dateFormat';
 import { displayItemCode } from '../../lib/importDisplay';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -255,7 +257,7 @@ export const ExternalJobReceipt = () => {
           </button>
           <div>
             <h2 className="text-2xl font-bold text-slate-900 font-mono">{job.job_no}</h2>
-            <p className="text-slate-500 mt-1 text-sm">{job.supplier_name} — {job.sent_date.slice(0,10)}</p>
+            <p className="text-slate-500 mt-1 text-sm">{job.supplier_name} — {fmtDate(job.sent_date)}</p>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -634,7 +636,7 @@ export const ExternalJobReceipt = () => {
                         <td className="px-4 py-2 text-slate-600">{line.new_length_m ?? line.sent_length_m}</td>
                         <td className="px-4 py-2 text-center text-slate-500">{idx + 1}</td>
                         <td className="px-4 py-2 font-mono text-xs text-slate-600">{line.new_barcode || line.current_barcode}</td>
-                        <td className="px-4 py-2 text-slate-500 text-xs">{line.received_at ? new Date(line.received_at).toLocaleString() : '—'}</td>
+                        <td className="px-4 py-2 text-slate-500 text-xs">{line.received_at ? fmtDateTime(new Date(line.received_at)) : '—'}</td>
                       </tr>
                     ))}
                   </tbody>

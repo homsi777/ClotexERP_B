@@ -1,4 +1,5 @@
 import { DateInput } from '../../components/common/DateInput';
+import { fmtDate } from '../../lib/dateFormat';
 import React, { useEffect, useMemo, useState } from 'react';
 import { previewWageSplit } from '../../lib/hr/wageSplitPreview';
 import {
@@ -629,7 +630,7 @@ export function Employees() {
                   {history.map((h) => (
                     <li key={h.id} className="rounded-lg border border-slate-200 p-3 text-sm">
                       <div className="flex justify-between font-bold text-slate-800">
-                        <span>{t('modal.wageHistoryEffectiveFrom')}: {h.effective_from.slice(0, 10)}</span>
+                        <span>{t('modal.wageHistoryEffectiveFrom')}: {fmtDate(h.effective_from)}</span>
                         <span>{h.previous_wage != null ? `${Number(h.previous_wage).toLocaleString()} ← ` : ''}{Number(h.base_salary).toLocaleString()}</span>
                       </div>
                       <div className="mt-1 text-xs font-bold text-indigo-700">
