@@ -504,3 +504,13 @@ export const txAlert = (s: string): string => {
   const i = s.indexOf(': ');
   return i > 0 ? `${tx(s.slice(0, i))}: ${s.slice(i + 2)}` : tx(s);
 };
+
+Object.assign(TR, {
+  'مسودة': 'Taslak', 'حفظ كمسودة': 'Taslak olarak kaydet', 'تسجيل وإرسال': 'Kaydet ve gönder', 'حُفظت مسودة العينة': 'Numune taslağı kaydedildi',
+  'سُجّلت العينة وأُرسلت': 'Numune kaydedildi ve gönderildi', 'أُعيد فتح العينة': 'Numune yeniden açıldı', 'إعادة فتح…': 'Yeniden aç…',
+  'سبب إعادة فتح العينة المعتمدة': 'Onaylı numunenin yeniden açılma nedeni',
+  'العينة معتمدة: لا يمكن تغيير مرحلتها. للتعديل أنشئ إصداراً جديداً (V2) من تبويب الملف الفني، أو أعد الفتح بسبب وصلاحية.': 'Numune onaylı: aşaması değiştirilemez. Değişiklik için teknik dosya sekmesinden yeni sürüm (V2) oluşturun veya yetki ve nedenle yeniden açın.',
+  'تحويل إلى طلبية': 'Siparişe dönüştür', 'الإصدار المعتمد': 'Onaylı sürüm', 'الكمية (متر)': 'Miktar (metre)', 'الإجمالي قبل التوزيع': 'Dağıtım öncesi toplam',
+  'موعد التسليم': 'Teslim tarihi', 'تنفيذ جزئي من الكمية المتاحة': 'Mevcut miktardan kısmi uygulama', 'إنشاء الطلبية (مسودة)': 'Siparişi oluştur (taslak)',
+  'الطلبية أُنشئت سابقاً': 'Sipariş daha önce oluşturuldu', 'لا ألوان في الإصدار المعتمد': 'Onaylı sürümde renk yok', 'حدد كمية واحدة على الأقل': 'En az bir miktar girin',
+});

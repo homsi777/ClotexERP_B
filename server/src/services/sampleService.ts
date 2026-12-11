@@ -7,7 +7,7 @@ const fail = (message: string, code = 'VALIDATION'): never => { throw Object.ass
 
 export const SOURCE_KINDS = ['CUSTOMER_PHYSICAL', 'VERBAL', 'INTERNAL', 'MODIFY_EXISTING', 'TRIAL_FOR_ORDER'] as const;
 export const PURPOSES = ['TECH_ANALYSIS', 'FEASIBILITY', 'COSTING', 'QUOTE', 'TRIAL', 'NEW_DEVELOPMENT', 'MODIFY_SPEC'] as const;
-export const STATUSES = ['REGISTERED', 'TECH_REVIEW', 'COSTING', 'QUOTED', 'TRIAL', 'QC', 'AWAITING_DECISION', 'APPROVED',
+export const STATUSES = ['DRAFT', 'REGISTERED', 'TECH_REVIEW', 'COSTING', 'QUOTED', 'TRIAL', 'QC', 'AWAITING_DECISION', 'APPROVED',
   'REVISION_REQUESTED', 'REJECTED', 'NO_RESPONSE', 'CONVERTED', 'ARCHIVED'] as const;
 export type SampleStatus = (typeof STATUSES)[number];
 const STAGE_ORDER = ['REGISTERED', 'TECH_REVIEW', 'COSTING', 'QUOTED', 'TRIAL', 'QC', 'AWAITING_DECISION'];
@@ -36,7 +36,7 @@ export interface SampleInput {
   purposes?: string[]; purposeNote?: string | null; materialName?: string; fabricItemId?: string | null; cartelaId?: string | null;
   description?: string | null; expectedDate?: string | null; storageLocation?: string | null; ownerName?: string | null; mustReturn?: boolean;
   colors?: Array<{ name: string; code?: string; qty?: number }>; spec?: Record<string, unknown>; attachments?: Array<{ url: string; name?: string }>;
-  originOrderId?: string | null; originOrderLineId?: string | null;
+  originOrderId?: string | null; originOrderLineId?: string | null; draft?: boolean;
 }
 
 async function assertRefs(db: PoolClient, company: string, i: SampleInput) {
@@ -47,12 +47,22 @@ async function assertRefs(db: PoolClient, company: string, i: SampleInput) {
     if (uid && !(await db.query('SELECT 1 FROM users WHERE company_id=$1 AND id=$2', [company, uid])).rows.length) fail('المستخدم غير موجود في الشركة');
 }
 
+function assertRegistrable(i: { purposes: string[]; materialName?: string | null; description?: string | null; fabricItemId?: string | null; cartelaId?: string | null; colors?: unknown[]; spec?: Record<string, unknown> }) {
+  if (!i.purposes.length) fail('حدد غرض العينة قبل التسجيل');
+  const hasIdentity = !!(i.materialName?.trim() || i.description?.trim() || i.fabricItemId || i.cartelaId);
+  if (!hasIdentity) fail('لا تُسجَّل عينة فارغة: أدخل اسم الخامة أو وصفها أو اربطها بخامة/كارتيلة');
+}
+
+const hasTechnicalContent = (v: { colors?: Array<{ name?: string; code?: string }>; spec?: Record<string, unknown>; attachments?: unknown[] }) =>
+  (v.colors ?? []).some((c) => c.name?.trim() || c.code?.trim()) || Object.values(v.spec ?? {}).some((x) => x !== null && x !== undefined && String(x).trim() !== '') || (v.attachments ?? []).length > 0;
+
 export async function createSample(db: PoolClient, u: JwtPayload, i: SampleInput) {
   if (!SOURCE_KINDS.includes(i.sourceKind as never)) fail('مصدر العينة غير صالح');
   const purposes = [...new Set(i.purposes ?? [])];
   if (purposes.some((p) => !PURPOSES.includes(p as never))) fail('غرض غير صالح');
   if (!i.customerId && !i.prospectName?.trim() && i.sourceKind !== 'INTERNAL') fail('حدد العميل أو اسم العميل المحتمل');
   await assertRefs(db, u.companyId, i);
+  if (!i.draft) assertRegistrable({ ...i, purposes });
   await db.query(`SELECT pg_advisory_xact_lock(hashtext($1), hashtext('SAMPLE_SEQ'))`, [u.companyId]);
   const seq = Number((await db.query('SELECT COALESCE(MAX(seq),0)+1 AS n FROM sample_requests WHERE company_id=$1', [u.companyId])).rows[0].n);
   const sampleNo = `SMP-${String(seq).padStart(5, '0')}`, barcode = `SMP${String(seq).padStart(6, '0')}`;
@@ -60,15 +70,15 @@ export async function createSample(db: PoolClient, u: JwtPayload, i: SampleInput
   const row = (await db.query(
     `INSERT INTO sample_requests(company_id,seq,sample_no,barcode,source_kind,customer_id,prospect_name,sales_user_id,follow_up_user_id,purposes,purpose_note,
        material_name,fabric_item_id,cartela_id,description,expected_date,storage_location,owner_name,must_return,return_status,required_stages,
-       origin_order_id,origin_order_line_id,created_by_user_id,updated_by_user_id)
-     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::date,$17,$18,$19,$20,$21,$22,$23,$24,$24) RETURNING id`,
+       origin_order_id,origin_order_line_id,created_by_user_id,updated_by_user_id,status)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::date,$17,$18,$19,$20,$21,$22,$23,$24,$24,$25) RETURNING id`,
     [u.companyId, seq, sampleNo, barcode, i.sourceKind, i.customerId ?? null, i.prospectName?.trim() || null, i.salesUserId ?? null, i.followUpUserId ?? null,
       purposes, i.purposeNote ?? null, i.materialName?.trim() ?? '', i.fabricItemId ?? null, i.cartelaId ?? null, i.description ?? null, i.expectedDate ?? null,
       i.storageLocation ?? null, i.ownerName ?? null, !!i.mustReturn, i.mustReturn ? 'PENDING' : 'NA', required,
-      i.originOrderId ?? null, i.originOrderLineId ?? null, u.sub])).rows[0];
+      i.originOrderId ?? null, i.originOrderLineId ?? null, u.sub, i.draft ? 'DRAFT' : 'REGISTERED'])).rows[0];
   await db.query(`INSERT INTO sample_versions(company_id,sample_id,version_no,colors,spec,attachments,created_by_user_id) VALUES($1,$2,1,$3::jsonb,$4::jsonb,$5::jsonb,$6)`,
     [u.companyId, row.id, JSON.stringify(i.colors ?? []), JSON.stringify(i.spec ?? {}), JSON.stringify(i.attachments ?? []), u.sub]);
-  await event(db, u, row.id, 'CREATED', { to: 'REGISTERED', details: { sampleNo, source: i.sourceKind, purposes, required } });
+  await event(db, u, row.id, 'CREATED', { to: i.draft ? 'DRAFT' : 'REGISTERED', details: { sampleNo, source: i.sourceKind, purposes, required } });
   return { id: row.id as string, sampleNo, barcode };
 }
 
@@ -151,6 +161,29 @@ export async function updateSample(db: PoolClient, u: JwtPayload, id: string, pa
   await event(db, u, id, 'UPDATED', { details: { fields: Object.keys(patch) } });
 }
 
+/** تسجيل وإرسال: ينقل المسودة إلى «مسجلة» بعد التحقق من اكتمال الحد الأدنى من البيانات. */
+export async function submitSample(db: PoolClient, u: JwtPayload, id: string) {
+  const s = (await db.query('SELECT * FROM sample_requests WHERE company_id=$1 AND id=$2 FOR UPDATE', [u.companyId, id])).rows[0];
+  if (!s) return fail('العينة غير موجودة', 'NOT_FOUND');
+  if (s.status !== 'DRAFT') fail('العينة ليست مسودة', 'CONFLICT');
+  if (!s.customer_id && !s.prospect_name && s.source_kind !== 'INTERNAL') fail('حدد العميل أو اسم العميل المحتمل');
+  assertRegistrable({ purposes: s.purposes, materialName: s.material_name, description: s.description, fabricItemId: s.fabric_item_id, cartelaId: s.cartela_id });
+  await db.query(`UPDATE sample_requests SET status='REGISTERED',updated_by_user_id=$3,updated_at=clock_timestamp() WHERE company_id=$1 AND id=$2`, [u.companyId, id, u.sub]);
+  await event(db, u, id, 'STATUS', { from: 'DRAFT', to: 'REGISTERED', note: 'تسجيل وإرسال' });
+}
+
+/** إعادة فتح عينة معتمدة: بصلاحية الاعتماد وبسبب مسجّل فقط؛ تعود إلى انتظار القرار ولا تُمحى النسخة المعتمدة. */
+export async function reopenSample(db: PoolClient, u: JwtPayload, id: string, reason: string, canApprove: boolean) {
+  if (!canApprove) fail('إعادة فتح عينة معتمدة تحتاج صلاحية خاصة', 'FORBIDDEN');
+  if (!reason?.trim()) fail('سبب إعادة الفتح إلزامي');
+  const s = (await db.query('SELECT * FROM sample_requests WHERE company_id=$1 AND id=$2 FOR UPDATE', [u.companyId, id])).rows[0];
+  if (!s) return fail('العينة غير موجودة', 'NOT_FOUND');
+  if (!['APPROVED', 'CONVERTED'].includes(s.status)) fail('العينة غير معتمدة', 'CONFLICT');
+  await db.query(`UPDATE sample_requests SET status='AWAITING_DECISION',updated_by_user_id=$3,updated_at=clock_timestamp() WHERE company_id=$1 AND id=$2`, [u.companyId, id, u.sub]);
+  await db.query(`UPDATE sample_versions SET customer_decision='PENDING',updated_at=clock_timestamp() WHERE id=$1`, [s.approved_version_id]);
+  await event(db, u, id, 'REOPENED', { from: s.status, to: 'AWAITING_DECISION', note: reason.trim() });
+}
+
 function gate(s: { required_stages: string[]; done_stages: string[]; skipped_stages: string[] }, stages: string[]) {
   const missing = stages.filter((x) => s.required_stages.includes(x) && !s.done_stages.includes(x) && !s.skipped_stages.includes(x));
   if (missing.length) fail(`مراحل إلزامية لم تكتمل: ${missing.join('، ')}`, 'CONFLICT');
@@ -163,6 +196,8 @@ export async function transitionSample(db: PoolClient, u: JwtPayload, id: string
   const s = (await db.query('SELECT * FROM sample_requests WHERE company_id=$1 AND id=$2 FOR UPDATE', [u.companyId, id])).rows[0];
   if (!s) return fail('العينة غير موجودة', 'NOT_FOUND');
   if (s.status === 'CONVERTED') fail('العينة محوّلة لطلبية ولا تتحرك', 'CONFLICT');
+  if (s.status === 'APPROVED') fail('العينة معتمدة؛ لا يمكن تغيير مرحلتها. أنشئ إصداراً جديداً أو أعد فتحها بصلاحية وسبب', 'CONFLICT');
+  if (s.status === 'DRAFT') fail('العينة مسودة؛ سجّلها وأرسلها أولاً', 'CONFLICT');
   if (s.status === input.status) return;
   if (input.skip?.length) {
     if (!canApprove) fail('تخطي مرحلة إلزامية يحتاج صلاحية اعتماد', 'FORBIDDEN');
@@ -207,7 +242,7 @@ export interface VersionPatch {
 export async function updateVersion(db: PoolClient, u: JwtPayload, id: string, versionId: string, p: VersionPatch) {
   const s = (await db.query('SELECT status FROM sample_requests WHERE company_id=$1 AND id=$2 FOR UPDATE', [u.companyId, id])).rows[0];
   if (!s) return fail('العينة غير موجودة', 'NOT_FOUND');
-  if (['CONVERTED', 'ARCHIVED'].includes(s.status)) fail('العينة مغلقة', 'CONFLICT');
+  if (['CONVERTED', 'ARCHIVED', 'DRAFT'].includes(s.status)) fail('العينة مغلقة أو مسودة', 'CONFLICT');
   const v = (await db.query('SELECT * FROM sample_versions WHERE company_id=$1 AND sample_id=$2 AND id=$3 FOR UPDATE', [u.companyId, id, versionId])).rows[0];
   if (!v) return fail('الإصدار غير موجود', 'NOT_FOUND');
   const latest = Number((await db.query('SELECT MAX(version_no) AS n FROM sample_versions WHERE sample_id=$1', [id])).rows[0].n);
@@ -241,6 +276,7 @@ export async function decideVersion(db: PoolClient, u: JwtPayload, id: string, v
   let status: string;
   if (input.decision === 'APPROVED') {
     gate(s, WORK_STAGES);
+    if (!hasTechnicalContent(v) || !(s.material_name?.trim() || s.fabric_item_id || s.cartela_id)) fail('لا يمكن اعتماد عينة بلا بيانات فنية (ألوان أو مواصفات أو مرفقات واسم خامة)', 'CONFLICT');
     if (s.required_stages.includes('QC') && v.qa_result !== 'PASS' && v.qa_result !== 'CONDITIONAL') fail('الاعتماد يتطلب نتيجة فحص جودة ناجحة', 'CONFLICT');
     status = 'APPROVED';
   } else status = input.decision === 'REJECTED' ? 'REJECTED' : 'REVISION_REQUESTED';
@@ -265,9 +301,13 @@ export async function moveCustody(db: PoolClient, u: JwtPayload, id: string, inp
 }
 
 /** تحويل العينة المعتمدة إلى طلبية (مسودة) بلا إعادة إدخال: العميل والخامة والألوان والمواصفات المرجعية. لا حجز ولا مخزون. */
-export async function convertToOrder(db: PoolClient, u: JwtPayload, id: string, input: { items?: Array<{ colorIndex: number; qty: number }>; expectedDate?: string | null }) {
+export async function convertToOrder(db: PoolClient, u: JwtPayload, id: string, input: { items?: Array<{ colorIndex: number; qty: number }>; expectedDate?: string | null; idempotencyKey?: string; notes?: string | null; partial?: boolean }) {
   const s = (await db.query('SELECT * FROM sample_requests WHERE company_id=$1 AND id=$2 FOR UPDATE', [u.companyId, id])).rows[0];
   if (!s) return fail('العينة غير موجودة', 'NOT_FOUND');
+  if (input.idempotencyKey) {
+    const prev = (await db.query(`SELECT k.order_id,o.order_no FROM sample_conversion_keys k JOIN customer_orders o ON o.id=k.order_id WHERE k.sample_id=$1 AND k.idempotency_key=$2`, [id, input.idempotencyKey])).rows[0];
+    if (prev) return { orderId: prev.order_id as string, orderNo: prev.order_no as string, duplicate: true };
+  }
   if (!['APPROVED', 'CONVERTED'].includes(s.status) || !s.approved_version_id) fail('لا تُحوَّل إلا عينة معتمدة', 'CONFLICT');
   if (!s.customer_id) fail('حدد عميلاً مسجلاً للعينة قبل التحويل إلى طلبية', 'CONFLICT');
   const v = (await db.query('SELECT * FROM sample_versions WHERE id=$1', [s.approved_version_id])).rows[0];
@@ -281,7 +321,7 @@ export async function convertToOrder(db: PoolClient, u: JwtPayload, id: string, 
   const order = (await db.query(
     `INSERT INTO customer_orders(company_id,order_no,order_date,customer_id,currency_code,status,notes,expected_date,created_by_user_id,updated_by_user_id,follow_up_user_id,follow_up_user_name)
      VALUES($1,$2,current_date,$3,$4,'draft',$5,$6::date,$7,$7,$8,(SELECT COALESCE(full_name,username) FROM users WHERE id=$8)) RETURNING id`,
-    [u.companyId, orderNo, s.customer_id, (canSeePrice(u) && v.price_currency) || 'USD', `من العينة ${s.sample_no} (إصدار ${v.version_no})`, input.expectedDate ?? null, u.sub, s.follow_up_user_id])).rows[0];
+    [u.companyId, orderNo, s.customer_id, (canSeePrice(u) && v.price_currency) || 'USD', `من العينة ${s.sample_no} (إصدار ${v.version_no})${input.partial ? ' — تنفيذ جزئي' : ''}${input.notes?.trim() ? ` — ${input.notes.trim()}` : ''}`, input.expectedDate ?? null, u.sub, s.follow_up_user_id])).rows[0];
   let lineNo = 0;
   for (const x of chosen) {
     const c = colors[x.colorIndex]; lineNo += 1;
@@ -295,8 +335,9 @@ export async function convertToOrder(db: PoolClient, u: JwtPayload, id: string, 
       [line.id, u.companyId, order.id, id, v.version_no, u.sub]);
   }
   await db.query(`UPDATE sample_requests SET status='CONVERTED',converted_order_id=$3,updated_by_user_id=$4,updated_at=clock_timestamp() WHERE company_id=$1 AND id=$2`, [u.companyId, id, order.id, u.sub]);
+  if (input.idempotencyKey) await db.query(`INSERT INTO sample_conversion_keys(company_id,sample_id,idempotency_key,order_id) VALUES($1,$2,$3,$4)`, [u.companyId, id, input.idempotencyKey, order.id]);
   await event(db, u, id, 'CONVERTED', { from: s.status, to: 'CONVERTED', details: { orderId: order.id, orderNo, lines: chosen.length } });
-  return { orderId: order.id as string, orderNo };
+  return { orderId: order.id as string, orderNo, duplicate: false };
 }
 
 /** طلب عينة تجريبية من بند طلبية تصنيع مباشر: ملف عينة مرتبط بالبند دون إعادة إدخال، والكمية تنتظر الاعتماد. */

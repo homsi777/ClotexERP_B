@@ -10,7 +10,7 @@ import { useToast } from '../../components/NonBlockingToast';
 import { usePermissions } from '../../hooks/usePermissions';
 import { listCustomers, type ApiCustomer } from '../../lib/api/customersApi';
 import {
-  PURPOSE_LABELS, SOURCE_LABELS, STAGE_LABELS, STATUS_LABELS, changeSampleStatus, convertSampleToOrder, createSample, createSampleVersion, decideSampleVersion,
+  PURPOSE_LABELS, SOURCE_LABELS, STAGE_LABELS, STATUS_LABELS, changeSampleStatus, convertSampleToOrder, createSample, reopenSample, submitSample, createSampleVersion, decideSampleVersion,
   getSample, listSamples, moveSampleCustody, addSampleContact, rescheduleSampleFollowUp, type SampleContact, updateSampleVersion, type SampleColor, type SampleDetail, type SampleRow,
 } from '../../lib/api/samplesApi';
 
@@ -114,15 +114,15 @@ const CreateDialog: React.FC<{ onClose: () => void; onCreated: (id: string) => v
   const [colors, setColors] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => { void listCustomers({ pageSize: 500 }).then((r) => setCustomers(r.data)).catch(() => undefined); }, []);
-  const save = async () => {
+  const save = async (draft = false) => {
     setBusy(true);
     try {
       const cols: SampleColor[] = colors.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const [name, code, qty] = l.split(/[\t,;]/).map((x) => x.trim()); return { name: name ?? '', code: code || undefined, qty: qty ? Number(qty) : undefined }; });
       const r = await createSample({
         sourceKind: source, customerId: customerId || null, prospectName: prospect.trim() || null, purposes, materialName: material.trim(), description: desc.trim() || null,
-        expectedDate: expected || null, storageLocation: location.trim() || null, mustReturn, colors: cols,
+        expectedDate: expected || null, storageLocation: location.trim() || null, mustReturn, colors: cols, draft,
       });
-      showToast({ type: 'success', message: `${tx('تم تسجيل العينة')} ${r.sampleNo}` });
+      showToast({ type: 'success', message: `${tx(draft ? 'حُفظت مسودة العينة' : 'تم تسجيل العينة')} ${r.sampleNo}` });
       onCreated(r.id);
     } catch (e) { showToast({ type: 'error', message: msg(e) }); } finally { setBusy(false); }
   };
@@ -146,7 +146,8 @@ const CreateDialog: React.FC<{ onClose: () => void; onCreated: (id: string) => v
         <label className="block">{tx('الوصف والملاحظات')}<textarea rows={2} className={inputCls} value={desc} onChange={(e) => setDesc(e.target.value)} /></label>
         <label className="flex items-center gap-2"><input type="checkbox" checked={mustReturn} onChange={(e) => setMustReturn(e.target.checked)} />{tx('يجب إعادة العينة للعميل')}</label>
         <div className="flex justify-end gap-2"><button type="button" onClick={onClose} className="rounded-lg border px-4 py-2">{tx('إلغاء')}</button>
-          <button type="button" disabled={busy} data-testid="create-sample-confirm" onClick={() => void save()} className="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white disabled:opacity-50">{tx('تسجيل')}</button></div>
+          <button type="button" disabled={busy} data-testid="create-sample-draft" onClick={() => void save(true)} className="rounded-lg border px-4 py-2 disabled:opacity-50">{tx('حفظ كمسودة')}</button>
+          <button type="button" disabled={busy} data-testid="create-sample-confirm" onClick={() => void save(false)} className="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white disabled:opacity-50">{tx('تسجيل وإرسال')}</button></div>
       </div>
     </Modal>
   );
@@ -242,16 +243,63 @@ const VersionPanel: React.FC<{ d: SampleDetail; editable: boolean; act: Act; id:
   );
 };
 
+const ConvertDialog: React.FC<{ d: SampleDetail; id: string; onClose: () => void; onOrder: (id: string) => void }> = ({ d, id, onClose, onOrder }) => {
+  const { showToast } = useToast();
+  const approved = d.versions.find((v) => v.id === d.sample.approved_version_id) ?? d.versions[d.versions.length - 1];
+  const colors = (approved.colors ?? []) as SampleColor[];
+  const [qty, setQty] = useState<string[]>(colors.map((c) => (c.qty ? String(c.qty) : '')));
+  const [delivery, setDelivery] = useState('');
+  const [partial, setPartial] = useState(false);
+  const [notes, setNotes] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [key] = useState(() => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `k${Date.now()}${Math.random().toString(36).slice(2)}`));
+  const total = qty.reduce((a, x) => a + (Number(x) > 0 ? Number(x) : 0), 0);
+  const go = async () => {
+    if (busy) return;
+    const items = qty.map((x, colorIndex) => ({ colorIndex, qty: Number(x) })).filter((x) => x.qty > 0);
+    if (!items.length) { showToast({ type: 'error', message: tx('حدد كمية واحدة على الأقل') }); return; }
+    setBusy(true);
+    try {
+      const r = await convertSampleToOrder(id, { items, expectedDate: delivery || null, partial, notes: notes.trim() || null, idempotencyKey: key });
+      showToast({ type: 'success', message: `${tx(r.duplicate ? 'الطلبية أُنشئت سابقاً' : 'أُنشئت طلبية (مسودة) من العينة')} ${r.orderNo}` });
+      onClose(); onOrder(r.orderId);
+    } catch (e) { showToast({ type: 'error', message: msg(e) }); setBusy(false); }
+  };
+  return (
+    <Modal title={`${tx('تحويل إلى طلبية')} — V${approved.version_no}`} onClose={onClose}>
+      <div className="space-y-3 text-sm">
+        <div className="text-xs text-slate-500">{tx('العميل')}: {d.sample.party_name} · {tx('الإصدار المعتمد')} V{approved.version_no}</div>
+        {colors.length === 0 ? <div className="text-amber-700">{tx('لا ألوان في الإصدار المعتمد')}</div> : (
+          <table className="w-full"><thead><tr className="text-xs text-slate-500"><th className="text-start">{tx('اللون')}</th><th className="text-start">{tx('الكمية (متر)')}</th></tr></thead>
+            <tbody>{colors.map((c, i) => (<tr key={i}><td>{c.name} {c.code ? `(${c.code})` : ''}</td>
+              <td><input type="number" min="0" className={inputCls} data-testid={`convert-qty-${i}`} value={qty[i]} onChange={(e) => setQty((p) => p.map((x, j) => (j === i ? e.target.value : x)))} /></td></tr>))}</tbody></table>)}
+        <div className="font-bold">{tx('الإجمالي قبل التوزيع')}: {total}</div>
+        <label className="block">{tx('موعد التسليم')}<DateInput className={inputCls} value={delivery} onChange={(e) => setDelivery(e.target.value)} /></label>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={partial} onChange={(e) => setPartial(e.target.checked)} />{tx('تنفيذ جزئي من الكمية المتاحة')}</label>
+        <label className="block">{tx('ملاحظات')}<textarea rows={2} className={inputCls} value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
+        <div className="flex justify-end gap-2"><button type="button" onClick={onClose} className="rounded-lg border px-4 py-2">{tx('إلغاء')}</button>
+          <button type="button" disabled={busy} data-testid="convert-confirm" onClick={() => void go()} className="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white disabled:opacity-50">{tx('إنشاء الطلبية (مسودة)')}</button></div>
+      </div>
+    </Modal>
+  );
+};
+
 const FlowPanel: React.FC<{ d: SampleDetail; canManage: boolean; closed: boolean; act: Act; id: string; onOrder: (id: string) => void }> = ({ d, canManage, closed, act, id, onOrder }) => {
   const s = d.sample; const cur = d.versions[d.versions.length - 1];
   const move = (status: string, extra: { note?: string; skip?: string[]; followUpDate?: string | null } = {}) => act(() => changeSampleStatus(id, { status, ...extra }), 'تم نقل العينة');
+  const [convertOpen, setConvertOpen] = useState(false);
   const missing = s.required_stages.filter((x: string) => !s.done_stages.includes(x) && !s.skipped_stages.includes(x));
   return (
     <div className="space-y-3 text-sm">
       <div className="flex flex-wrap gap-1">{s.required_stages.length ? s.required_stages.map((x: string) => (
         <span key={x} className={`rounded-full px-2 py-0.5 text-xs font-bold ${s.done_stages.includes(x) ? 'bg-emerald-100 text-emerald-800' : s.skipped_stages.includes(x) ? 'bg-slate-200 text-slate-600' : 'bg-amber-100 text-amber-800'}`}>
           {STAGE_LABELS[x]} {s.done_stages.includes(x) ? '✓' : s.skipped_stages.includes(x) ? tx('(متخطاة)') : tx('(مطلوبة)')}</span>)) : <span className="text-slate-500">{tx('لا مراحل إلزامية — حدّد الأغراض لاشتقاقها.')}</span>}</div>
-      {canManage && !closed && (
+      {canManage && s.status === 'DRAFT' && (
+        <button type="button" data-testid="submit-sample" className="rounded-lg bg-indigo-600 px-4 py-2 text-white" onClick={() => void act(() => submitSample(id), tx('سُجّلت العينة وأُرسلت'))}>{tx('تسجيل وإرسال')}</button>)}
+      {canManage && ['APPROVED', 'CONVERTED'].includes(s.status) && (
+        <div className="rounded-lg bg-slate-50 p-2 text-xs text-slate-600">{tx('العينة معتمدة: لا يمكن تغيير مرحلتها. للتعديل أنشئ إصداراً جديداً (V2) من تبويب الملف الفني، أو أعد الفتح بسبب وصلاحية.')}
+          <button type="button" data-testid="reopen-btn" className="ms-2 text-amber-700 underline" onClick={() => { const why = window.prompt(tx('سبب إعادة فتح العينة المعتمدة')); if (why?.trim()) void act(() => reopenSample(id, why.trim()), tx('أُعيد فتح العينة')); }}>{tx('إعادة فتح…')}</button></div>)}
+      {canManage && !closed && !['DRAFT', 'APPROVED'].includes(s.status) && (
         <div className="space-y-2">
           <div className="flex flex-wrap gap-2">{['TECH_REVIEW', 'COSTING', 'QUOTED', 'TRIAL', 'QC', 'AWAITING_DECISION', 'NO_RESPONSE', 'ARCHIVED'].filter((x) => x !== s.status).map((x) => (
             <button key={x} type="button" className="rounded-lg border px-3 py-1.5 hover:bg-slate-50" data-testid={`move-${x}`} onClick={() => {
@@ -269,9 +317,10 @@ const FlowPanel: React.FC<{ d: SampleDetail; canManage: boolean; closed: boolean
             </div>)}
         </div>)}
       {canManage && ['APPROVED', 'CONVERTED'].includes(s.status) && s.customer_id && (
-        <button type="button" data-testid="convert-btn" className="rounded-lg bg-indigo-600 px-4 py-2 text-white" onClick={() => void act(async () => { const r = await convertSampleToOrder(id); onOrder(r.orderId); }, tx('أُنشئت طلبية (مسودة) من العينة'))}>
+        <button type="button" data-testid="convert-btn" className="rounded-lg bg-indigo-600 px-4 py-2 text-white" onClick={() => setConvertOpen(true)}>
           تحويل إلى طلبية (مسودة)</button>)}
       {['APPROVED'].includes(s.status) && !s.customer_id && <div className="text-xs text-amber-700">{tx('لا يمكن التحويل: العينة لعميل محتمل غير مسجّل — سجّله كعميل ثم اربطه بالعينة.')}</div>}
+      {convertOpen && <ConvertDialog d={d} id={id} onClose={() => setConvertOpen(false)} onOrder={onOrder} />}
       <p className="text-xs text-slate-500">{tx('الاعتماد الفني لا يعني موافقة العميل على الشراء؛ الطلبية تُنشأ كمسودة وتُرسل للمرش بعد إضافة الكميات والمواعيد.')}</p>
     </div>
   );

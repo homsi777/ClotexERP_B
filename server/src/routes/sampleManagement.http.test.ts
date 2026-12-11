@@ -57,7 +57,7 @@ test('samples: numbering, gates, versions, finance hiding, approve, convert to o
     assert.equal(c1.statusCode, 201, c1.body);
     const s1 = c1.json().data.id as string;
     assert.equal(c1.json().data.sampleNo, 'SMP-00001'); assert.equal(c1.json().data.barcode, 'SMP000001');
-    const c2 = await wkc('POST', S, { sourceKind: 'VERBAL', prospectName: 'عميل محتمل', purposes: ['QUOTE'] });
+    const c2 = await wkc('POST', S, { sourceKind: 'VERBAL', prospectName: 'عميل محتمل', purposes: ['QUOTE'], materialName: 'قماش عرض سعر' });
     assert.equal(c2.json().data.sampleNo, 'SMP-00002');
     const det = async (id: string, who = wkc) => (await who('GET', `${S}/${id}`)).json().data;
     assert.deepEqual((await det(s1)).sample.required_stages, ['TECH_REVIEW', 'COSTING', 'TRIAL', 'QC']);
@@ -87,6 +87,28 @@ test('samples: numbering, gates, versions, finance hiding, approve, convert to o
     // بعد القرار: لا تعديل على الإصدار، ويلزم إصدار جديد بسبب
     assert.equal((await wkc('PUT', `${S}/${s1}/versions/${v1}`, { qaNotes: 'x' })).statusCode, 409);
 
+    // بعد الاعتماد: لا تغيير مرحلة اعتباطي
+    assert.equal((await wkc('POST', `${S}/${s1}/status`, { status: 'TRIAL' })).statusCode, 409, 'مرحلة بعد الاعتماد');
+    assert.equal((await det(s1)).sample.status, 'APPROVED');
+
+    // سلامة التسجيل: عينة فارغة مرفوضة، والمسودة تُسجَّل بعد استكمالها
+    assert.equal((await wkc('POST', S, { sourceKind: 'INTERNAL' })).statusCode, 400, 'بلا غرض');
+    assert.equal((await wkc('POST', S, { sourceKind: 'INTERNAL', purposes: ['TECH_ANALYSIS'] })).statusCode, 400, 'بلا خامة ولا وصف');
+    const dr = await wkc('POST', S, { sourceKind: 'INTERNAL', draft: true });
+    assert.equal(dr.statusCode, 201, dr.body);
+    const drId = dr.json().data.id as string;
+    assert.equal((await det(drId)).sample.status, 'DRAFT');
+    assert.equal((await wkc('POST', `${S}/${drId}/status`, { status: 'TECH_REVIEW' })).statusCode, 409, 'مسودة');
+    assert.equal((await wkc('POST', `${S}/${drId}/submit`, {})).statusCode, 400, 'مسودة فارغة');
+    assert.equal((await wkc('PUT', `${S}/${drId}`, { purposes: ['TECH_ANALYSIS'], materialName: 'خامة مسودة' })).statusCode, 200);
+    assert.equal((await wkc('POST', `${S}/${drId}/submit`, {})).statusCode, 200);
+    assert.equal((await det(drId)).sample.status, 'REGISTERED');
+    assert.equal((await wkc('POST', `${S}/${drId}/submit`, {})).statusCode, 409, 'ليست مسودة');
+    // اعتماد عينة بلا بيانات فنية مرفوض
+    for (const st of ['TECH_REVIEW', 'AWAITING_DECISION']) assert.equal((await wkc('POST', `${S}/${drId}/status`, { status: st })).statusCode, 200, st);
+    const vE = (await det(drId)).versions[0].id as string;
+    assert.equal((await wkc('POST', `${S}/${drId}/versions/${vE}/approve`, { decision: 'APPROVED' })).statusCode, 409, 'عينة فارغة');
+
     // تحويل إلى طلبية: مسودة بسطرين، مرجع العينة بالمتابعة، والعينة CONVERTED
     const cv = await wkc('POST', `${S}/${s1}/convert`, {});
     assert.equal(cv.statusCode, 200, cv.body);
@@ -95,6 +117,19 @@ test('samples: numbering, gates, versions, finance hiding, approve, convert to o
     assert.equal(lines[0].price, 0, 'سعر العينة لا ينتقل لمن لا يملك التسعير');
     assert.equal((await q("SELECT status FROM customer_orders WHERE id=$1", [cv.json().data.orderId]))[0].status, 'draft');
     assert.equal((await det(s1)).sample.status, 'CONVERTED');
+    // منع التكرار: نفس مفتاح العملية يعيد نفس الطلبية، ومفتاح جديد = طلبية ثانية من نفس العينة
+    const key = 'conv-key-0001';
+    const k1 = await wkc('POST', `${S}/${s1}/convert`, { idempotencyKey: key, items: [{ colorIndex: 0, qty: 200 }], partial: true, notes: 'دفعة أولى' });
+    const k2 = await wkc('POST', `${S}/${s1}/convert`, { idempotencyKey: key, items: [{ colorIndex: 0, qty: 200 }], partial: true });
+    assert.equal(k1.statusCode, 200, k1.body); assert.equal(k2.statusCode, 200, k2.body);
+    assert.equal(k1.json().data.orderId, k2.json().data.orderId); assert.equal(k2.json().data.duplicate, true);
+    const par = [await wkc('POST', `${S}/${s1}/convert`, { idempotencyKey: 'conv-key-race', items: [{ colorIndex: 1, qty: 50 }] }), await wkc('POST', `${S}/${s1}/convert`, { idempotencyKey: 'conv-key-race', items: [{ colorIndex: 1, qty: 50 }] })];
+    assert.equal(par[0].json().data.orderId, par[1].json().data.orderId, 'نقرتان بنفس المفتاح = طلبية واحدة (القفل FOR UPDATE يسلسل المتزامن)');
+    assert.equal(Number((await q("SELECT count(*)::int AS n FROM customer_orders WHERE notes LIKE '%SMP-00001%'"))[0].n), 3);
+    // إعادة الفتح: بصلاحية وسبب فقط
+    assert.equal((await adm('POST', `${S}/${s1}/reopen`, { reason: '' })).statusCode, 400);
+    assert.equal((await adm('POST', `${S}/${s1}/reopen`, { reason: 'ظهر خطأ في المواصفات' })).statusCode, 200);
+    assert.equal((await det(s1)).sample.status, 'AWAITING_DECISION');
     await q("UPDATE customer_orders SET status='pending_supply' WHERE id=$1", [cv.json().data.orderId]);
     const tr = (await wkc('GET', '/api/customer-orders/tracking')).json().data.rows as any[];
     assert.ok(tr.every((r) => r.sampleRef === 'SMP-00001 V1') && tr.length === 2);
@@ -111,7 +146,7 @@ test('samples: numbering, gates, versions, finance hiding, approve, convert to o
     assert.equal((await det(s3)).sample.status, 'REJECTED');
 
     // تخطي مرحلة إلزامية: بسبب فقط
-    const s4 = (await wkc('POST', S, { sourceKind: 'VERBAL', prospectName: 'ز', purposes: ['COSTING'] })).json().data.id as string;
+    const s4 = (await wkc('POST', S, { sourceKind: 'VERBAL', prospectName: 'ز', purposes: ['COSTING'], materialName: 'خامة ز' })).json().data.id as string;
     assert.equal((await wkc('POST', `${S}/${s4}/status`, { status: 'QUOTED', skip: ['COSTING'] })).statusCode, 400);
     assert.equal((await wkc('POST', `${S}/${s4}/status`, { status: 'QUOTED', skip: ['COSTING'], note: 'سعر جاهز من عينة مماثلة' })).statusCode, 200);
 

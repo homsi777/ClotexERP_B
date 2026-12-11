@@ -4,7 +4,7 @@ import { getPool } from '../db/pool.js';
 import { authenticateRequest, userCan } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
 import {
-  PURPOSES, SOURCE_KINDS, STATUSES, convertToOrder, createSample, createVersion, decideVersion, getSample, listSamples, moveCustody,
+  PURPOSES, SOURCE_KINDS, STATUSES, convertToOrder, createSample, reopenSample, submitSample, createVersion, decideVersion, getSample, listSamples, moveCustody,
   requestTrialFromOrderLine, transitionSample, updateSample, updateVersion,
 } from '../services/sampleService.js';
 import { CONTACT_CHANNELS, CONTACT_OUTCOMES, addContact, listContacts, rescheduleFollowUp } from '../services/sampleContactService.js';
@@ -21,7 +21,7 @@ const baseFields = {
   ownerName: z.string().max(200).nullable().optional(), mustReturn: z.boolean().optional(),
 };
 const createSchema = z.object({
-  ...baseFields, sourceKind: z.enum(SOURCE_KINDS), colors: z.array(color).max(100).optional(), spec: z.record(z.unknown()).optional(), attachments: z.array(attachment).max(20).optional(),
+  ...baseFields, sourceKind: z.enum(SOURCE_KINDS), draft: z.boolean().optional(), colors: z.array(color).max(100).optional(), spec: z.record(z.unknown()).optional(), attachments: z.array(attachment).max(20).optional(),
 }).strict();
 const updateSchema = z.object({ ...baseFields, followUpDate: date.nullable().optional() }).strict();
 const versionPatch = z.object({
@@ -80,6 +80,12 @@ export const sampleRoutes: FastifyPluginAsync = async (app) => {
     if (!b.success || !ok(id(req))) return bad(reply);
     return run(reply, (db) => transitionSample(db, req.user!, id(req), b.data, userCan(req.user, 'samples', 'approve')));
   });
+  app.post('/:id/submit', async (req, reply) => (ok(id(req)) ? run(reply, (db) => submitSample(db, req.user!, id(req))) : bad(reply)));
+  app.post('/:id/reopen', async (req, reply) => {
+    const b = z.object({ reason: z.string().trim().min(3).max(1000) }).safeParse(req.body ?? {});
+    if (!b.success || !ok(id(req))) return bad(reply, 'سبب إعادة الفتح إلزامي');
+    return run(reply, (db) => reopenSample(db, req.user!, id(req), b.data.reason, userCan(req.user, 'samples', 'approve')));
+  });
   app.post('/:id/versions', async (req, reply) => {
     const b = z.object({ reason: z.string().trim().min(3).max(1000) }).safeParse(req.body ?? {});
     if (!b.success || !ok(id(req))) return bad(reply, 'سبب التعديل إلزامي');
@@ -103,7 +109,8 @@ export const sampleRoutes: FastifyPluginAsync = async (app) => {
     return run(reply, (db) => moveCustody(db, req.user!, id(req), b.data));
   });
   app.post('/:id/convert', async (req, reply) => {
-    const b = z.object({ items: z.array(z.object({ colorIndex: z.number().int().min(0), qty: z.number().positive() })).max(100).optional(), expectedDate: date.nullable().optional() }).safeParse(req.body ?? {});
+    const b = z.object({ items: z.array(z.object({ colorIndex: z.number().int().min(0), qty: z.number().positive() })).max(100).optional(), expectedDate: date.nullable().optional(),
+      idempotencyKey: z.string().min(8).max(100).optional(), notes: z.string().max(1000).nullable().optional(), partial: z.boolean().optional() }).safeParse(req.body ?? {});
     if (!b.success || !ok(id(req))) return bad(reply);
     return run(reply, (db) => convertToOrder(db, req.user!, id(req), b.data));
   });

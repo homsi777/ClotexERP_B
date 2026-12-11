@@ -11,7 +11,7 @@ const PURPOSE_LABELS_AR: Record<string, string> = {
 };
 export const PURPOSE_LABELS: Record<string, string> = lazyLabels(PURPOSE_LABELS_AR);
 const STATUS_LABELS_AR: Record<string, string> = {
-  REGISTERED: 'مسجّلة', TECH_REVIEW: 'التحليل الفني', COSTING: 'التسعير والتكلفة', QUOTED: 'عرض السعر', TRIAL: 'التنفيذ التجريبي', QC: 'فحص الجودة',
+  DRAFT: 'مسودة', REGISTERED: 'مسجّلة', TECH_REVIEW: 'التحليل الفني', COSTING: 'التسعير والتكلفة', QUOTED: 'عرض السعر', TRIAL: 'التنفيذ التجريبي', QC: 'فحص الجودة',
   AWAITING_DECISION: 'بانتظار القرار', APPROVED: 'معتمدة', REVISION_REQUESTED: 'طلب تعديل', REJECTED: 'مرفوضة', NO_RESPONSE: 'لا رد من العميل',
   CONVERTED: 'محوّلة لطلبية', ARCHIVED: 'مؤرشفة',
 };
@@ -55,7 +55,9 @@ export const createSampleVersion = (id: string, reason: string) => apiFetch<R<{ 
 export const updateSampleVersion = (id: string, vid: string, body: Record<string, unknown>) => apiFetch<R<null>>(`${B}/${id}/versions/${vid}`, j('PUT', body));
 export const decideSampleVersion = (id: string, vid: string, body: { decision: 'APPROVED' | 'REJECTED' | 'REVISION'; note?: string }) => apiFetch<R<null>>(`${B}/${id}/versions/${vid}/approve`, j('POST', body));
 export const moveSampleCustody = (id: string, body: Record<string, unknown>) => apiFetch<R<null>>(`${B}/${id}/custody`, j('POST', body));
-export const convertSampleToOrder = (id: string, body: Record<string, unknown> = {}) => apiFetch<R<{ orderId: string; orderNo: string }>>(`${B}/${id}/convert`, j('POST', body)).then((r) => r.data);
+export const submitSample = (id: string) => apiFetch<R<null>>(`${B}/${id}/submit`, j('POST', {}));
+export const reopenSample = (id: string, reason: string) => apiFetch<R<null>>(`${B}/${id}/reopen`, j('POST', { reason }));
+export const convertSampleToOrder = (id: string, body: Record<string, unknown> = {}) => apiFetch<R<{ orderId: string; orderNo: string; duplicate?: boolean }>>(`${B}/${id}/convert`, j('POST', body)).then((r) => r.data);
 export const requestTrialSample = (lineId: string, note?: string) => apiFetch<R<{ id: string; sampleNo: string }>>(`${B}/from-order-line`, j('POST', { lineId, note })).then((r) => r.data);
 export const addSampleContact = (id: string, body: { contactedOn?: string; channel?: string | null; outcome: string; note?: string | null; nextFollowUpDate?: string | null; versionId?: string | null }) => apiFetch<R<{ id: string }>>(`${B}/${id}/contacts`, j('POST', body));
 export const rescheduleSampleFollowUp = (id: string, body: { nextFollowUpDate: string; reason: string }) => apiFetch<R<{ id: string }>>(`${B}/${id}/follow-up/reschedule`, j('POST', body));
