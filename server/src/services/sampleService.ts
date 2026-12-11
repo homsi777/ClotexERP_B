@@ -239,6 +239,22 @@ export interface VersionPatch {
   costAmount?: number | null; costCurrency?: string | null; priceAmount?: number | null; priceCurrency?: string | null;
 }
 
+export const COUNT_SYSTEMS = ['Ne', 'Nm', 'DENIER', 'TEX'] as const;
+/** جداول الخيوط في الملف الفني: السدى واللحمة منفصلان، ولكل صف نظام نمرة معلن (لا خلط بين Ne وNm وDenier وTex). */
+function assertYarnTables(spec: Record<string, unknown> | undefined) {
+  for (const key of ['warp', 'weft']) {
+    const rows = spec?.[key];
+    if (rows === undefined) continue;
+    if (!Array.isArray(rows) || rows.length > 20) fail(`جدول ${key === 'warp' ? 'السدى' : 'اللحمة'} غير صالح`);
+    for (const r of rows as Array<Record<string, unknown>>) {
+      if (!r || typeof r !== 'object') fail('صف خيط غير صالح');
+      if (!COUNT_SYSTEMS.includes(r.countSystem as never)) fail('نظام النمرة غير صالح (Ne / Nm / Denier / Tex)');
+      const c = Number(r.count);
+      if (!Number.isFinite(c) || c <= 0) fail('نمرة الخيط يجب أن تكون رقماً موجباً');
+    }
+  }
+}
+
 export async function updateVersion(db: PoolClient, u: JwtPayload, id: string, versionId: string, p: VersionPatch) {
   const s = (await db.query('SELECT status FROM sample_requests WHERE company_id=$1 AND id=$2 FOR UPDATE', [u.companyId, id])).rows[0];
   if (!s) return fail('العينة غير موجودة', 'NOT_FOUND');
@@ -252,6 +268,7 @@ export async function updateVersion(db: PoolClient, u: JwtPayload, id: string, v
   if ((p.priceAmount !== undefined || p.priceCurrency !== undefined) && !canSeePrice(u)) fail('لا تملك صلاحية التسعير', 'FORBIDDEN');
   for (const n of [p.costAmount, p.priceAmount]) if (n != null && (!Number.isFinite(n) || n < 0)) fail('مبلغ غير صالح');
   for (const c of p.colors ?? []) if (!c.name?.trim() && !c.code?.trim()) fail('لون بلا اسم أو كود');
+  assertYarnTables(p.spec);
   const pick = <T,>(x: T | undefined, old: T) => (x === undefined ? old : x);
   await db.query(
     `UPDATE sample_versions SET colors=$3::jsonb,spec=$4::jsonb,attachments=$5::jsonb,qa_result=$6,qa_notes=$7,executed_at=$8::date,

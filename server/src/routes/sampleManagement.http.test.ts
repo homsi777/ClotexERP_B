@@ -74,6 +74,11 @@ test('samples: numbering, gates, versions, finance hiding, approve, convert to o
     assert.equal((await wkc('PUT', `${S}/${s1}/versions/${v1}`, { costAmount: 5 })).statusCode, 403);
     assert.equal((await wkc('PUT', `${S}/${s1}/versions/${v1}`, { priceAmount: 9 })).statusCode, 403);
     assert.equal((await adm('PUT', `${S}/${s1}/versions/${v1}`, { costAmount: 5, costCurrency: 'USD', priceAmount: 9, priceCurrency: 'USD' })).statusCode, 200);
+    // جداول السدى/اللحمة: نظام النمرة إلزامي وصالح والنمرة رقم موجب
+    assert.equal((await wkc('PUT', `${S}/${s1}/versions/${v1}`, { spec: { gsm: 180, warp: [{ yarn: 'قطن', countSystem: 'XX', count: 30 }] } })).statusCode, 400);
+    assert.equal((await wkc('PUT', `${S}/${s1}/versions/${v1}`, { spec: { gsm: 180, weft: [{ yarn: 'قطن', countSystem: 'Ne', count: -1 }] } })).statusCode, 400);
+    assert.equal((await wkc('PUT', `${S}/${s1}/versions/${v1}`, { spec: { gsm: 180, composition: '100% قطن', warp: [{ yarn: 'قطن', countSystem: 'Ne', count: 30, density: '120' }], weft: [{ yarn: 'بوليستر', countSystem: 'DENIER', count: 150 }] } })).statusCode, 200);
+    assert.equal(((await det(s1)).versions[0].spec.warp as any[])[0].countSystem, 'Ne');
     const asSales = (await det(s1)).versions[0], asAdmin = (await det(s1, adm)).versions[0];
     assert.equal('cost_amount' in asSales, false); assert.equal('price_amount' in asSales, false);
     assert.equal(Number(asAdmin.cost_amount), 5); assert.equal(Number(asAdmin.price_amount), 9);

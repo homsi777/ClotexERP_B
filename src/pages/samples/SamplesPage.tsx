@@ -158,6 +158,29 @@ const EVENT_LABELS: Record<string, string> = lazyLabels({
   DECISION: 'قرار على الإصدار', CUSTODY: 'نقل العهدة', RETURNED_TO_CUSTOMER: 'إعادة للعميل', CONVERTED: 'تحويل إلى طلبية', REOPENED: 'إعادة فتح العينة المعتمدة',
 });
 
+type YarnRow = { yarn: string; countSystem: string; count: string; density: string; color: string };
+const COUNT_SYSTEMS = ['Ne', 'Nm', 'DENIER', 'TEX'];
+const emptyYarn = (): YarnRow => ({ yarn: '', countSystem: 'Ne', count: '', density: '', color: '' });
+const toYarnRows = (v: unknown): YarnRow[] => (Array.isArray(v) ? v.map((r: Record<string, unknown>) => ({ yarn: String(r.yarn ?? ''), countSystem: String(r.countSystem ?? 'Ne'), count: String(r.count ?? ''), density: String(r.density ?? ''), color: String(r.color ?? '') })) : []);
+const fromYarnRows = (rows: YarnRow[]) => rows.filter((r) => r.yarn.trim() || r.count.trim()).map((r) => ({ yarn: r.yarn.trim(), countSystem: r.countSystem, count: Number(r.count), density: r.density.trim() || undefined, color: r.color.trim() || undefined }));
+
+const YarnTable: React.FC<{ title: string; densityLabel: string; rows: YarnRow[]; disabled: boolean; onChange: (r: YarnRow[]) => void; testId: string }> = ({ title, densityLabel, rows, disabled, onChange, testId }) => (
+  <fieldset className="rounded-lg border p-2" data-testid={testId}><legend className="px-1 text-xs font-bold text-slate-600">{title}</legend>
+    <table className="w-full text-xs"><thead><tr className="text-slate-500"><th className="text-start">{tx('الخيط')}</th><th className="text-start">{tx('نظام النمرة')}</th><th className="text-start">{tx('النمرة')}</th><th className="text-start">{densityLabel}</th><th className="text-start">{tx('اللون')}</th><th /></tr></thead>
+      <tbody>{rows.map((r, i) => {
+        const set = (patch: Partial<YarnRow>) => onChange(rows.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+        return (<tr key={i}>
+          <td><input disabled={disabled} className={inputCls} value={r.yarn} onChange={(e) => set({ yarn: e.target.value })} /></td>
+          <td><select disabled={disabled} className={inputCls} value={r.countSystem} onChange={(e) => set({ countSystem: e.target.value })}>{COUNT_SYSTEMS.map((c) => <option key={c} value={c}>{c}</option>)}</select></td>
+          <td><input disabled={disabled} type="number" min="0" className={inputCls} value={r.count} onChange={(e) => set({ count: e.target.value })} /></td>
+          <td><input disabled={disabled} className={inputCls} value={r.density} onChange={(e) => set({ density: e.target.value })} /></td>
+          <td><input disabled={disabled} className={inputCls} value={r.color} onChange={(e) => set({ color: e.target.value })} /></td>
+          <td>{!disabled && <button type="button" className="text-rose-600" onClick={() => onChange(rows.filter((_, j) => j !== i))}>✕</button>}</td></tr>);
+      })}</tbody></table>
+    {!disabled && <button type="button" className="mt-1 text-xs text-indigo-700" onClick={() => onChange([...rows, emptyYarn()])}>{tx('+ إضافة خيط')}</button>}
+  </fieldset>
+);
+
 const SPEC_FIELDS: Array<[string, string]> = [
   ['fabric_type', 'نوع الخامة'], ['composition', 'التركيبة ونسبها'], ['warp_yarn', 'خيوط السدى'], ['weft_yarn', 'خيوط اللحمة'], ['yarn_counts', 'نمر الخيوط'],
   ['weave', 'نوع الحياكة'], ['density', 'كثافة السدى واللحمة'], ['width_raw', 'العرض الخام'], ['width_final', 'العرض النهائي'], ['gsm', 'الوزن GSM'],
@@ -220,18 +243,20 @@ const VersionPanel: React.FC<{ d: SampleDetail; editable: boolean; act: Act; id:
   const isCurrent = v.version_no === d.versions.length;
   const canEdit = editable && isCurrent;
   const [spec, setSpec] = useState<Record<string, string>>({});
+  const [warp, setWarp] = useState<YarnRow[]>([]); const [weft, setWeft] = useState<YarnRow[]>([]);
   const [colors, setColors] = useState('');
   const [qa, setQa] = useState('');
   const [qaNotes, setQaNotes] = useState('');
   const [cost, setCost] = useState(''); const [price, setPrice] = useState(''); const [cur, setCur] = useState('USD');
   useEffect(() => {
     setSpec(Object.fromEntries(SPEC_FIELDS.map(([k]) => [k, String(v.spec[k] ?? '')])));
+    setWarp(toYarnRows(v.spec.warp)); setWeft(toYarnRows(v.spec.weft));
     setColors(v.colors.map((c) => [c.name, c.code ?? '', c.qty ?? ''].join(', ')).join('\n'));
     setQa(v.qa_result ?? ''); setQaNotes(v.qa_notes ?? '');
     setCost(v.cost_amount ?? ''); setPrice(v.price_amount ?? ''); setCur(v.cost_currency ?? v.price_currency ?? 'USD');
   }, [v.id, v.spec, v.colors, v.qa_result, v.qa_notes, v.cost_amount, v.price_amount, v.cost_currency, v.price_currency]);
   const save = () => act(() => updateSampleVersion(id, v.id, {
-    spec: Object.fromEntries(Object.entries(spec).filter(([, x]) => x !== '')),
+    spec: { ...Object.fromEntries(Object.entries(spec).filter(([, x]) => x !== '')), warp: fromYarnRows(warp), weft: fromYarnRows(weft) },
     colors: colors.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const [name, code, qty] = l.split(/[\t,;]/).map((x) => x.trim()); return { name: name ?? '', code: code || undefined, qty: qty ? Number(qty) : undefined }; }),
     qaResult: qa || null, qaNotes: qaNotes || null,
     ...(d.canSeeCost && cost !== '' ? { costAmount: Number(cost), costCurrency: cur } : {}), ...(d.canSeePrice && price !== '' ? { priceAmount: Number(price), priceCurrency: cur } : {}),
@@ -248,6 +273,10 @@ const VersionPanel: React.FC<{ d: SampleDetail; editable: boolean; act: Act; id:
       {!isCurrent && <div className="rounded bg-slate-100 p-2 text-xs">{tx('إصدار سابق للقراءة فقط.')}</div>}
       <div className="grid grid-cols-2 gap-2">{SPEC_FIELDS.map(([k, l]) => (
         <label key={k}>{l}<input disabled={!canEdit} className={inputCls} value={spec[k] ?? ''} onChange={(e) => setSpec((p) => ({ ...p, [k]: e.target.value }))} /></label>))}</div>
+      <div className="grid gap-2 md:grid-cols-2">
+        <YarnTable testId="warp-table" title={tx('السدى (WARP)')} densityLabel={tx('عدد الخيوط/كثافة')} rows={warp} disabled={!canEdit} onChange={setWarp} />
+        <YarnTable testId="weft-table" title={tx('اللحمة (WEFT)')} densityLabel={tx('الكثافة (بيكات)')} rows={weft} disabled={!canEdit} onChange={setWeft} />
+      </div>
       <label className="block">الألوان (الاسم، الكود، الكمية)<textarea disabled={!canEdit} rows={4} className={`${inputCls} font-mono text-xs`} value={colors} onChange={(e) => setColors(e.target.value)} /></label>
       <div className="grid grid-cols-3 gap-2">
         <label>{tx('نتيجة الفحص')}<select disabled={!canEdit} className={inputCls} value={qa} onChange={(e) => setQa(e.target.value)}><option value="">—</option><option value="PASS">{tx('ناجح')}</option><option value="CONDITIONAL">{tx('بشرط')}</option><option value="FAIL">{tx('راسب')}</option></select></label>
