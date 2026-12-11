@@ -146,10 +146,10 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <div className="relative">
+        <div className="relative w-full sm:w-auto">
           <Search className="pointer-events-none absolute right-2 top-2.5 h-4 w-4 text-slate-400" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={tx('عميل، طلبية، خامة، كود، لون، باركود…')}
-            className="w-72 rounded-lg border border-slate-300 py-2 pr-8 pl-2 text-sm" />
+            className="w-full sm:w-72 rounded-lg border border-slate-300 py-2 pr-8 pl-2 text-sm" />
         </div>
         <select value={stage} onChange={(e) => setStage(e.target.value)} className="rounded-lg border border-slate-300 px-2 py-2 text-sm">
           <option value="">{tx('كل المراحل')}</option>
@@ -180,7 +180,33 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
           </div>
         </div>
       )}
-      <div className="overflow-auto rounded-xl border border-slate-200 bg-white">
+      <div data-testid="tracking-cards" className="space-y-2 md:hidden">
+        {rows.map((r) => (
+          <div key={r.lineId} className={`rounded-xl border p-3 text-sm ${r.overdue ? 'border-rose-300 bg-rose-50/60' : r.atRisk ? 'border-amber-300 bg-amber-50/60' : 'border-slate-200 bg-white'}`}>
+            <div className="flex items-start justify-between gap-2">
+              <div><div className="font-bold">{r.orderNo} <span className="text-xs font-normal text-slate-400">بند {r.lineNo}</span></div><div className="text-slate-600">{r.customerName}</div></div>
+              <div className="text-xs text-slate-500">{tx(STAGE_LABELS[r.stage])}</div>
+            </div>
+            <div className="mt-1">{r.materialName}{r.designCode ? ` / ${r.designCode}` : ''}{r.colorName ? ` / ${r.colorName}` : ''}</div>
+            <div className="mt-2 grid grid-cols-3 gap-1 text-center text-xs">
+              <div className="rounded bg-slate-50 p-1">{tx('المطلوب')}<div className="font-bold">{fmt(r.ordered)} {unitLabel(r.unit)}</div></div>
+              <div className="rounded bg-slate-50 p-1">{tx('المسلّم*')}<div className="font-bold">{fmt(r.delivered)}</div></div>
+              <div className="rounded bg-slate-50 p-1">{tx('المتبقي للتسليم')}<div className="font-bold">{fmt(r.remainingDelivery)}</div></div>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+              <span>{tx('موعد التسليم')}: {r.agreedDeliveryDate ?? '—'}{r.overdue && <b className="mr-1 text-rose-700">{tx('متأخرة')}</b>}</span>
+              <span className="flex gap-1">
+                <button type="button" className="rounded border px-2 py-1" onClick={() => onOpenOrder?.(r.orderId)}><Eye className="h-4 w-4" /></button>
+                <button type="button" className="rounded border px-2 py-1" onClick={() => setLogFor(r)}><History className="h-4 w-4" /></button>
+                {canEdit && <button type="button" className="rounded border px-2 py-1" onClick={() => setEditing(r)}><Pencil className="h-4 w-4" /></button>}
+              </span>
+            </div>
+          </div>
+        ))}
+        {!rows.length && !loading && <div className="rounded-xl border p-6 text-center text-slate-400">{tx('لا توجد بنود مطابقة')}</div>}
+      </div>
+
+      <div className="hidden overflow-auto rounded-xl border border-slate-200 bg-white md:block">
         <table className="min-w-[1500px] w-full text-sm">
           <thead className="sticky top-0 bg-slate-50 text-xs text-slate-600">
             <tr>
