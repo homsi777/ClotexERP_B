@@ -31,7 +31,7 @@ export interface SampleColor { name: string; code?: string; qty?: number }
 export interface SampleVersion {
   id: string; version_no: number; reason: string | null; colors: SampleColor[]; spec: Record<string, string | number | undefined>;
   attachments: Array<{ url: string; name?: string }>; qa_result: string | null; qa_notes: string | null; customer_decision: string; decision_note: string | null;
-  executed_at: string | null; cost_amount?: string | null; cost_currency?: string | null; price_amount?: string | null; price_currency?: string | null;
+  executed_at: string | null; margin_amount?: number; margin_pct?: number; cost_amount?: string | null; cost_currency?: string | null; price_amount?: string | null; price_currency?: string | null;
 }
 export interface SampleDetail {
   sample: SampleRow & Record<string, any>; versions: SampleVersion[]; canSeeCost: boolean; canSeePrice: boolean;
@@ -39,7 +39,14 @@ export interface SampleDetail {
   custody: Array<{ id: string; to_department: string | null; to_location: string | null; note: string | null; created_at: string; to_user_name: string | null }>;
   orders: Array<{ id: string; order_no: string }>;
   contacts: SampleContact[];
+  branches: SampleBranch[]; tasks: SampleTask[]; canSeeMargin: boolean;
 }
+export interface SampleBranch { id: string; branch_no: number; code: string; name: string; colors: SampleColor[]; notes: string | null; status: 'ACTIVE' | 'APPROVED' | 'DROPPED' }
+export interface SampleTask { id: string; stage: string; title: string; assignee_user_id: string | null; assignee_name: string | null; state: string; note: string | null; due_date: string | null }
+export interface MyTask { id: string; sample_id: string; stage: string; title: string; state: string; due_date: string | null; sample_no: string; material_name: string; party_name: string | null; overdue: boolean }
+export interface SampleReport { byStatus: Array<{ status: string; n: number }>; kpi: Record<string, number | null>; tasks: Array<{ state: string; n: number }>; overdueTasks: number }
+export const TASK_STAGE_LABELS: Record<string, string> = lazyLabels({ TECH_REVIEW: 'التحليل الفني', COSTING: 'دراسة التكلفة', PRICING: 'التسعير', TRIAL: 'التنفيذ التجريبي', QC: 'فحص الجودة', CUSTOMER_FOLLOWUP: 'متابعة العميل', OTHER: 'أخرى' });
+export const TASK_STATE_LABELS: Record<string, string> = lazyLabels({ PENDING_RECEIPT: 'بانتظار الاستلام', IN_PROGRESS: 'قيد التنفيذ', COMPLETED: 'مكتملة', NEEDS_REVISION: 'تحتاج تعديل', ON_HOLD: 'معلقة', NOT_REQUIRED: 'غير مطلوبة' });
 const B = '/api/samples';
 const j = (method: string, body?: unknown): RequestInit => ({ method, body: body === undefined ? undefined : JSON.stringify(body) });
 type R<T> = { ok: boolean; data: T };
@@ -61,3 +68,11 @@ export const convertSampleToOrder = (id: string, body: Record<string, unknown> =
 export const requestTrialSample = (lineId: string, note?: string) => apiFetch<R<{ id: string; sampleNo: string }>>(`${B}/from-order-line`, j('POST', { lineId, note })).then((r) => r.data);
 export const addSampleContact = (id: string, body: { contactedOn?: string; channel?: string | null; outcome: string; note?: string | null; nextFollowUpDate?: string | null; versionId?: string | null }) => apiFetch<R<{ id: string }>>(`${B}/${id}/contacts`, j('POST', body));
 export const rescheduleSampleFollowUp = (id: string, body: { nextFollowUpDate: string; reason: string }) => apiFetch<R<{ id: string }>>(`${B}/${id}/follow-up/reschedule`, j('POST', body));
+
+export const getMyTasks = (all = false) => apiFetch<R<MyTask[]>>(`${B}/my-tasks${all ? '?all=true' : ''}`).then((r) => r.data);
+export const getSampleReport = () => apiFetch<R<SampleReport>>(`${B}/report`).then((r) => r.data);
+export const createSampleTask = (id: string, body: { stage: string; title?: string; assigneeUserId?: string | null; dueDate?: string | null; note?: string | null }) => apiFetch<R<{ id: string }>>(`${B}/${id}/tasks`, j('POST', body));
+export const setSampleTaskState = (id: string, tid: string, state: string, note?: string) => apiFetch<R<null>>(`${B}/${id}/tasks/${tid}/state`, j('POST', { state, note }));
+export const createSampleBranch = (id: string, body: { name: string; colors?: SampleColor[]; notes?: string | null }) => apiFetch<R<{ id: string; code: string }>>(`${B}/${id}/branches`, j('POST', body));
+export const setSampleBranchStatus = (id: string, bid: string, status: string) => apiFetch<R<null>>(`${B}/${id}/branches/${bid}/status`, j('POST', { status }));
+export const setSampleCustomCode = (id: string, code: string | null) => apiFetch<R<null>>(`${B}/${id}/custom-code`, j('PUT', { code }));

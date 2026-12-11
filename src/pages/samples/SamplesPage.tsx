@@ -8,9 +8,10 @@ import { FlaskConical, Plus, Search, X } from 'lucide-react';
 import { SAMPLE_DOC_LABELS, printSampleDocument, type SampleDoc } from '../../lib/samples/samplePrint';
 import { useToast } from '../../components/NonBlockingToast';
 import { usePermissions } from '../../hooks/usePermissions';
+import { listOrderMetadataOptions } from '../../lib/api/customerOrdersApi';
 import { listCustomers, type ApiCustomer } from '../../lib/api/customersApi';
 import {
-  PURPOSE_LABELS, SOURCE_LABELS, STAGE_LABELS, STATUS_LABELS, changeSampleStatus, convertSampleToOrder, createSample, reopenSample, submitSample, createSampleVersion, decideSampleVersion,
+  PURPOSE_LABELS, SOURCE_LABELS, STAGE_LABELS, STATUS_LABELS, changeSampleStatus, convertSampleToOrder, createSampleBranch, createSampleTask, getMyTasks, getSampleReport, setSampleBranchStatus, setSampleCustomCode, setSampleTaskState, TASK_STAGE_LABELS, TASK_STATE_LABELS, type MyTask, type SampleReport, createSample, reopenSample, submitSample, createSampleVersion, decideSampleVersion,
   getSample, listSamples, moveSampleCustody, addSampleContact, rescheduleSampleFollowUp, type SampleContact, updateSampleVersion, type SampleColor, type SampleDetail, type SampleRow,
 } from '../../lib/api/samplesApi';
 
@@ -47,10 +48,12 @@ export const SamplesPage: React.FC = () => {
     setParams(n, { replace: true });
   }, [q, status, openOnly, overdueOnly, openId, setParams]);
 
+  const [panel, setPanel] = useState<'tasks' | 'report' | null>(null);
   return (
     <div className="space-y-4" dir="rtl" data-testid="samples-page">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="flex items-center gap-2 text-2xl font-bold text-slate-900"><FlaskConical className="h-7 w-7 text-indigo-600" />{tx('العينات والتطوير')}</h2>
+        <div className="flex gap-2"><button type="button" data-testid="my-tasks-btn" onClick={() => setPanel('tasks')} className="rounded-lg border px-3 py-2 text-sm">{tx('مهامي')}</button><button type="button" data-testid="samples-report-btn" onClick={() => setPanel('report')} className="rounded-lg border px-3 py-2 text-sm">{tx('التقارير')}</button></div>
         {canManage && <button type="button" data-testid="new-sample-btn" onClick={() => setCreating(true)} className="flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-700"><Plus className="h-4 w-4" />{tx('تسجيل عينة')}</button>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -84,6 +87,8 @@ export const SamplesPage: React.FC = () => {
           </tbody>
         </table>
       </div>
+      {panel === 'tasks' && <MyTasksDialog onClose={() => setPanel(null)} onOpen={(id) => { setPanel(null); setOpenId(id); }} />}
+      {panel === 'report' && <ReportDialog onClose={() => setPanel(null)} />}
       {creating && <CreateDialog onClose={() => setCreating(false)} onCreated={(id) => { setCreating(false); setOpenId(id); void load(); }} />}
       {openId && <DetailDrawer id={openId} canManage={canManage} onClose={() => { setOpenId(null); void load(); }} />}
     </div>
@@ -181,6 +186,83 @@ const YarnTable: React.FC<{ title: string; densityLabel: string; rows: YarnRow[]
   </fieldset>
 );
 
+const BranchesPanel: React.FC<{ d: SampleDetail; canManage: boolean; act: Act; id: string }> = ({ d, canManage, act, id }) => {
+  const [name, setName] = useState(''); const [colors, setColors] = useState(''); const [code, setCode] = useState(d.sample.custom_code ?? '');
+  const parse = () => colors.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const [n, c, q] = l.split(/[\t,;]/).map((x) => x.trim()); return { name: n ?? '', code: c || undefined, qty: q ? Number(q) : undefined }; });
+  return (
+    <div className="space-y-3 text-sm" data-testid="branches-panel">
+      <div className="text-xs text-slate-500">{tx('التفرع اختلاف مرجعي من نفس العينة (لون/تركيبة) دون إصدار جديد؛ يُرمَّز تلقائياً.')}</div>
+      {canManage && <div className="flex items-end gap-2"><label className="flex-1">{tx('رمز مخصص للعينة (اختياري)')}<input className={inputCls} value={code} onChange={(e) => setCode(e.target.value)} /></label>
+        <button type="button" className="rounded-lg border px-3 py-1.5" onClick={() => void act(() => setSampleCustomCode(id, code.trim() || null), tx('حُفظ الرمز'))}>{tx('حفظ الرمز')}</button></div>}
+      <table className="w-full"><thead><tr className="text-xs text-slate-500"><th className="text-start">{tx('الرمز')}</th><th className="text-start">{tx('الاسم')}</th><th className="text-start">{tx('الألوان')}</th><th className="text-start">{tx('الحالة')}</th><th /></tr></thead>
+        <tbody>{d.branches.map((b) => (<tr key={b.id} className="border-t"><td className="font-mono">{b.code}</td><td>{b.name}</td><td>{b.colors.map((c) => c.name || c.code).join('، ') || '—'}</td>
+          <td>{b.status === 'APPROVED' ? tx('معتمد') : b.status === 'DROPPED' ? tx('مُسقَط') : tx('نشط')}</td>
+          <td>{canManage && b.status === 'ACTIVE' && <><button type="button" className="text-emerald-700" onClick={() => void act(() => setSampleBranchStatus(id, b.id, 'APPROVED'), tx('اعتُمد التفرع'))}>{tx('اعتماد')}</button> · <button type="button" className="text-rose-700" onClick={() => void act(() => setSampleBranchStatus(id, b.id, 'DROPPED'), tx('أُسقط التفرع'))}>{tx('إسقاط')}</button></>}</td></tr>))}
+          {!d.branches.length && <tr><td colSpan={5} className="py-4 text-center text-slate-400">{tx('لا تفرعات')}</td></tr>}</tbody></table>
+      {canManage && <div className="rounded-lg bg-slate-50 p-2"><input className={inputCls} placeholder={tx('اسم التفرع')} value={name} onChange={(e) => setName(e.target.value)} data-testid="branch-name" />
+        <textarea rows={2} className={`${inputCls} mt-1 font-mono text-xs`} placeholder={tx('الألوان (الاسم، الكود، الكمية) — سطر لكل لون')} value={colors} onChange={(e) => setColors(e.target.value)} />
+        <button type="button" data-testid="branch-add" className="mt-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-white" onClick={() => void act(async () => { await createSampleBranch(id, { name, colors: parse() }); setName(''); setColors(''); }, tx('أُضيف التفرع'))}>{tx('إضافة تفرع')}</button></div>}
+    </div>
+  );
+};
+
+const TasksPanel: React.FC<{ d: SampleDetail; canManage: boolean; act: Act; id: string }> = ({ d, canManage, act, id }) => {
+  const [stage, setStage] = useState('COSTING'); const [title, setTitle] = useState(''); const [assignee, setAssignee] = useState(''); const [due, setDue] = useState('');
+  const [users, setUsers] = useState<Array<{ id: string; name: string }>>([]);
+  useEffect(() => { void listOrderMetadataOptions().then((o) => setUsers(o.users.filter((u) => u.isActive))).catch(() => undefined); }, []);
+  const setState = (t: { id: string }, state: string) => {
+    let note: string | undefined;
+    if (['ON_HOLD', 'NEEDS_REVISION', 'NOT_REQUIRED'].includes(state)) { note = window.prompt(tx('اكتب السبب')) ?? undefined; if (!note?.trim()) return; }
+    void act(() => setSampleTaskState(id, t.id, state, note), tx('تم تحديث المهمة'));
+  };
+  return (
+    <div className="space-y-3 text-sm" data-testid="tasks-panel">
+      <div className="text-xs text-slate-500">{tx('إنجاز المهمة لا ينقل العينة بين المراحل؛ النقل من تبويب دورة العمل.')}</div>
+      <table className="w-full"><thead><tr className="text-xs text-slate-500"><th className="text-start">{tx('المرحلة')}</th><th className="text-start">{tx('المسؤول')}</th><th className="text-start">{tx('الموعد')}</th><th className="text-start">{tx('الحالة')}</th><th /></tr></thead>
+        <tbody>{d.tasks.map((t) => (<tr key={t.id} className="border-t"><td>{TASK_STAGE_LABELS[t.stage]}<div className="text-[10px] text-slate-400">{t.title}</div></td><td>{t.assignee_name ?? '—'}</td><td>{t.due_date ? fmtDate(t.due_date) : '—'}</td>
+          <td>{TASK_STATE_LABELS[t.state]}{t.note ? <div className="text-[10px] text-slate-500">{t.note}</div> : null}</td>
+          <td className="space-x-1 space-x-reverse text-xs">{['IN_PROGRESS', 'COMPLETED', 'NEEDS_REVISION', 'ON_HOLD', 'NOT_REQUIRED'].filter((x) => x !== t.state).map((x) => (
+            <button key={x} type="button" className="rounded border px-1.5 py-0.5" data-testid={`task-${x}`} onClick={() => setState(t, x)}>{TASK_STATE_LABELS[x]}</button>))}</td></tr>))}
+          {!d.tasks.length && <tr><td colSpan={5} className="py-4 text-center text-slate-400">{tx('لا مهام')}</td></tr>}</tbody></table>
+      {canManage && <div className="grid grid-cols-4 gap-2 rounded-lg bg-slate-50 p-2">
+        <select className={inputCls} value={stage} onChange={(e) => setStage(e.target.value)}>{Object.entries(TASK_STAGE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+        <select className={inputCls} value={assignee} onChange={(e) => setAssignee(e.target.value)}><option value="">{tx('— المسؤول —')}</option>{users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>
+        <DateInput className={inputCls} value={due} onChange={(e) => setDue(e.target.value)} />
+        <button type="button" data-testid="task-add" className="rounded-lg bg-indigo-600 px-3 py-1.5 text-white" onClick={() => void act(async () => { await createSampleTask(id, { stage, title: title || undefined, assigneeUserId: assignee || null, dueDate: due || null }); setTitle(''); }, tx('أُسندت المهمة'))}>{tx('إسناد مهمة')}</button>
+      </div>}
+    </div>
+  );
+};
+
+const MyTasksDialog: React.FC<{ onClose: () => void; onOpen: (sampleId: string) => void }> = ({ onClose, onOpen }) => {
+  const [rows, setRows] = useState<MyTask[]>([]);
+  useEffect(() => { void getMyTasks().then(setRows).catch(() => undefined); }, []);
+  return (
+    <Modal wide title={tx('مهامي')} onClose={onClose}>
+      <table className="w-full text-sm" data-testid="my-tasks-table"><tbody>{rows.map((t) => (
+        <tr key={t.id} className="cursor-pointer border-t hover:bg-slate-50" onClick={() => onOpen(t.sample_id)}>
+          <td className="font-mono">{t.sample_no}</td><td>{t.party_name ?? '—'}</td><td>{TASK_STAGE_LABELS[t.stage]}</td><td>{TASK_STATE_LABELS[t.state]}</td>
+          <td className={t.overdue ? 'font-bold text-rose-700' : ''}>{t.due_date ? fmtDate(t.due_date) : '—'}</td></tr>))}
+        {!rows.length && <tr><td className="py-6 text-center text-slate-400">{tx('لا مهام مفتوحة')}</td></tr>}</tbody></table>
+    </Modal>
+  );
+};
+
+const ReportDialog: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+  const [r, setR] = useState<SampleReport | null>(null);
+  useEffect(() => { void getSampleReport().then(setR).catch(() => undefined); }, []);
+  const k = r?.kpi ?? {};
+  const kpis: Array<[string, unknown]> = [[tx('إجمالي العينات'), k.total], [tx('مفتوحة'), k.open_count], [tx('متابعة متأخرة'), k.overdue_followup], [tx('معتمدة'), k.approved_count],
+    [tx('معتمدة لم تُحوَّل'), k.approved_not_converted], [tx('محوّلة'), k.converted_count], [tx('نسبة التحويل %'), k.conversionRate], [tx('متوسط أيام حتى الاعتماد'), k.avgDaysToApproval ?? '—'], [tx('مهام متأخرة'), r?.overdueTasks]];
+  return (
+    <Modal wide title={tx('تقارير العينات')} onClose={onClose}>
+      <div className="grid grid-cols-3 gap-2" data-testid="samples-report">{kpis.map(([l, v]) => (<div key={l} className="rounded-lg bg-slate-50 p-2"><div className="text-xs text-slate-500">{l}</div><div className="text-xl font-bold">{String(v ?? 0)}</div></div>))}</div>
+      <h4 className="mb-1 mt-3 text-sm font-bold">{tx('حسب الحالة')}</h4>
+      <div className="flex flex-wrap gap-2 text-xs">{(r?.byStatus ?? []).map((x) => <span key={x.status} className="rounded-full bg-slate-100 px-2 py-1">{STATUS_LABELS[x.status]}: <b>{x.n}</b></span>)}</div>
+    </Modal>
+  );
+};
+
 const SPEC_FIELDS: Array<[string, string]> = [
   ['fabric_type', 'نوع الخامة'], ['composition', 'التركيبة ونسبها'], ['warp_yarn', 'خيوط السدى'], ['weft_yarn', 'خيوط اللحمة'], ['yarn_counts', 'نمر الخيوط'],
   ['weave', 'نوع الحياكة'], ['density', 'كثافة السدى واللحمة'], ['width_raw', 'العرض الخام'], ['width_final', 'العرض النهائي'], ['gsm', 'الوزن GSM'],
@@ -191,7 +273,7 @@ const DetailDrawer: React.FC<{ id: string; canManage: boolean; onClose: () => vo
   const { showToast } = useToast();
   const navigate = useNavigate();
   const [d, setD] = useState<SampleDetail | null>(null);
-  const [tab, setTab] = useState<'overview' | 'file' | 'flow' | 'contacts' | 'custody' | 'history'>('overview');
+  const [tab, setTab] = useState<'overview' | 'file' | 'branches' | 'tasks' | 'flow' | 'contacts' | 'custody' | 'history'>('overview');
   const reload = useCallback(async () => { try { setD(await getSample(id)); } catch (e) { showToast({ type: 'error', message: msg(e) }); } }, [id, showToast]);
   useEffect(() => { void reload(); }, [reload]);
   const act = async (fn: () => Promise<unknown>, ok: string) => { try { await fn(); showToast({ type: 'success', message: ok }); await reload(); } catch (e) { showToast({ type: 'error', message: msg(e) }); } };
@@ -207,7 +289,7 @@ const DetailDrawer: React.FC<{ id: string; canManage: boolean; onClose: () => vo
           <option value="">{tx('طباعة…')}</option>{(Object.keys(SAMPLE_DOC_LABELS) as SampleDoc[]).map((k) => <option key={k} value={k}>{SAMPLE_DOC_LABELS[k]}</option>)}</select>
         {d.orders.map((o) => <button key={o.id} type="button" className="text-indigo-700 underline" onClick={() => navigate(`/orders?order=${o.id}`)}>طلبية {o.order_no}</button>)}
       </div>
-      <div className="mb-3 flex gap-2 border-b">{([['overview', tx('نظرة عامة')], ['file', tx('الملف الفني والإصدارات')], ['flow', tx('دورة العمل')], ['contacts', tx('التواصل والمتابعة')], ['custody', tx('العهدة والمكان')], ['history', tx('السجل')]] as const).map(([k, l]) => (
+      <div className="mb-3 flex gap-2 border-b">{([['overview', tx('نظرة عامة')], ['file', tx('الملف الفني والإصدارات')], ['branches', tx('التفرعات')], ['tasks', tx('المهام')], ['flow', tx('دورة العمل')], ['contacts', tx('التواصل والمتابعة')], ['custody', tx('العهدة والمكان')], ['history', tx('السجل')]] as const).map(([k, l]) => (
         <button key={k} type="button" onClick={() => setTab(k)} className={`px-3 py-2 text-sm font-bold ${tab === k ? 'border-b-2 border-indigo-600 text-indigo-700' : 'text-slate-500'}`}>{l}</button>))}</div>
       {tab === 'overview' && (
         <div className="grid gap-2 text-sm md:grid-cols-2" data-testid="sample-overview">
@@ -224,6 +306,8 @@ const DetailDrawer: React.FC<{ id: string; canManage: boolean; onClose: () => vo
           {s.description && <div className="rounded-lg bg-slate-50 p-2 md:col-span-2"><div className="text-xs text-slate-500">{tx('الوصف والملاحظات')}</div>{s.description}</div>}
         </div>)}
       {tab === 'file' && <VersionPanel d={d} editable={editable} act={act} id={id} />}
+      {tab === 'branches' && <BranchesPanel d={d} canManage={canManage && !closed} act={act} id={id} />}
+      {tab === 'tasks' && <TasksPanel d={d} canManage={canManage && !closed} act={act} id={id} />}
       {tab === 'flow' && <FlowPanel d={d} canManage={canManage} closed={closed} act={act} id={id} onOrder={(oid) => navigate(`/orders?order=${oid}`)} />}
       {tab === 'contacts' && <ContactsPanel d={d} canManage={canManage} closed={closed} act={act} id={id} />}
       {tab === 'custody' && <CustodyPanel d={d} canManage={canManage} act={act} id={id} />}
@@ -292,6 +376,7 @@ const VersionPanel: React.FC<{ d: SampleDetail; editable: boolean; act: Act; id:
         <label className="col-span-2">{tx('ملاحظات الفحص')}<input disabled={!canEdit} className={inputCls} value={qaNotes} onChange={(e) => setQaNotes(e.target.value)} /></label>
         {d.canSeeCost && <label>{tx('التكلفة')}<input disabled={!canEdit} type="number" className={inputCls} value={cost} onChange={(e) => setCost(e.target.value)} /></label>}
         {d.canSeePrice && <label>{tx('سعر البيع')}<input disabled={!canEdit} type="number" className={inputCls} value={price} onChange={(e) => setPrice(e.target.value)} /></label>}
+        {d.canSeeMargin && v.margin_pct !== undefined && <div className="rounded bg-emerald-50 p-2 text-xs" data-testid="margin-box">{tx('هامش الربح')}: <b>{v.margin_amount}</b> ({v.margin_pct}%)</div>}
         {(d.canSeeCost || d.canSeePrice) && <label>{tx('العملة')}<input disabled={!canEdit} className={inputCls} value={cur} onChange={(e) => setCur(e.target.value.toUpperCase())} /></label>}
       </div>
       {v.customer_decision !== 'PENDING' && <div className="rounded bg-slate-50 p-2 text-xs">{tx('القرار')}: {v.customer_decision}{v.decision_note ? ` — ${v.decision_note}` : ''}</div>}
