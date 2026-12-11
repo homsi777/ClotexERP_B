@@ -299,15 +299,10 @@ export const CartelaColorScanPanel: React.FC<Props> = ({ onOpenCartela, onPrintC
 
   return (
     <section className="bg-white rounded-xl border border-indigo-200 shadow-sm overflow-hidden">
-      <div className="px-4 py-3 border-b border-indigo-100 bg-indigo-50/80 flex items-center gap-2">
-        <Search className="w-5 h-5 text-indigo-600" />
-        <div>
-          <h3 className="font-bold text-slate-900 text-sm">{t('colorPanels.scan.title')}</h3>
-          <p className="text-xs text-slate-500">{t('colorPanels.scan.subtitle')}</p>
-        </div>
-      </div>
-      <div className="p-4 space-y-4">
-        <div className="flex flex-col sm:flex-row gap-2">
+      <div className="p-2 sm:p-3 space-y-2" data-testid="cartela-scan-panel">
+        <div className="flex flex-row items-center gap-2">
+          <Search className="w-4 h-4 text-indigo-600 shrink-0 hidden sm:block" />
+          <span className="text-sm font-bold text-slate-800 whitespace-nowrap hidden md:inline" title={t('colorPanels.scan.subtitle')}>{t('colorPanels.scan.title')}</span>
           <input
             ref={scanRef}
             value={scan}
@@ -316,7 +311,7 @@ export const CartelaColorScanPanel: React.FC<Props> = ({ onOpenCartela, onPrintC
             placeholder="0013-C01"
             dir="ltr"
             autoComplete="off"
-            className="flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            className="flex-1 min-w-0 rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
           />
           <button
             type="button"

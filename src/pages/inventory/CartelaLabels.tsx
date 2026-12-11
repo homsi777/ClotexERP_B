@@ -1,7 +1,7 @@
 import { commercialItemCode } from '../../lib/importDisplay';
 import { fmtDateTime } from '../../lib/dateFormat';
 import { CartelaWarehouseFilter } from '../../components/cartela/CartelaWarehouseFilter';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Eye,
@@ -94,6 +94,18 @@ import {
 } from '../../lib/cartela/cartelaFontSettings';
 import { todayYmd } from '../../lib/businessDate';
 
+/** قسم قابل للطي: مغلق افتراضياً مع ملخص مختصر للإعدادات المستخدمة. */
+function Collapsible({ title, summary, testId, children }: { title: string; summary: string; testId?: string; children: React.ReactNode }) {
+  return (
+    <details className="group rounded-lg border border-slate-200 bg-slate-50" data-testid={testId}>
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-sm font-bold text-slate-800">
+        <span>{title}</span><span className="text-xs font-normal text-slate-500">{summary} <span className="ms-1 text-indigo-600 group-open:hidden">▾</span><span className="ms-1 hidden text-indigo-600 group-open:inline">▴</span></span>
+      </summary>
+      <div className="space-y-2 border-t border-slate-200 bg-white p-3">{children}</div>
+    </details>
+  );
+}
+
 function CartelaPreviewFrame({ html }: { html: string }) {
   return (
     <div
@@ -152,6 +164,11 @@ function activeCompositionLines(lines: CartelaCompositionLine[]): CartelaComposi
  * generate = توليد كارتيلة (النموذج)؛ library = مكتبة الكارتيلات (السجل: بحث ومعاينة وطباعة فردية وجماعية).
  * الفصل ملاحظة بشير: السجل خرج من صفحة التوليد إلى قائمة مستقلة.
  */
+const LIB_STATE_KEY = 'cartela.library.state.v1';
+type LibState = { search?: string; fabricFilter?: string; codeFilter?: string; whFilter?: string[]; registryView?: 'tree' | 'table'; scrollTop?: number };
+const readLibState = (): LibState => { try { return JSON.parse(sessionStorage.getItem(LIB_STATE_KEY) ?? '{}') as LibState; } catch { return {}; } };
+const writeLibState = (patch: LibState) => { try { sessionStorage.setItem(LIB_STATE_KEY, JSON.stringify({ ...readLibState(), ...patch })); } catch { /* ignore */ } };
+
 export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mode = 'generate' }) => {
   const { t, i18n } = useTranslation('cartelaLabels');
   const navigate = useNavigate();
@@ -166,8 +183,10 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
   const [savedDefaultFontSizePt, setSavedDefaultFontSizePt] = useState(loadDefaultCartelaFontSizePt);
   const [allItems, setItems] = useState<CartelaLabelListItem[]>([]);
   // ملاحظة بشير: فلترة المكتبة حسب الخامة وحسب كود الخامة (الدسان) — تسري على الشجرة والجدول معاً.
-  const [fabricFilter, setFabricFilter] = useState('');
-  const [codeFilter, setCodeFilter] = useState('');
+  // المكتبة: البحث والفلاتر وطريقة العرض وموضع التمرير تُستعاد عند العودة من تعديل كارتيلة
+  const savedLib = useMemo<LibState>(() => (mode === 'library' ? readLibState() : {}), [mode]);
+  const [fabricFilter, setFabricFilter] = useState(savedLib.fabricFilter ?? '');
+  const [codeFilter, setCodeFilter] = useState(savedLib.codeFilter ?? '');
   const fabricOptions = useMemo(
     () => [...new Set(allItems.map((i) => (i.title ?? '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ar')),
     [allItems],
@@ -181,10 +200,17 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
     [allItems, fabricFilter, codeFilter],
   );
   // TASK 010 (بشير): الشجرة (خامة ← دسان ← ألوان) هي العرض الافتراضي؛ الجدول المسطح يبقى للتحديد الجماعي.
-  const [registryView, setRegistryView] = useState<'tree' | 'table'>('tree');
+  const [registryView, setRegistryView] = useState<'tree' | 'table'>(savedLib.registryView ?? 'tree');
   const [listLoading, setListLoading] = useState(true);
-  const [search, setSearch] = useState('');
-  const [whFilter, setWhFilter] = useState<string[]>([]);
+  const [search, setSearch] = useState(savedLib.search ?? '');
+  const [whFilter, setWhFilter] = useState<string[]>(savedLib.whFilter ?? []);
+  useEffect(() => { if (mode === 'library') writeLibState({ search, fabricFilter, codeFilter, whFilter, registryView }); }, [mode, search, fabricFilter, codeFilter, whFilter, registryView]);
+  const scrollRestored = useRef(false);
+  useEffect(() => {
+    if (mode !== 'library' || listLoading || scrollRestored.current || !savedLib.scrollTop) return;
+    scrollRestored.current = true;
+    window.setTimeout(() => window.scrollTo({ top: savedLib.scrollTop ?? 0 }), 50);
+  }, [mode, listLoading, savedLib.scrollTop]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [form, setForm] = useState<CartelaLabelPayload>(emptyPayload());
   const [fiberTypes, setFiberTypes] = useState<CartelaFiberType[]>([]);
@@ -846,7 +872,10 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
 
   /** من المكتبة: التعديل يفتح صفحة التوليد بالكارتيلة المختارة. */
   const openForEdit = (id: string) => {
-    if (mode === 'library') navigate(`/cartela?id=${id}`);
+    if (mode === 'library') {
+      writeLibState({ scrollTop: window.scrollY });
+      navigate(`/cartela?id=${id}`);
+    }
     else void loadOne(id);
   };
 
@@ -882,10 +911,10 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
     'w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500';
 
   return (
-    <div className="max-w-[1400px] mx-auto space-y-6" dir="rtl">
+    <div className="max-w-[1800px] mx-auto space-y-3" dir="rtl">
       {linkSuggestions.length > 0 && (
-        <div className="rounded-xl border border-amber-300 bg-amber-50 p-4" role="alert">
-          <p className="font-black text-amber-900">تنبيه: {linkSuggestions.length} كارتيلة خارجية لها صنف مطابق بألوانه في شجرة التصنيف/المخزون ولم تُربط به — اربطها لتُقترح عليك ألوانها كألوان فرعية</p>
+        <details className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2" role="alert" data-testid="link-suggestions-strip">
+          <summary className="cursor-pointer text-sm font-black text-amber-900">تنبيه: {linkSuggestions.length} كارتيلة خارجية لها صنف مطابق بألوانه في شجرة التصنيف/المخزون ولم تُربط به — اربطها لتُقترح عليك ألوانها كألوان فرعية</summary>
           <ul className="mt-2 space-y-1.5 text-sm">
             {linkSuggestions.slice(0, 8).map((s) => (
               <li key={`${s.cartela_id}-${s.item_id || 'tree'}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white/70 px-3 py-1.5">
@@ -899,7 +928,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
             ))}
           </ul>
           {linkSuggestions.length > 8 && <p className="mt-1 text-xs text-amber-800">و{linkSuggestions.length - 8} أخرى…</p>}
-        </div>
+        </details>
       )}
       <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
         <div className="flex items-center gap-4">
@@ -915,35 +944,8 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
               <ScrollText className="w-6 h-6 text-indigo-600" />
               {t(mode === 'library' ? 'header.libraryTitle' : 'header.title')}
             </h2>
-            <p className="text-slate-500 mt-1 text-sm">
-              {t(mode === 'library' ? 'header.librarySubtitle' : 'header.subtitle')}
-            </p>
           </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => patchForm({ showLogo: !form.showLogo })}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg border text-sm font-bold transition ${
-              form.showLogo
-                ? 'bg-slate-900 text-white border-slate-900'
-                : 'bg-white text-slate-700 border-slate-200'
-            }`}
-          >
-            {form.showLogo ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
-            {form.showLogo ? t('toggle.hideLogo') : t('toggle.showLogo')}
-          </button>
-        </div>
-      </div>
-
-      <div className="rounded-xl border border-violet-200 bg-gradient-to-l from-violet-50 to-white p-4 text-sm text-slate-700 space-y-2">
-        <p className="font-bold text-violet-900">{t('workflow.title')}</p>
-        <ol className="list-decimal list-inside space-y-1 text-xs sm:text-sm">
-          <li>{t('workflow.step1Before')}<strong>SERIAL</strong>{t('workflow.step1After')}</li>
-          <li>{t('workflow.step2Before')}<span className="font-mono" dir="ltr">0013-C01</span>{t('workflow.step2After')}</li>
-          <li>{t('workflow.step3')}</li>
-          <li>{t('workflow.step4')}</li>
-        </ol>
       </div>
 
       <CartelaColorScanPanel
@@ -955,12 +957,9 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
 
       {activeTab === 'registry' && (
         <section className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h3 className="font-bold text-slate-900">{t('registry.title')}</h3>
-              <p className="text-xs text-slate-500 mt-1">{t('registry.subtitle')}</p>
-            </div>
-            <div className="flex gap-2">
+          <div className="p-2.5 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-2" data-testid="library-toolbar">
+            <h3 className="font-bold text-slate-900">{t('registry.title')} <span className="text-xs font-normal text-slate-500">({items.length})</span></h3>
+            <div className="flex flex-wrap gap-2">
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
@@ -989,6 +988,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
               </select>
               <button
                 type="button"
+                data-testid="registry-view-toggle"
                 onClick={() => setRegistryView((v) => (v === 'tree' ? 'table' : 'tree'))}
                 className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
               >
@@ -1012,8 +1012,8 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
             </div>
           </div>
           {Object.values(suggestCounts).some((n) => n > 0) && (
-            <div className="mx-4 mb-2 flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900" role="status" data-testid="library-new-colors-banner">
-              {Object.values(suggestCounts).filter((n) => n > 0).length} كارتيلة فيها ألوان جديدة متاحة للإضافة من شجرة التصنيفات — استخدمي «اقتراح وإضافة الألوان» بجانب كل كارتيلة.
+            <div className="mx-2.5 my-1.5 flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 px-3 py-1 text-xs font-bold text-amber-900" role="status" data-testid="library-new-colors-banner">
+              {Object.values(suggestCounts).filter((n) => n > 0).length + linkSuggestions.length} حالة تحتاج مراجعة: {Object.values(suggestCounts).filter((n) => n > 0).length} كارتيلة فيها ألوان جديدة متاحة للإضافة{linkSuggestions.length > 0 ? ` · ${linkSuggestions.length} كارتيلة خارجية قابلة للربط` : ''} — «اقتراح وإضافة الألوان» بجانب كل كارتيلة.
             </div>
           )}
           <CartelaWarehouseFilter selected={whFilter} onChange={setWhFilter} />
@@ -1110,23 +1110,26 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                   <th className="p-3 text-right font-bold">{t('registry.colSerial')}</th>
                   <th className="p-3 text-right font-bold">ART CODE</th>
                   <th className="p-3 text-right font-bold">DESIGN NO</th>
-                  <th className="p-3 text-right font-bold">COLOUR</th>
-                  <th className="p-3 text-right font-bold">{t('registry.colColors')}</th>
-                  <th className="p-3 text-right font-bold">{t('registry.colUpdatedAt')}</th>
+                  <th className="p-2 text-right font-bold">COLOUR</th>
+                  <th className="p-2 text-right font-bold">الربط بالتصنيف</th>
+                  <th className="p-2 text-right font-bold">المخزون</th>
+                  <th className="p-2 text-right font-bold">{t('registry.colColors')}</th>
+                  <th className="p-2 text-right font-bold">ألوان جديدة</th>
+                  <th className="p-2 text-right font-bold">{t('registry.colUpdatedAt')}</th>
                   <th className="p-3 text-right font-bold w-52">{t('registry.colActions')}</th>
                 </tr>
               </thead>
               <tbody>
                 {listLoading && (
                   <tr>
-                    <td colSpan={8} className="p-6 text-center text-slate-500">
+                    <td colSpan={11} className="p-6 text-center text-slate-500">
                       {t('registry.loading')}
                     </td>
                   </tr>
                 )}
                 {!listLoading && items.length === 0 && (
                   <tr>
-                    <td colSpan={8} className="p-6 text-center text-slate-500">
+                    <td colSpan={11} className="p-6 text-center text-slate-500">
                       {t('registry.emptyState')}
                     </td>
                   </tr>
@@ -1152,8 +1155,10 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                     </td>
                     <td className="p-3 text-slate-800">{item.art_code || '—'}</td>
                     <td className="p-3 text-slate-800">{item.design_no || '—'}</td>
-                    <td className="p-3 text-slate-600">{item.colour || '—'}</td>
-                    <td className="p-3">
+                    <td className="p-2 text-slate-600">{item.colour || '—'}</td>
+                    <td className="p-2" data-testid="cartela-link-status"><span className={`rounded-full px-2 py-0.5 text-xs font-bold ${item.linked ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>{item.linked ? 'مرتبطة' : 'خارجية'}</span></td>
+                    <td className="p-2" data-testid="cartela-stock-status"><span className={`rounded-full px-2 py-0.5 text-xs font-bold ${item.has_stock ? 'bg-sky-100 text-sky-800' : 'bg-slate-100 text-slate-500'}`}>{item.has_stock ? 'متوفر' : 'بلا مخزون'}</span></td>
+                    <td className="p-2">
                       <span
                         className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-bold ${
                           (item.color_count ?? 0) > 0
@@ -1169,7 +1174,8 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                         </div>
                       )}
                     </td>
-                    <td className="p-3 text-slate-500 text-xs">
+                    <td className="p-2" data-testid="cartela-new-colors"><span className={`rounded-full px-2 py-0.5 text-xs font-bold ${(suggestCounts[item.id] ?? 0) > 0 ? 'bg-amber-300 text-slate-900' : 'bg-slate-100 text-slate-500'}`}>{suggestCounts[item.id] ?? 0}</span></td>
+                    <td className="p-2 text-slate-500 text-xs">
                       {fmtDateTime(new Date(item.updated_at))}
                     </td>
                     <td className="p-3">
@@ -1216,8 +1222,8 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
 
       {activeTab === 'form' && (
       <>
-      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_minmax(380px,520px)] gap-6 items-start">
-        <section className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(340px,460px)] gap-4 items-start">
+        <section className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-3" data-testid="cartela-form-section">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <h3 className="font-bold text-slate-900">
               {selectedId ? t('form.editTitle') : t('form.newTitle')}
@@ -1271,7 +1277,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
           )}
 
           {showLinkPanel && (
-            <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4">
+            <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3">
               <div className="flex items-center justify-between gap-2">
                 <h4 className="font-bold text-emerald-900 text-sm flex items-center gap-1.5">
                   <Link2 className="w-4 h-4" />
@@ -1288,7 +1294,6 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                   </button>
                 )}
               </div>
-              <p className="text-xs text-emerald-800">{t('form.linkItemHint')}</p>
               {!selectedFabricItem && (
                 <div className="relative">
                   <input
@@ -1365,12 +1370,28 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
             </div>
           )}
 
-          <label className="space-y-1 block">
-            <span className="text-sm font-bold text-slate-700">{t('form.titleLabel')}</span>
-            <input value={form.title} onChange={(e) => patchForm({ title: e.target.value })} className={inputCls} />
-          </label>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4" data-testid="cartela-identity-grid">
+            <label className="space-y-1 block md:col-span-2">
+              <span className="text-sm font-bold text-slate-700">{t('form.titleLabel')}</span>
+              <input value={form.title} onChange={(e) => patchForm({ title: e.target.value })} className={inputCls} />
+            </label>
+            <label className="space-y-1 block">
+              <span className="text-sm font-bold text-slate-700">{t('form.artCodeLabel')}</span>
+              <input value={form.artCode} onChange={(e) => patchForm({ artCode: e.target.value })} className={inputCls} />
+            </label>
+            <label className="space-y-1 block">
+              <span className="text-sm font-bold text-slate-700">{t('form.designNoLabel')}</span>
+              <input value={form.designNo} onChange={(e) => patchForm({ designNo: e.target.value })} className={inputCls} />
+            </label>
+            <label className="space-y-1 block md:col-span-2 xl:col-span-4">
+              <span className="text-sm font-bold text-slate-700">{t('form.colourLabel')}</span>
+              <input value={form.colour} onChange={(e) => patchForm({ colour: e.target.value })} className={inputCls} />
+            </label>
+          </div>
 
-          <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-4">
+          <div className="grid grid-cols-1 gap-2 lg:grid-cols-3">
+            <Collapsible testId="section-font" title="قياس الخط" summary={`${form.fontSizePt.toFixed(1)} pt`}>
+          <div className="space-y-2 p-0 border-0 bg-transparent">
             <div className="flex items-center justify-between gap-2">
               <span className="text-sm font-bold text-slate-700">{t('form.fontSizeLabel')}</span>
               <span className="rounded-full bg-white border border-slate-200 px-2.5 py-0.5 text-xs font-bold text-indigo-700" dir="ltr">
@@ -1418,22 +1439,26 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
             </button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <label className="space-y-1 block">
-              <span className="text-sm font-bold text-slate-700">{t('form.artCodeLabel')}</span>
-              <input value={form.artCode} onChange={(e) => patchForm({ artCode: e.target.value })} className={inputCls} />
-            </label>
-            <label className="space-y-1 block">
-              <span className="text-sm font-bold text-slate-700">{t('form.designNoLabel')}</span>
-              <input value={form.designNo} onChange={(e) => patchForm({ designNo: e.target.value })} className={inputCls} />
-            </label>
-            <label className="space-y-1 block md:col-span-2">
-              <span className="text-sm font-bold text-slate-700">{t('form.colourLabel')}</span>
-              <input value={form.colour} onChange={(e) => patchForm({ colour: e.target.value })} className={inputCls} />
-            </label>
+            </Collapsible>
+            <Collapsible testId="section-print" title="إعدادات الطباعة المتقدمة" summary={form.showLogo ? 'الشعار ظاهر' : 'الشعار مخفي'}>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => patchForm({ showLogo: !form.showLogo })}
+            className={`flex items-center gap-2 px-4 py-2 rounded-lg border text-sm font-bold transition ${
+              form.showLogo
+                ? 'bg-slate-900 text-white border-slate-900'
+                : 'bg-white text-slate-700 border-slate-200'
+            }`}
+          >
+            {form.showLogo ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+            {form.showLogo ? t('toggle.hideLogo') : t('toggle.showLogo')}
+          </button>
+        </div>
+            </Collapsible>
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2" data-testid="comp-section">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <h4 className="font-bold text-slate-900 text-sm">{t('form.compTitle')}</h4>
               <span
@@ -1449,8 +1474,9 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
               </span>
             </div>
 
-            <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-2">
-              <div className="text-xs font-bold text-slate-600">{t('form.fiberListLabel')}</div>
+            <details className="rounded-lg border border-slate-200 bg-white p-2" data-testid="fiber-manager">
+              <summary className="cursor-pointer text-xs font-bold text-slate-600">{t('form.fiberListLabel')} ({fiberTypes.length})</summary>
+              <div className="mt-2 space-y-2">
               <div className="flex flex-wrap gap-1.5">
                 {fiberTypes.map((fiber) => (
                   <span
@@ -1487,9 +1513,10 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                   {t('form.addFiberButton')}
                 </button>
               </div>
-            </div>
+              </div>
+            </details>
 
-            <div className="space-y-2">
+            <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
               {form.compositionLines.map((line, index) => (
                 <div key={index} className="grid grid-cols-1 sm:grid-cols-[88px_1fr_auto] gap-2 items-center">
                   <select
@@ -1548,8 +1575,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
             )}
           </div>
 
-          <div className="rounded-xl border border-slate-200 p-4 space-y-3">
-            <h4 className="font-bold text-slate-900 text-sm">{t('form.careSymbolsTitle')}</h4>
+          <Collapsible testId="section-care" title={t('form.careSymbolsTitle')} summary={form.careSymbols.length ? `${form.careSymbols.length} رمز محدد` : 'لا رموز'}>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {CARTELA_CARE_SYMBOLS.map((sym) => (
                 <label
@@ -1574,9 +1600,9 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                 </label>
               ))}
             </div>
-          </div>
+          </Collapsible>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3" data-testid="specs-grid">
             <div className="space-y-2">
               <span className="text-sm font-bold text-slate-700">{t('form.widthLabel')}</span>
               <div className="flex gap-2">
@@ -1648,8 +1674,6 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                 {t('form.onLabelSuffix')}
               </label>
             </div>
-          </div>
-
           <label className="space-y-1 block">
             <span className="text-sm font-bold text-slate-700">{t('form.serialLabel')}</span>
             <input
@@ -1671,13 +1695,15 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
             )}
           </label>
 
-          <div className="flex flex-wrap gap-2 pt-3 border-t border-slate-100">
+          </div>
+
+          <div className="sticky bottom-0 z-10 -mx-4 -mb-4 flex flex-wrap items-center gap-2 rounded-b-xl border-t border-slate-200 bg-white/95 px-4 py-2.5 backdrop-blur" data-testid="cartela-action-bar">
             {!selectedId ? (
               <button
                 type="button"
                 onClick={() => void handleGenerate()}
                 disabled={saving}
-                className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-3.5 py-2 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
               >
                 {saving ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
                 {t('form.generateButton')}
@@ -1688,7 +1714,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                   type="button"
                   onClick={() => void handleSaveUpdate()}
                   disabled={saving}
-                  className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+                  className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
                 >
                   {saving ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
                   {t('form.saveUpdateButton')}
@@ -1697,17 +1723,25 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                   type="button"
                   onClick={() => void handleSaveAsNew()}
                   disabled={saving}
-                  className="inline-flex items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-5 py-2.5 text-sm font-bold text-indigo-800 hover:bg-indigo-100 disabled:opacity-50"
+                  className="inline-flex items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-sm font-bold text-indigo-800 hover:bg-indigo-100 disabled:opacity-50"
                 >
                   {saving ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Copy className="w-4 h-4" />}
                   {t('form.saveAsNewButton')}
                 </button>
               </>
             )}
+            {selectedId && (
+              <button type="button" onClick={() => setTreeModal({ cartelaId: selectedId })} className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-bold text-white hover:bg-indigo-700" data-testid="suggest-colors-btn">
+                اقتراح الألوان الفرعية
+                <span className={`rounded-full px-2 py-0.5 text-[11px] ${treeCount && treeCount.cartelaId === selectedId && treeCount.available > 0 ? 'bg-amber-300 text-slate-900' : 'bg-white/25'}`} data-testid="suggest-colors-count">
+                  {treeCount && treeCount.cartelaId === selectedId ? treeCount.available : '…'}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setTaxonomyOpen(true)}
-              className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50"
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50"
               data-testid="form-manage-taxonomy"
             >
               إدارة التصنيفات والألوان
@@ -1716,7 +1750,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
               <button
                 type="button"
                 onClick={startNewBlank}
-                className="inline-flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-5 py-2.5 text-sm font-bold text-emerald-800 hover:bg-emerald-100"
+                className="inline-flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-sm font-bold text-emerald-800 hover:bg-emerald-100"
                 data-testid="new-blank-cartela"
               >
                 <Plus className="w-4 h-4" />
@@ -1727,7 +1761,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
               type="button"
               onClick={() => void runPrint('dialog')}
               disabled={Boolean(busy)}
-              className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-bold text-white hover:bg-black disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-3.5 py-2 text-sm font-bold text-white hover:bg-black disabled:opacity-50"
             >
               {busy === 'dialog' ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
               {t('print')}
@@ -1737,7 +1771,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                 type="button"
                 onClick={() => void runPrint('silent')}
                 disabled={Boolean(busy)}
-                className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-3.5 py-2 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
               >
                 {busy === 'silent' ? <RefreshCw className="w-4 h-4 animate-spin" /> : <VolumeX className="w-4 h-4" />}
                 {t('form.printSilentButton')}
@@ -1748,7 +1782,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
                 type="button"
                 onClick={() => void runPrint('pdf')}
                 disabled={Boolean(busy)}
-                className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
               >
                 {busy === 'pdf' ? <RefreshCw className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}
                 PDF
@@ -1758,7 +1792,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
               <button
                 type="button"
                 onClick={() => void handleDelete()}
-                className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-5 py-2.5 text-sm font-bold text-rose-700 hover:bg-rose-100"
+                className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-sm font-bold text-rose-700 hover:bg-rose-100"
               >
                 <Trash2 className="w-4 h-4" />
                 {t('delete')}
@@ -1767,7 +1801,7 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
           </div>
         </section>
 
-        <aside className="bg-slate-100 rounded-xl border border-slate-200 p-4 sticky top-4">
+        <aside data-testid="cartela-preview" className="bg-slate-100 rounded-xl border border-slate-200 p-4 lg:sticky lg:top-60">
           <div className="mb-3 flex items-center justify-between gap-2 text-sm">
             <span className="font-bold text-slate-800">{t('preview.title')}</span>
             <span className="font-mono text-xs text-slate-500" dir="ltr">
@@ -1783,19 +1817,10 @@ export const CartelaLabels: React.FC<{ mode?: 'generate' | 'library' }> = ({ mod
         </aside>
       </div>
 
-      {selectedId && (
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm" data-testid="cartela-colors-toolbar">
-          <button type="button" onClick={() => setTreeModal({ cartelaId: selectedId })} className="flex items-center gap-2 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700" data-testid="suggest-colors-btn">
-            اقتراح الألوان الفرعية
-            <span className={`rounded-full px-2 py-0.5 text-[11px] ${treeCount && treeCount.cartelaId === selectedId && treeCount.available > 0 ? 'bg-amber-300 text-slate-900' : 'bg-white/25'}`} data-testid="suggest-colors-count">
-              {treeCount && treeCount.cartelaId === selectedId ? treeCount.available : '…'}
-            </span>
-          </button>
-          <button type="button" onClick={() => setTaxonomyOpen(true)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50" data-testid="manage-taxonomy-btn">
-            إدارة التصنيفات والألوان
-          </button>
+      {selectedId && treeCount && treeCount.cartelaId === selectedId && treeCount.available > 0 && pendingDismissed !== selectedId && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-sm" data-testid="cartela-colors-toolbar">
           {treeCount && treeCount.cartelaId === selectedId && treeCount.available > 0 && pendingDismissed !== selectedId && (
-            <span className="ms-auto flex items-center gap-2 rounded-lg bg-amber-50 px-2 py-1 text-xs font-bold text-amber-900" role="status">
+            <span className="flex items-center gap-2 rounded-lg bg-amber-50 px-2 py-1 text-xs font-bold text-amber-900" role="status">
               {treeCount.available} لون جديد متاح للإضافة ({treeCount.inStock} بالمخزون و{treeCount.available - treeCount.inStock} من الشجرة)
               <button type="button" className="rounded border border-amber-300 px-2 py-0.5" onClick={() => setPendingDismissed(selectedId)}>إخفاء</button>
             </span>

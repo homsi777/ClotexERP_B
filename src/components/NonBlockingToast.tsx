@@ -44,6 +44,8 @@ export function restoreAccidentalInteractionLocks() {
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<ToastRecord[]>([]);
   const idRef = useRef(0);
+  const toastsRef = useRef<ToastRecord[]>([]);
+  toastsRef.current = toasts;
   const timersRef = useRef<Map<number, number>>(new Map());
 
   const dismissToast = useCallback((id: number) => {
@@ -54,6 +56,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const showToast = useCallback((opts: ShowToastOptions) => {
+    // رسالة مطابقة (النص والنوع) معروضة الآن: لا تُكرَّر (منع تكدس نفس التنبيه عند النقر المتكرر)
+    if (toastsRef.current.some((x) => x.message === opts.message && x.type === opts.type)) return;
     const id = ++idRef.current;
     const duration = opts.durationMs ?? 4200;
     restoreAccidentalInteractionLocks();

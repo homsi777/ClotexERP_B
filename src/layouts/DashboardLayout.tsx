@@ -755,9 +755,11 @@ export const DashboardLayout = () => {
       cancelled = true;
     };
   }, []);
+  // شاشات الكارتيلة: المعاينة وشريط الإجراءات sticky يعتمدان على تمرير النافذة، لذا لا نجعل <main> حاوية تمرير.
+  const isCartelaScreen = location.pathname === '/cartela' || location.pathname.startsWith('/cartela/');
   const mainClass = isReports
     ? 'flex-1 p-0 overflow-y-auto w-full max-w-none'
-    : 'flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto w-full max-w-[1600px] mx-auto';
+    : `flex-1 p-4 sm:p-6 lg:p-8 ${isCartelaScreen ? 'overflow-x-clip' : 'overflow-y-auto'} w-full max-w-[1600px] mx-auto`;
   return (
     <div className="min-h-screen bg-[var(--page-bg)] flex flex-col transition-colors duration-300">
       <Topbar />

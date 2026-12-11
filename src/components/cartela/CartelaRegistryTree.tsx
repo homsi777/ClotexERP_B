@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronLeft, Loader2, Pencil, Printer, Tags } from 'lucide-react';
 import type { CartelaLabelListItem } from '../../lib/api/cartelaApi';
@@ -44,7 +44,11 @@ export const CartelaRegistryTree: React.FC<Props> = ({
   const { t } = useTranslation('cartelaLabels');
   const { showToast } = useToast();
   const tree = useMemo(() => groupCartelasByFabric(items), [items]);
-  const [openKeys, setOpenKeys] = useState<Set<string>>(new Set());
+  // حالة المجموعات المفتوحة تبقى عند فتح كارتيلة والعودة للمكتبة (sessionStorage)
+  const [openKeys, setOpenKeys] = useState<Set<string>>(() => {
+    try { return new Set<string>(JSON.parse(sessionStorage.getItem('cartela.tree.open.v1') ?? '[]')); } catch { return new Set<string>(); }
+  });
+  useEffect(() => { try { sessionStorage.setItem('cartela.tree.open.v1', JSON.stringify([...openKeys])); } catch { /* ignore */ } }, [openKeys]);
   const [colorsByCartela, setColorsByCartela] = useState<Record<string, CartelaColorSwatchDto[]>>({});
   const [loadingColors, setLoadingColors] = useState<Set<string>>(new Set());
   const [pickedColorIds, setPickedColorIds] = useState<Set<string>>(new Set());
@@ -88,6 +92,12 @@ export const CartelaRegistryTree: React.FC<Props> = ({
     toggle(key);
     if (willOpen) void ensureColors(cartelaId);
   };
+
+  // ألوان الكارتيلات المفتوحة المستعادة تُحمَّل عند العودة
+  useEffect(() => {
+    for (const k of openKeys) if (k.startsWith('c:') && items.some((i) => i.id === k.slice(2))) void ensureColors(k.slice(2));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items]);
 
   const togglePicked = (colorId: string) =>
     setPickedColorIds((cur) => {

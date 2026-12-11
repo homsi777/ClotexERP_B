@@ -44,6 +44,10 @@ export interface CartelaLabelListItem {
   serial_no: string;
   show_logo: boolean;
   color_count?: number;
+  /** مرتبطة بصنف في شجرة التصنيفات (مستقل عن توفر المخزون) */
+  linked?: boolean;
+  /** يوجد مخزون متاح/محجوز للصنف المربوط (مستقل عن حالة الربط) */
+  has_stock?: boolean;
   /** متاح الصنف المربوط بالمستودعات المختارة (يُرسَل فقط عند تفعيل فلتر المستودعات). */
   stock_rolls?: number;
   stock_meters?: string;

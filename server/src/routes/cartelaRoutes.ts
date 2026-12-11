@@ -370,7 +370,9 @@ export const cartelaRoutes: FastifyPluginAsync = async (app) => {
       const rows = await getPool().query(
         `SELECT cl.id, cl.title, cl.art_code, cl.design_no, cl.colour, cl.serial_no, cl.show_logo,
                 cl.created_at, cl.updated_at,
-                COALESCE(cc.cnt, 0)::int AS color_count${stockSelect}
+                COALESCE(cc.cnt, 0)::int AS color_count,
+                (cl.fabric_item_id IS NOT NULL) AS linked,
+                (cl.fabric_item_id IS NOT NULL AND EXISTS (SELECT 1 FROM fabric_rolls sr WHERE sr.company_id = cl.company_id AND sr.item_id = cl.fabric_item_id AND sr.status IN ('AVAILABLE','RESERVED'))) AS has_stock${stockSelect}
            FROM cartela_labels cl
            ${stockJoin}
            LEFT JOIN LATERAL (
