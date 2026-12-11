@@ -30,7 +30,7 @@ export interface SampleContact { id: string; kind: 'CONTACT' | 'RESCHEDULE'; con
 export interface SampleColor { name: string; code?: string; qty?: number }
 export interface SampleVersion {
   id: string; version_no: number; reason: string | null; colors: SampleColor[]; spec: Record<string, string | number | undefined>;
-  attachments: Array<{ url: string; name?: string }>; qa_result: string | null; qa_notes: string | null; customer_decision: string; decision_note: string | null;
+  attachments: Array<{ url: string; name?: string; kind?: 'IMAGE' | 'DRAWING' }>; qa_result: string | null; qa_notes: string | null; customer_decision: string; decision_note: string | null;
   executed_at: string | null; margin_amount?: number; margin_pct?: number; cost_amount?: string | null; cost_currency?: string | null; price_amount?: string | null; price_currency?: string | null;
 }
 export interface SampleDetail {

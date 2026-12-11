@@ -528,3 +528,5 @@ Object.assign(TR, { 'التفرعات': 'Alt varyantlar', 'المهام': 'Göre
   'المرحلة': 'Aşama', 'المسؤول': 'Sorumlu', 'الموعد': 'Tarih', 'لا مهام': 'Görev yok', '— المسؤول —': '— Sorumlu —', 'أُسندت المهمة': 'Görev atandı', 'إسناد مهمة': 'Görev ata', 'تم تحديث المهمة': 'Görev güncellendi', 'اكتب السبب': 'Nedeni yazın',
   'لا مهام مفتوحة': 'Açık görev yok', 'تقارير العينات': 'Numune raporları', 'إجمالي العينات': 'Toplam numune', 'مفتوحة': 'Açık', 'متابعة متأخرة': 'Geciken takip', 'معتمدة': 'Onaylı', 'معتمدة لم تُحوَّل': 'Onaylı, dönüştürülmemiş', 'محوّلة': 'Dönüştürülmüş',
   'نسبة التحويل %': 'Dönüşüm oranı %', 'متوسط أيام حتى الاعتماد': 'Onaya kadar ort. gün', 'مهام متأخرة': 'Geciken görevler', 'حسب الحالة': 'Duruma göre' });
+Object.assign(TR, { 'مشاركة…': 'Paylaş…', 'واتساب': 'WhatsApp', 'بريد إلكتروني': 'E-posta', 'تصدير Excel': 'Excel dışa aktar', 'عينة': 'Numune' });
+Object.assign(TR, { 'الصور والرسومات': 'Görseller ve çizimler', 'رسم': 'Çizim', 'صورة': 'Görsel', '+ صورة': '+ Görsel', '+ رسم/مخطط': '+ Çizim/şema', 'تعذر قراءة الصورة': 'Görsel okunamadı' });

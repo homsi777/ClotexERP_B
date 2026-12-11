@@ -40,3 +40,15 @@ export async function printSampleDocument(d: SampleDetail, kind: SampleDoc): Pro
   w.document.write(`<html dir="rtl"><head><title>${esc(s.sample_no)}</title><style>${kind === 'sticker' ? '@page{size:80mm 50mm;margin:2mm}' : '@page{size:A4;margin:12mm}'}body{font-family:Tahoma,sans-serif;font-size:12px}table{border-collapse:collapse;width:100%;margin:6px 0}td,th{border:1px solid #999;padding:4px;text-align:right}.h{display:flex;justify-content:space-between;align-items:center}.st{display:flex;gap:8px;align-items:center;font-size:11px}</style></head><body>${page}</body></html>`);
   w.document.close(); w.focus(); setTimeout(() => w.print(), 150);
 }
+
+/** نص مشاركة للعميل (واتساب/بريد): بيانات العينة والسعر إن وُجد وسُمح به؛ لا تكلفة ولا هامش أبداً. */
+export function sampleShareText(d: SampleDetail): string {
+  const s = d.sample; const v = d.versions.find((x) => x.id === s.approved_version_id) ?? d.versions[d.versions.length - 1];
+  const lines = [`${tx('عينة')} ${s.sample_no}`, `${tx('الخامة')}: ${s.material_name || '—'}`];
+  const colors = (v.colors ?? []).map((c) => [c.name, c.code].filter(Boolean).join(' ')).filter(Boolean);
+  if (colors.length) lines.push(`${tx('الألوان')}: ${colors.join('، ')}`);
+  if (d.canSeePrice && v.price_amount) lines.push(`${tx('السعر')}: ${v.price_amount} ${v.price_currency ?? ''}`.trim());
+  return lines.join('\n');
+}
+export const whatsappShareUrl = (text: string) => `https://wa.me/?text=${encodeURIComponent(text)}`;
+export const emailShareUrl = (subject: string, text: string) => `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(text)}`;

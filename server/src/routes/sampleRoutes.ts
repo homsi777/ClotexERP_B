@@ -13,7 +13,7 @@ import { CONTACT_CHANNELS, CONTACT_OUTCOMES, addContact, listContacts, reschedul
 const uuid = z.string().uuid();
 const date = z.string().date();
 const color = z.object({ name: z.string().max(100).default(''), code: z.string().max(40).optional(), qty: z.number().nonnegative().optional() });
-const attachment = z.object({ url: z.string().max(2_000_000), name: z.string().max(200).optional() });
+const attachment = z.object({ url: z.string().max(2_000_000), name: z.string().max(200).optional(), kind: z.enum(['IMAGE', 'DRAWING']).optional() });
 const baseFields = {
   customerId: uuid.nullable().optional(), prospectName: z.string().max(200).nullable().optional(), salesUserId: uuid.nullable().optional(),
   followUpUserId: uuid.nullable().optional(), purposes: z.array(z.enum(PURPOSES)).optional(), purposeNote: z.string().max(1000).nullable().optional(),

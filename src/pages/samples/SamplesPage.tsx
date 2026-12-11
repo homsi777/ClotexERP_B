@@ -5,9 +5,10 @@ import { fmtDate, fmtDateTime } from '../../lib/dateFormat';
 import { tx, lazyLabels } from '../../lib/orders/orderI18n';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { FlaskConical, Plus, Search, X } from 'lucide-react';
-import { SAMPLE_DOC_LABELS, printSampleDocument, type SampleDoc } from '../../lib/samples/samplePrint';
+import { SAMPLE_DOC_LABELS, emailShareUrl, printSampleDocument, sampleShareText, whatsappShareUrl, type SampleDoc } from '../../lib/samples/samplePrint';
 import { useToast } from '../../components/NonBlockingToast';
 import { usePermissions } from '../../hooks/usePermissions';
+import { compressOrderLineImage } from '../../lib/compressOrderLineImage';
 import { listOrderMetadataOptions } from '../../lib/api/customerOrdersApi';
 import { listCustomers, type ApiCustomer } from '../../lib/api/customersApi';
 import {
@@ -53,7 +54,7 @@ export const SamplesPage: React.FC = () => {
     <div className="space-y-4" dir="rtl" data-testid="samples-page">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="flex items-center gap-2 text-2xl font-bold text-slate-900"><FlaskConical className="h-7 w-7 text-indigo-600" />{tx('العينات والتطوير')}</h2>
-        <div className="flex gap-2"><button type="button" data-testid="my-tasks-btn" onClick={() => setPanel('tasks')} className="rounded-lg border px-3 py-2 text-sm">{tx('مهامي')}</button><button type="button" data-testid="samples-report-btn" onClick={() => setPanel('report')} className="rounded-lg border px-3 py-2 text-sm">{tx('التقارير')}</button></div>
+        <div className="flex gap-2"><button type="button" data-testid="samples-export-btn" onClick={() => exportRows(rows)} className="rounded-lg border px-3 py-2 text-sm">{tx('تصدير Excel')}</button><button type="button" data-testid="my-tasks-btn" onClick={() => setPanel('tasks')} className="rounded-lg border px-3 py-2 text-sm">{tx('مهامي')}</button><button type="button" data-testid="samples-report-btn" onClick={() => setPanel('report')} className="rounded-lg border px-3 py-2 text-sm">{tx('التقارير')}</button></div>
         {canManage && <button type="button" data-testid="new-sample-btn" onClick={() => setCreating(true)} className="flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-700"><Plus className="h-4 w-4" />{tx('تسجيل عينة')}</button>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -94,6 +95,14 @@ export const SamplesPage: React.FC = () => {
     </div>
   );
 };
+
+function exportRows(rows: SampleRow[]) {
+  const head = [tx('الرقم'), tx('العميل / المصدر'), tx('الخامة'), tx('الحالة'), tx('الإصدار'), tx('مسؤول المتابعة'), tx('موعد المتابعة'), tx('الإنجاز المتوقع'), tx('مكان العينة')];
+  const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const body = rows.map((r) => [r.sample_no, r.party_name, r.material_name, STATUS_LABELS[r.status], `V${r.current_version}`, r.follow_up_name, r.follow_up_date ? fmtDate(r.follow_up_date) : '', r.expected_date ? fmtDate(r.expected_date) : '', r.storage_location].map(esc).join(','));
+  const blob = new Blob(['\ufeff' + [head.map(esc).join(','), ...body].join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `samples-${new Date().toISOString().slice(0, 10)}.csv`; a.click(); URL.revokeObjectURL(a.href);
+}
 
 const Modal: React.FC<{ title: string; onClose: () => void; wide?: boolean; children: React.ReactNode }> = ({ title, onClose, wide, children }) => (
   <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" dir="rtl">
@@ -287,6 +296,11 @@ const DetailDrawer: React.FC<{ id: string; canManage: boolean; onClose: () => vo
         <span className="font-mono">{s.barcode}</span><span>{s.party_name ?? '—'}</span><span>{SOURCE_LABELS[s.source_kind]}</span>
         <select data-testid="sample-print" className="rounded border px-1 py-0.5" value="" onChange={(e) => { if (e.target.value) void printSampleDocument(d, e.target.value as SampleDoc); }}>
           <option value="">{tx('طباعة…')}</option>{(Object.keys(SAMPLE_DOC_LABELS) as SampleDoc[]).map((k) => <option key={k} value={k}>{SAMPLE_DOC_LABELS[k]}</option>)}</select>
+        <select data-testid="sample-share" className="rounded border px-1 py-0.5" value="" onChange={(e) => {
+          const t = sampleShareText(d);
+          if (e.target.value === 'wa') window.open(whatsappShareUrl(t), '_blank', 'noopener');
+          else if (e.target.value === 'mail') window.location.href = emailShareUrl(`${tx('عينة')} ${s.sample_no}`, t);
+        }}><option value="">{tx('مشاركة…')}</option><option value="wa">{tx('واتساب')}</option><option value="mail">{tx('بريد إلكتروني')}</option></select>
         {d.orders.map((o) => <button key={o.id} type="button" className="text-indigo-700 underline" onClick={() => navigate(`/orders?order=${o.id}`)}>طلبية {o.order_no}</button>)}
       </div>
       <div className="mb-3 flex gap-2 border-b">{([['overview', tx('نظرة عامة')], ['file', tx('الملف الفني والإصدارات')], ['branches', tx('التفرعات')], ['tasks', tx('المهام')], ['flow', tx('دورة العمل')], ['contacts', tx('التواصل والمتابعة')], ['custody', tx('العهدة والمكان')], ['history', tx('السجل')]] as const).map(([k, l]) => (
@@ -328,6 +342,7 @@ const VersionPanel: React.FC<{ d: SampleDetail; editable: boolean; act: Act; id:
   const canEdit = editable && isCurrent;
   const [spec, setSpec] = useState<Record<string, string>>({});
   const [warp, setWarp] = useState<YarnRow[]>([]); const [weft, setWeft] = useState<YarnRow[]>([]);
+  const [atts, setAtts] = useState<Array<{ url: string; name?: string; kind?: 'IMAGE' | 'DRAWING' }>>([]);
   const [fin, setFin] = useState<Array<{ service: string; notes: string }>>([]);
   const [colors, setColors] = useState('');
   const [qa, setQa] = useState('');
@@ -336,6 +351,7 @@ const VersionPanel: React.FC<{ d: SampleDetail; editable: boolean; act: Act; id:
   useEffect(() => {
     setSpec(Object.fromEntries(SPEC_FIELDS.map(([k]) => [k, String(v.spec[k] ?? '')])));
     setWarp(toYarnRows(v.spec.warp)); setWeft(toYarnRows(v.spec.weft));
+    setAtts(v.attachments ?? []);
     setFin(Array.isArray(v.spec.finishing_services) ? (v.spec.finishing_services as Array<Record<string, unknown>>).map((r) => ({ service: String(r.service ?? ''), notes: String(r.notes ?? '') })) : []);
     setColors(v.colors.map((c) => [c.name, c.code ?? '', c.qty ?? ''].join(', ')).join('\n'));
     setQa(v.qa_result ?? ''); setQaNotes(v.qa_notes ?? '');
@@ -344,7 +360,7 @@ const VersionPanel: React.FC<{ d: SampleDetail; editable: boolean; act: Act; id:
   const save = () => act(() => updateSampleVersion(id, v.id, {
     spec: { ...Object.fromEntries(Object.entries(spec).filter(([, x]) => x !== '')), warp: fromYarnRows(warp), weft: fromYarnRows(weft), finishing_services: fin.filter((r) => r.service.trim()).map((r) => ({ service: r.service.trim(), notes: r.notes.trim() || undefined })) },
     colors: colors.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const [name, code, qty] = l.split(/[\t,;]/).map((x) => x.trim()); return { name: name ?? '', code: code || undefined, qty: qty ? Number(qty) : undefined }; }),
-    qaResult: qa || null, qaNotes: qaNotes || null,
+    attachments: atts, qaResult: qa || null, qaNotes: qaNotes || null,
     ...(d.canSeeCost && cost !== '' ? { costAmount: Number(cost), costCurrency: cur } : {}), ...(d.canSeePrice && price !== '' ? { priceAmount: Number(price), priceCurrency: cur } : {}),
   }), 'تم حفظ الإصدار');
   return (
@@ -369,6 +385,15 @@ const VersionPanel: React.FC<{ d: SampleDetail; editable: boolean; act: Act; id:
           <input disabled={!canEdit} className={inputCls} placeholder={tx('ملاحظات')} value={r.notes} onChange={(e) => setFin((p) => p.map((x, j) => (j === i ? { ...x, notes: e.target.value } : x)))} />
           {canEdit && <button type="button" className="text-rose-600" onClick={() => setFin((p) => p.filter((_, j) => j !== i))}>✕</button>}</div>))}
         {canEdit && <button type="button" className="text-xs text-indigo-700" onClick={() => setFin((p) => [...p, { service: '', notes: '' }])}>{tx('+ إضافة خدمة')}</button>}
+      </fieldset>
+      <fieldset className="rounded-lg border p-2" data-testid="sample-attachments"><legend className="px-1 text-xs font-bold text-slate-600">{tx('الصور والرسومات')}</legend>
+        <div className="flex flex-wrap gap-2">{atts.map((a, i) => (<div key={i} className="relative">
+          <img src={a.url} alt={a.name ?? ''} className="h-20 w-20 rounded border object-cover" /><div className="text-center text-[10px] text-slate-500">{a.kind === 'DRAWING' ? tx('رسم') : tx('صورة')}</div>
+          {canEdit && <button type="button" className="absolute -top-1 -right-1 rounded-full bg-rose-600 px-1 text-xs text-white" onClick={() => setAtts((p) => p.filter((_, j) => j !== i))}>✕</button>}</div>))}</div>
+        {canEdit && atts.length < 20 && (['IMAGE', 'DRAWING'] as const).map((kind) => (
+          <label key={kind} className="mt-1 ms-2 inline-block cursor-pointer text-xs text-indigo-700">{kind === 'IMAGE' ? tx('+ صورة') : tx('+ رسم/مخطط')}
+            <input type="file" accept="image/*" className="hidden" data-testid={`attach-${kind}`} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (!f) return;
+              void compressOrderLineImage(f).then((r) => setAtts((p) => [...p, { url: r.dataUrl, name: f.name, kind }])).catch(() => window.alert(tx('تعذر قراءة الصورة'))); }} /></label>))}
       </fieldset>
       <label className="block">الألوان (الاسم، الكود، الكمية)<textarea disabled={!canEdit} rows={4} className={`${inputCls} font-mono text-xs`} value={colors} onChange={(e) => setColors(e.target.value)} /></label>
       <div className="grid grid-cols-3 gap-2">
