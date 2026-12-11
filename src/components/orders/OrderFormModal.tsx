@@ -296,7 +296,10 @@ export function OrderFormModal({
   const [shippingMethod, setShippingMethod] = useState('');
   const { defaultCurrency } = useDefaultCurrency();
   // التسعير صلاحية orders.price: بدونها لا تظهر الأسعار والإجماليات (والخادم يفرض ذلك أيضاً)
-  const canPrice = usePermissions().has('orders.price');
+  const perms = usePermissions();
+  const canPrice = perms.has('orders.price');
+  // الحقول الإدارية (المكتب المستلم، الآخذ، المتابعة، العينة) تُخفى عن المبيعات؛ القيم القديمة تبقى محفوظة وتُرسل كما هي
+  const showAdminFields = perms.user?.role === 'admin';
   const [currency, setCurrency] = useState('USD');
   /** يجعل العملة المختارة افتراضية لهذا المستخدم (ملاحظة بشير). */
   const [makeDefaultCurrency, setMakeDefaultCurrency] = useState(false);
@@ -849,7 +852,7 @@ export function OrderFormModal({
                 className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm"
               />
             </div>
-            <OrderMetadataFields value={metadata} onChange={setMetadata} />
+            {showAdminFields && <OrderMetadataFields value={metadata} onChange={setMetadata} />}
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-slate-700">{t('form.expectedDateLabel')}</label>
               <DateInput
