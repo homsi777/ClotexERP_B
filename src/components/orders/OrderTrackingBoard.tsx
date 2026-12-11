@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import { Download, Printer, Eye, History, Pencil, Search, X } from 'lucide-react';
 import { useToast } from '../NonBlockingToast';
+import { OrderRawLinkDialog } from './OrderRawLinkDialog';
 import { OrderMurashQueue } from './OrderMurashQueue';
 import { requestTrialSample } from '../../lib/api/samplesApi';
 import {
@@ -58,6 +59,7 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
   const [editing, setEditing] = useState<TrackingRow | null>(null);
   const [logFor, setLogFor] = useState<TrackingRow | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
+  const [rawFor, setRawFor] = useState<TrackingRow | null>(null);
   const [cols, setCols] = useState<string[]>(loadCols);
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
@@ -137,7 +139,7 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
                 <td className="px-2 py-1.5">{fmt(r.stockQty)}</td>
                 <td className="px-2 py-1.5">{fmt(r.manufactureQty)}</td>
                 <td className={`px-2 py-1.5 ${r.unassigned > 0.0005 ? 'text-amber-700 font-semibold' : 'text-slate-400'}`}>{fmt(r.unassigned)}</td>
-                <td className={`px-2 py-1.5 ${r.outOfTolerance ? 'font-bold text-rose-700' : ''}`} title={r.outOfTolerance ? 'خارج السماحية — يحتاج اعتماداً' : r.reservedDiff > 0 ? 'زيادة ضمن السماحية' : ''}>{fmt(r.reserved)}{r.reservedDiff > 0.0005 && <span className="mr-1 text-[10px]">(+{fmt(r.reservedDiff)})</span>}</td>
+                <td className={`px-2 py-1.5 ${r.outOfTolerance ? 'font-bold text-rose-700' : ''}`} title={r.outOfTolerance ? 'خارج السماحية — يحتاج اعتماداً' : r.reservedDiff > 0 ? 'زيادة ضمن السماحية' : ''}>{fmt(r.reserved)}{r.rawLinked > 0.0005 && <div className="text-[10px] text-slate-500">خام مربوط {fmt(r.rawLinked)}</div>}{r.reservedDiff > 0.0005 && <span className="mr-1 text-[10px]">(+{fmt(r.reservedDiff)})</span>}</td>
                 <td className="px-2 py-1.5">{fmt(r.delivered)}</td>
                 <td className="px-2 py-1.5">{fmt(r.remainingDelivery)}</td>
                 <td className="px-2 py-1.5">{fmt(r.remainingSupply)}</td>
@@ -155,6 +157,7 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
                     try { await createReservationRequest(r.lineId, qn); showToast({ type: 'success', message: 'أُرسل طلب الحجز لمسؤول المخزون' }); }
                     catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذر الإرسال' }); }
                   }}>📦</button>}
+                  {canEdit && <button type="button" title="ربط أتواب خام للمتابعة (اختياري)" data-testid={`raw-${r.lineId}`} className="p-1 text-xs text-slate-500 hover:text-indigo-700" onClick={() => setRawFor(r)}>🧵</button>}
                   {canEdit && !r.awaitingSample && <button type="button" title="طلب عينة تجريبية قبل التصنيع" data-testid={`trial-${r.lineId}`} className="p-1 text-xs text-slate-500 hover:text-indigo-700" onClick={async () => {
                     if (!window.confirm('إنشاء ملف عينة تجريبية لهذا البند؟ ستنتظر الكمية اعتماد العينة قبل متابعة التصنيع.')) return;
                     try { const m = await requestTrialSample(r.lineId); showToast({ type: 'success', message: `أُنشئت العينة ${m.sampleNo}` }); void load(); }
@@ -199,6 +202,7 @@ export const OrderTrackingBoard: React.FC<{ canEdit: boolean; onOpenOrder?: (ord
             </div>
           </div>
         </Shell>)}
+      {rawFor && <OrderRawLinkDialog row={rawFor} onClose={() => { setRawFor(null); void load(); }} />}
       {editing && <EditDialog row={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void load(); }} />}
       {logFor && <LogDialog row={logFor} onClose={() => setLogFor(null)} />}
     </div>

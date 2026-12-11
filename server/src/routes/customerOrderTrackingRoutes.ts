@@ -4,6 +4,7 @@ import { getPool } from '../db/pool.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { createReservationRequest, listReservationRequests, resolveReservationRequest } from '../services/orderReservationRequestService.js';
 import { commitOrderImport, previewOrderImport } from '../services/orderImportService.js';
+import { linkRaw, rawCandidates, unlinkRaw } from '../services/orderRawLinkService.js';
 import { murashAction, murashOrders } from '../services/orderMurashService.js';
 import { orderReportSummary } from '../services/orderReportService.js';
 import { orderArrivals } from '../services/orderArrivalService.js';
@@ -130,6 +131,23 @@ export const customerOrderTrackingRoutes: FastifyPluginAsync = async (app) => {
       deliveryMode: z.enum(['PARTIAL_OK', 'FULL_ONLY']).optional(), priority: z.enum(['LOW', 'NORMAL', 'HIGH', 'URGENT']).optional() }).safeParse(req.body ?? {});
     if (!b.success || !z.string().uuid().safeParse(id).success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
     return guarded(reply, (db) => murashAction(db, req.user!, id, b.data), true);
+  });
+  app.get('/tracking/lines/:lineId/raw-candidates', async (req, reply) => {
+    const { lineId } = req.params as { lineId: string };
+    if (!z.string().uuid().safeParse(lineId).success) return sendError(reply, 400, 'معرف غير صالح', 'VALIDATION');
+    return guarded(reply, (db) => rawCandidates(db, req.user!, lineId), false);
+  });
+  app.post('/tracking/lines/:lineId/raw-links', async (req, reply) => {
+    const { lineId } = req.params as { lineId: string };
+    const b = z.object({ rollIds: z.array(z.string().uuid()).min(1).max(200), note: z.string().max(300).optional() }).safeParse(req.body ?? {});
+    if (!b.success || !z.string().uuid().safeParse(lineId).success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
+    return guarded(reply, (db) => linkRaw(db, req.user!, lineId, b.data.rollIds, b.data.note), true);
+  });
+  app.post('/tracking/lines/:lineId/raw-links/remove', async (req, reply) => {
+    const { lineId } = req.params as { lineId: string };
+    const b = z.object({ rollId: z.string().uuid() }).safeParse(req.body ?? {});
+    if (!b.success || !z.string().uuid().safeParse(lineId).success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
+    return guarded(reply, (db) => unlinkRaw(db, req.user!, lineId, b.data.rollId), true);
   });
   const importRow = z.object({
     externalNo: z.string().max(60).optional(), customer: z.string().max(200), date: z.string().max(10).optional(), material: z.string().max(200).default(''), design: z.string().max(60).optional(),

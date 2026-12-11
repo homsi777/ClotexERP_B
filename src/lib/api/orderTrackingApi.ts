@@ -17,7 +17,7 @@ export interface TrackingRow {
   lineId: string; lineNo: number; materialName: string; designCode: string; colorCode: string; colorName: string;
   referenceBarcode: string | null; unit: 'meter' | 'kg';
   ordered: number; stockQty: number; manufactureQty: number; cancelledQty: number; unassigned: number;
-  reserved: number; invoiced: number; delivered: number; deliveredBasis: string;
+  reserved: number; rawLinked: number; invoiced: number; delivered: number; deliveredBasis: string;
   remainingDelivery: number; remainingSupply: number;
   stage: TrackingStage; stageConfirmed: boolean; priority: TrackingPriority;
   agreedDeliveryDate: string | null; expectedReadyDate: string | null; actualReadyDate: string | null;
@@ -89,3 +89,8 @@ export interface MurashOrderRow { id: string; order_no: string; order_date: stri
 export const fetchMurashOrders = (state?: MurashState) => apiFetch<{ ok: boolean; data: MurashOrderRow[] }>(`/api/customer-orders/murash-orders${state ? `?state=${state}` : ''}`).then((r) => r.data);
 export const murashOrderAction = (id: string, body: { action: 'accept' | 'hold' | 'resume' | 'close_agreed' | 'meta'; reason?: string; deliveryMode?: string; priority?: string }) =>
   apiFetch<{ ok: boolean }>(`/api/customer-orders/${id}/murash`, { method: 'POST', body: JSON.stringify(body) });
+
+export interface RawCandidate { id: string; barcode: string; length_m: number; warehouse_name: string; color_code: string | null; color_name: string | null; created_at: string; linked_line_id: string | null; linked_order_no: string | null; linked_here: boolean | null }
+export const fetchRawCandidates = (lineId: string) => apiFetch<{ ok: boolean; data: { rolls: RawCandidate[]; sameCodeLines: Array<{ line_id: string; order_no: string; customer_name: string; color_name: string }> } }>(`/api/customer-orders/tracking/lines/${lineId}/raw-candidates`).then((r) => r.data);
+export const linkRawRolls = (lineId: string, rollIds: string[]) => apiFetch<{ ok: boolean }>(`/api/customer-orders/tracking/lines/${lineId}/raw-links`, { method: 'POST', body: JSON.stringify({ rollIds }) });
+export const unlinkRawRoll = (lineId: string, rollId: string) => apiFetch<{ ok: boolean }>(`/api/customer-orders/tracking/lines/${lineId}/raw-links/remove`, { method: 'POST', body: JSON.stringify({ rollId }) });

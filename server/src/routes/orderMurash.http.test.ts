@@ -76,6 +76,25 @@ test('murash state: awaiting review, accept, hold, meta, close by agreement', {
     assert.equal(f.status, 'completed'); assert.equal(f.murash_state, 'CLOSED_AGREED');
     assert.equal(Number((await q('SELECT cancelled_qty c FROM customer_order_line_tracking WHERE line_id=$1', [ln]))[0].c), 1000);
     assert.equal((await adm('POST', M, { action: 'hold', reason: 'x' })).statusCode, 409, 'مغلقة');
+
+    // ربط الخام الاختياري
+    const whRaw = randomUUID(), item = randomUUID();
+    await q("INSERT INTO warehouses(id,company_id,code,name,fabric_stage) VALUES ($1,$2,'R','خام','RAW')", [whRaw, co]);
+    await q("INSERT INTO fabric_items(id,company_id,internal_code,name) VALUES ($1,$2,'1003','COMO')", [item, co]);
+    const o2 = (await q("INSERT INTO customer_orders(company_id,order_no,customer_id,status) VALUES ($1,'6',$2,'pending_supply') RETURNING id", [co, cust]))[0].id as string;
+    const o3 = (await q("INSERT INTO customer_orders(company_id,order_no,customer_id,status) VALUES ($1,'7',$2,'pending_supply') RETURNING id", [co, cust]))[0].id as string;
+    const mk = async (o: string) => (await q("INSERT INTO customer_order_lines(company_id,order_id,line_no,material_name,roll_no,color_name,length,unit_type) VALUES ($1,$2,1,'COMO','1003','أسود',500,'meter') RETURNING id", [co, o]))[0].id as string;
+    const la = await mk(o2), lb = await mk(o3);
+    const rr = (await q("INSERT INTO fabric_rolls(company_id,barcode,item_id,warehouse_id,length_m,status) VALUES ($1,'RAW1',$2,$3,200,'AVAILABLE') RETURNING id", [co, item, whRaw]))[0].id as string;
+    const cand = (await adm('GET', `/api/customer-orders/tracking/lines/${la}/raw-candidates`)).json().data;
+    assert.equal(cand.rolls.length, 1); assert.equal(cand.sameCodeLines.length, 2, 'يظهر البندان لاختيار الصحيح');
+    assert.equal((await adm('POST', `/api/customer-orders/tracking/lines/${la}/raw-links`, { rollIds: [rr] })).statusCode, 200);
+    assert.equal((await adm('POST', `/api/customer-orders/tracking/lines/${lb}/raw-links`, { rollIds: [rr] })).statusCode, 409, 'التوب مرتبط ببند آخر');
+    const row = ((await adm('GET', '/api/customer-orders/tracking')).json().data.rows as any[]).find((x) => x.lineId === la);
+    assert.equal(row.rawLinked, 200); assert.equal(row.reserved, 0, 'الخام ليس محجوزاً ولا جاهزاً');
+    assert.equal((await q("SELECT status FROM fabric_rolls WHERE id=$1", [rr]))[0].status, 'AVAILABLE');
+    assert.equal((await adm('POST', `/api/customer-orders/tracking/lines/${la}/raw-links/remove`, { rollId: rr })).statusCode, 200);
+    assert.equal((await adm('POST', `/api/customer-orders/tracking/lines/${lb}/raw-links`, { rollIds: [rr] })).statusCode, 200);
   } finally {
     setPoolOverrideForTests(null as never);
     await db.query('ROLLBACK').catch(() => undefined);
