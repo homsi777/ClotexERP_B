@@ -29,5 +29,14 @@ async function testNormalMergeUnchanged() {
 
 await testFailedFirstPageGivesClearMessageNotTypeError();
 await testFailedLaterPageAlsoClear();
+async function testRowsShape() {
+  const all = Array.from({ length: 230 }, (_, i) => ({ id: i }));
+  const res = await mergePages(async (page, size) => ({ ok: true, rows: all.slice((page - 1) * size, page * size), total: 230, page, pageSize: size }), 1000);
+  assert.equal(res.rows.length, 230);
+  assert.deepEqual(res.rows.map((r) => r.id), all.map((r) => r.id));
+  assert.ok(!('data' in res));
+}
+
 await testNormalMergeUnchanged();
+await testRowsShape();
 console.log('pagedAllGuard tests passed');
