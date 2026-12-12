@@ -652,7 +652,7 @@ const CustomerStatementInner = () => {
       const perCustomer: DuesRow[][] = new Array(customers.length);
       let failedCount = 0;
       // على دفعات صغيرة حتى لا نُغرق الخادم بمئات الطلبات المتزامنة
-      const BATCH = 8;
+      const BATCH = 3;
       for (let i = 0; i < customers.length; i += BATCH) {
         await Promise.all(
           customers.slice(i, i + BATCH).map(async (customer, j) => {

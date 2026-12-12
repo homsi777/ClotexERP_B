@@ -162,8 +162,10 @@ export function BatchStatementExportModal({
     });
 
     void (async () => {
-      await Promise.all(
-        apiRows.map(async (row) => {
+      // دفعات صغيرة: الكشف الواحد ثقيل (متوسط 18 ث تحت الحمل)، وإطلاق كل الصفوف معاً أنهك مجمّع الاتصالات وأوقف بقية الشاشات
+      const BATCH = 3;
+      for (let b = 0; b < apiRows.length && !cancelled; b += BATCH) await Promise.all(
+        apiRows.slice(b, b + BATCH).map(async (row) => {
           try {
             const statementRes =
               type === 'customer'
