@@ -13,6 +13,7 @@ import { buildFabricRowsFromSaleInvoices } from '../../lib/customerStatementFilt
 import { sendTelegramAccountStatementPdf, sendTelegramStatementPdf } from '../../lib/telegramStatement';
 import { useToast } from '../NonBlockingToast';
 import { getCustomerStatement, getSupplierStatement } from '../../lib/api/partyStatementsApi';
+import { runInBatches } from '../../lib/runInBatches';
 import { loadCustomerSaleInvoiceDetails } from '../../lib/customerStatementInvoiceDetails';
 import i18n from '../../i18n/config';
 import { arAccountingCreditSide, arAccountingDebitSide } from '../../lib/i18n/arTerminology';
@@ -163,9 +164,9 @@ export function BatchStatementExportModal({
 
     void (async () => {
       // دفعات صغيرة: الكشف الواحد ثقيل (متوسط 18 ث تحت الحمل)، وإطلاق كل الصفوف معاً أنهك مجمّع الاتصالات وأوقف بقية الشاشات
-      const BATCH = 3;
-      for (let b = 0; b < apiRows.length && !cancelled; b += BATCH) await Promise.all(
-        apiRows.slice(b, b + BATCH).map(async (row) => {
+      await runInBatches(
+        apiRows, 3,
+        async (row) => {
           try {
             const statementRes =
               type === 'customer'
@@ -188,7 +189,8 @@ export function BatchStatementExportModal({
               [row.id]: { rowCount: 0, balance: 0, loading: false },
             }));
           }
-        }),
+        },
+        () => cancelled,
       );
     })();
 

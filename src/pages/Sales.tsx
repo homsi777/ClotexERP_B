@@ -251,7 +251,12 @@ export const Sales = () => {
         </div>
         <div className="overflow-x-auto">
           {loadError && (
-            <div className="px-6 py-3 text-sm text-rose-700 bg-rose-50 border-b border-rose-100">{loadError}</div>
+            <div className="px-6 py-3 text-sm text-rose-700 bg-rose-50 border-b border-rose-100 flex items-center justify-between gap-3">
+              <span>{loadError}</span>
+              <button type="button" onClick={() => void refresh()} disabled={loading} className="px-3 py-1.5 rounded-lg bg-white border border-rose-200 text-rose-700 font-bold hover:bg-rose-100 disabled:opacity-50">
+                إعادة المحاولة
+              </button>
+            </div>
           )}
           {loading && !loadError ? (
             <div className="px-6 py-12 text-center text-slate-500">{t('list.loading')}</div>
