@@ -197,6 +197,37 @@ test('colour fix list: moves listed rolls, swaps cartela and tree codes, refuses
     assert.equal((await q('SELECT is_active FROM fabric_categories WHERE id=$1', [suitRoot]))[0].is_active, true);
     await undoOperation(db as never, co, done.operations[0].operationIds[0], null);
     assert.equal(await state(), off);
+
+    // اللون نفسه بكودين معرّفين في الكارتيلة والشجرة، وتوب بلا لون، ومجموعتان إلى لون جديد واحد
+    await q("SET LOCAL app.taxonomy_bulk = 'on'");
+    const royal = await item('ROYAL', '1657');
+    const royalCode = await node(await node(null, 'ROYAL'), '1657');
+    const navy = await node(royalCode, 'كحلي', ''); await node(navy, 'V2'); const navy5 = await node(navy, 'V5');
+    const extraSky = await shade(royalCode, 'لبني', 'V2');
+    const rGreen = await rolls(royal, await color('اخضر', 'V2'), 2), bare = `R${++n}`;
+    await id("INSERT INTO fabric_rolls(company_id,barcode,item_id,warehouse_id,length_m,status) VALUES ($1,$2,$3,$4,10,'AVAILABLE')", [co, bare, royal, wh]);
+    const royalLabel = await label('ROYAL', royal, '0182');
+    await card(royalLabel, '0182-V2', 'كحلي', 'V2', null); await card(royalLabel, '0182-V5', 'كحلي', 'V5', null);
+    await q("SET LOCAL app.taxonomy_bulk = 'off'");
+    const two: Decisions = { companyId: co, items: [{ itemId: royal, label: 'ROYAL / 1657',
+      rolls: [{ barcodes: rGreen, from: k('اخضر', 'V2'), to: k('كحلي', 'V2') }, { barcodes: [bare], from: k('', ''), to: k('كحلي', 'V2') }],
+      tree: [{ action: 'DEACTIVATE', colorNodeId: extraSky.color, color: 'لبني' }] }] };
+    const twoPlan = await planColorFixes(db, two);
+    assert.equal(twoPlan.blocked, 0, twoPlan.items[0].problems.join());
+    await db.query('SAVEPOINT shades');
+    await q("SET LOCAL app.taxonomy_bulk = 'on'");
+    await rolls(royal, await color('كحلي', 'V5'), 1);
+    assert.match((await first(two)).problems.join(), /«كحلي V2» يتعارض مع «كحلي V5» في الأتواب/);
+    await db.query('ROLLBACK TO SAVEPOINT shades');
+    await q("SET LOCAL app.taxonomy_bulk = 'on'");
+    await q("UPDATE fabric_categories SET code='V6', name='V6' WHERE id=$1", [navy5]);
+    assert.match((await first(two)).problems.join(), /يتعارض مع «كحلي V5» في الكارتيلة/, 'كود غير معرّف في الشجرة');
+    await db.query('ROLLBACK TO SAVEPOINT shades');
+    const preTwo = await state();
+    const twoDone = await applyColorFixes(client, { decisions: two, approval: 'موافق على التصليح', fingerprint: twoPlan.fingerprint, userId: null });
+    assert.deepEqual([await colorOf(bare), await colorOf(rGreen[1])], ['كحلي V2', 'كحلي V2']);
+    await undoOperation(db as never, co, twoDone.operations[0].operationIds[0], null);
+    assert.equal(await state(), preTwo);
     await db.query('ROLLBACK');
   } finally { await db.end(); }
 });

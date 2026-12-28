@@ -220,7 +220,9 @@ export async function planColorFixes(db: Db, d: Decisions): Promise<FixPlan> {
     const problem = (m: string) => { if (!p.problems.includes(m)) p.problems.push(m); };
     for (const k of touched) {
       for (const [where, list] of [['الأتواب', finalStock.map((r) => r.final)], ['الكارتيلة', finalCards.map((c) => c.final)], ['الشجرة', finalTree]] as const) {
-        const c = clash(k, list);
+        // درجتان باسم واحد معرّفتان بكوديهما في الكارتيلة والشجرة معاً: مقصودتان، والأتواب وحدها تبقى بكود واحد للاسم
+        const known = (x: ColorKey) => finalCards.some((y) => same(y.final, x)) && finalTree.some((y) => same(y, x));
+        const c = clash(k, where === 'الأتواب' || !known(k) ? list : list.filter((b) => norm(b.name) !== norm(k.name) || norm(b.code) === norm(k.code) || !known(b)));
         if (c) problem(`«${show(k)}» يتعارض مع «${show(c)}» في ${where}`);
       }
       if (!finalTree.some((t) => same(t, k))) problem(`«${show(k)}» غير موجود في الشجرة بعد التصليح`);
@@ -365,7 +367,7 @@ export async function applyColorFixes(client: pg.PoolClient, o: { decisions: Dec
       }
       for (const r of rolls) {
         const res = await applyRelink(client as never, { companyId: d.companyId, userId: o.userId, rollIds: r.rollIds, targetItemId: p.itemId, targetColorId: colorIds.get(keyOf(r.to))!, reason: `${reason} — ${show(r.from)} ← ${show(r.to)}`, requestKey: `fix-colors-rolls:${randomUUID()}` });
-        group.push(res.operationId);
+        group.unshift(res.operationId);                                  // التراجع بعكس التنفيذ: من أنشأ اللون يُتراجَع بعد من استعمله
       }
       const cartelaChanges: unknown[] = [];
       await withScopedBulkGuard(client as never, async () => {

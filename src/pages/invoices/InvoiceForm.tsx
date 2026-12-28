@@ -163,6 +163,8 @@ interface InvoiceFormItem {
   rawBarcodePayload: string;
   customerOrderLineId?: string;
   orderReferencePrice?: number;
+  /** لون السطر كما فُتحت الفاتورة: يعرف الخادم منه إن غيّره المستخدم. */
+  shownColor?: { name: string; code: string };
 }
 
 interface StagedRollItemPayload {
@@ -2891,6 +2893,7 @@ export const InvoiceForm = () => {
           designCode: item.dsamNumber,
           colorCode: item.colorCode,
           colorName: item.colorName,
+          ...(isSales || !item.shownColor ? {} : { shownColorName: item.shownColor.name, shownColorCode: item.shownColor.code }),
           internalRollId: item.internalRollId || undefined,
           fabricRollId: fabricRollId || undefined,
           customerOrderLineId: item.customerOrderLineId || undefined,
@@ -4350,7 +4353,7 @@ export const InvoiceForm = () => {
   }
 
   return (
-    <div data-nav-skip={isSales ? '' : undefined} className={`max-w-7xl mx-auto space-y-6 ${canAdjustSalesInvoiceZoom ? `invoice-form-zoom invoice-form-zoom-${invoiceZoomLevel}` : ''}`}>
+    <div data-nav-skip={isSales || editInvoiceId ? '' : undefined} className={`max-w-7xl mx-auto space-y-6 ${canAdjustSalesInvoiceZoom ? `invoice-form-zoom invoice-form-zoom-${invoiceZoomLevel}` : ''}`}>
       <DraftSyncUI draft={invoiceDraft} hasContent={invoiceHasContent} label={i18n.language === 'tr' ? 'Fatura Taslağı' : 'مسودة فاتورة'} />
       {overlays}
       {documentState}
